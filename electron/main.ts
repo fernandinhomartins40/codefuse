@@ -22,6 +22,9 @@ let encerrado = false;
 let servidor: { encerrar?: () => Promise<void> } | null = null;
 let avisouBandeja = false;
 
+// PAINEL_DADOS definido (testes, instalação portátil) leva também janela.json, cache e trava de instância única para lá.
+if (process.env.PAINEL_DADOS) app.setPath("userData", process.env.PAINEL_DADOS);
+
 if (!app.requestSingleInstanceLock()) {
   app.exit(0);
 } else {
@@ -39,7 +42,7 @@ function falhar(mensagem: string): void {
 
 async function iniciar(): Promise<void> {
   const dados = app.getPath("userData");
-  process.env.PAINEL_DADOS = dados;
+  process.env.PAINEL_DADOS = dados; // o mesmo valor quando já veio definido (setPath acima)
   process.env.PAINEL_MODELOS ??= join(dados, "modelos");
   // O SDK não sabe sair do asar: aponta para o claude.exe desempacotado (CLAUDE_EXECUTAVEL já é lido em sessoes.ts).
   const claudeExe = join(RAIZ_DESEMPACOTADA, "node_modules", "@anthropic-ai", "claude-agent-sdk-win32-x64", "claude.exe");
