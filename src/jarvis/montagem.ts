@@ -1,7 +1,7 @@
 // Liga o assistente de voz ao servidor: Fala, Vad e Cérebro (singletons), rotas /api/jarvis e o WebSocket /ws-voz.
 import express from "express";
 import type { WebSocket } from "ws";
-import { lerConfigVoz, lerHistoricoJarvis, salvarConfigVoz, salvarHistoricoJarvis } from "../config.js";
+import { type ConfigVoz, lerConfigVoz, lerHistoricoJarvis, salvarConfigVoz, salvarHistoricoJarvis } from "../config.js";
 import { apagarChaveDeepSeek, chaveDeepSeekValida, gravarChaveDeepSeek, lerChaveDeepSeek } from "../chaves.js";
 import type { Transcritor } from "../voz/transcricao.js";
 import type { EstadoAssistente, EventoWs, PerfilResumo, PreferenciasAssistente } from "../tipos.js";
@@ -25,12 +25,18 @@ export interface DepsJarvis {
 
 /** Preferências válidas do voz.json; valores estranhos voltam ao padrão. */
 function preferencias(): PreferenciasAssistente {
-  const c = lerConfigVoz();
+  const c = lerConfigVoz() as ConfigVoz & { sempreOuvindo?: unknown; palavraAtivacao?: unknown; janelaConversaS?: unknown };
   const voz = VOZES_PIPER.includes(c.voz as VozPiper) ? (c.voz as VozPiper) : "miro-high";
   const velocidade = typeof c.velocidade === "number" && c.velocidade >= 0.5 && c.velocidade <= 2 ? c.velocidade : 1;
   const modeloAssistente = typeof c.modeloAssistente === "string" && c.modeloAssistente ? c.modeloAssistente : undefined;
-  return { voz, velocidade, modeloAssistente };
+  const sempreOuvindo = c.sempreOuvindo !== false;
+  const palavraAtivacao = palavraValida(c.palavraAtivacao) ? c.palavraAtivacao.trim() : "Jarvis";
+  const janelaConversaS = janelaValida(c.janelaConversaS) ? c.janelaConversaS : 20;
+  return { voz, velocidade, modeloAssistente, sempreOuvindo, palavraAtivacao, janelaConversaS };
 }
+
+const palavraValida = (p: unknown): p is string => typeof p === "string" && /^[\p{L}' -]{2,30}$/u.test(p.trim());
+const janelaValida = (s: unknown): s is number => typeof s === "number" && s >= 5 && s <= 120;
 
 export function montarJarvis(app: express.Express, d: DepsJarvis) {
   const fala = criarFala({ voz: preferencias().voz });
@@ -68,7 +74,7 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
   });
 
   app.post("/api/jarvis/preferencias", async (req, res) => {
-    const { voz, velocidade, modeloAssistente } = req.body ?? {};
+    const { voz, velocidade, modeloAssistente, sempreOuvindo, palavraAtivacao, janelaConversaS } = req.body ?? {};
     if (voz !== undefined && !VOZES_PIPER.includes(voz)) return void res.status(400).json({ erro: "Voz desconhecida." });
     if (velocidade !== undefined && !(typeof velocidade === "number" && velocidade >= 0.5 && velocidade <= 2)) {
       return void res.status(400).json({ erro: "Velocidade deve ficar entre 0,5 e 2." });
@@ -76,8 +82,19 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
     if (modeloAssistente !== undefined && !(typeof modeloAssistente === "string" && /^[\w.:-]{0,60}$/.test(modeloAssistente))) {
       return void res.status(400).json({ erro: "Modelo inválido." });
     }
+    if (sempreOuvindo !== undefined && typeof sempreOuvindo !== "boolean") return void res.status(400).json({ erro: "Valor inválido." });
+    if (palavraAtivacao !== undefined && !palavraValida(palavraAtivacao)) {
+      return void res.status(400).json({ erro: "A palavra de ativação deve ter de 2 a 30 letras." });
+    }
+    if (janelaConversaS !== undefined && !janelaValida(janelaConversaS)) {
+      return void res.status(400).json({ erro: "O tempo de conversa deve ficar entre 5 e 120 segundos." });
+    }
     const antes = preferencias();
+    // ConfigVoz (config.ts) não lista os campos da ativação; o voz.json guarda o que vier.
     salvarConfigVoz({
+      ...(sempreOuvindo !== undefined && { sempreOuvindo }),
+      ...(palavraAtivacao !== undefined && { palavraAtivacao: palavraAtivacao.trim() }),
+      ...(janelaConversaS !== undefined && { janelaConversaS }),
       ...(voz !== undefined && { voz }),
       ...(velocidade !== undefined && { velocidade }),
       ...(modeloAssistente !== undefined && { modeloAssistente: modeloAssistente || undefined }),
@@ -147,6 +164,10 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       transcrever: async (a) => (await d.transcritor.transcrever(a, 16000)).texto,
       velocidade: () => preferencias().velocidade,
       impedimento: () => (lerChaveDeepSeek() === undefined ? SEM_CHAVE : undefined),
+      ativacao: () => {
+        const p = preferencias();
+        return { palavra: p.palavraAtivacao, janelaMs: p.janelaConversaS * 1000 };
+      },
     });
     ws.on("message", (dados, binario) => c.receber(dados as Buffer, binario));
     ws.on("close", c.fechar);

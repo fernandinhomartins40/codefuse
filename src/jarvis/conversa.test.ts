@@ -4,14 +4,18 @@ import { atenderVoz, type DepsVoz } from "./conversa.js";
 import type { Cerebro, EventosResposta, EventosSegmentador, Fala, Vad } from "./contratos.js";
 
 const espera = (ms = 5) => new Promise((r) => setTimeout(r, ms));
+type Saida = Record<string, unknown> & { tipo?: string; texto?: string; fase?: string };
 
-/** Monta a conexão com Fala, Vad e Cérebro falsos e registra tudo o que vai para o painel. */
-function montar(opcoes: { frases?: string[]; segurar?: boolean } = {}) {
-  const saida: (Record<string, unknown> | { binario: number[] })[] = [];
+/** Monta a conexão com Fala, Vad, Transcritor e Cérebro falsos e registra tudo o que vai para o painel. */
+function montar(opcoes: { frases?: string[]; segurar?: boolean; ouvido?: string[]; janelaMs?: number; transcricaoMs?: number; audioMs?: number } = {}) {
+  const saida: (Saida | { binario: number[] })[] = [];
   let eventosSeg: EventosSegmentador | undefined;
   let eventosResposta: EventosResposta | undefined;
   let interrupcoes = 0;
+  let transcricoes = 0;
+  const pedidos: string[] = [];
   let liberarResposta = () => {};
+  const ouvido = [...(opcoes.ouvido ?? ["no financeiro, roda os testes"])];
   const vad = {
     estado: () => ({ estado: "pronto", progresso: 100 }),
     carregar: async () => {},
@@ -20,10 +24,11 @@ function montar(opcoes: { frases?: string[]; segurar?: boolean } = {}) {
   const fala = {
     estado: () => ({ estado: "pronto", progresso: 100 }),
     // Frases curtas sintetizam mais rápido: a ordem do envio não pode depender disso.
-    sintetizar: async (t: string) => (await espera(t.length), { amostras: new Float32Array([t.length]), taxa: 22050 }),
+    sintetizar: async (t: string) => (await espera(t.length), { amostras: new Float32Array(22.05 * (opcoes.audioMs ?? 1)), taxa: 22050 }),
   } as unknown as Fala;
   const cerebro: Cerebro = {
-    async conversar(_texto, ev) {
+    async conversar(texto, ev) {
+      pedidos.push(texto);
       eventosResposta = ev;
       for (const f of opcoes.frases ?? []) ev.frase(f);
       if (opcoes.segurar) await new Promise<void>((r) => (liberarResposta = r));
@@ -45,39 +50,113 @@ function montar(opcoes: { frases?: string[]; segurar?: boolean } = {}) {
     vad: () => vad,
     fala: () => fala,
     cerebro: () => cerebro,
-    transcrever: async () => "no financeiro, roda os testes",
+    transcrever: async () => {
+      transcricoes++;
+      await espera(opcoes.transcricaoMs ?? 1);
+      return ouvido.length > 1 ? ouvido.shift()! : ouvido[0];
+    },
     velocidade: () => 1,
     impedimento: () => undefined,
+    ativacao: () => ({ palavra: "Jarvis", janelaMs: opcoes.janelaMs ?? 60_000 }),
   };
   const c = atenderVoz(deps);
+  const enviarJson = (m: object) => c.receber(Buffer.from(JSON.stringify(m)), false);
+  const jsons = () => saida.filter((x): x is Saida => !("binario" in x));
   return {
     c,
     saida,
+    pedidos,
     seg: () => eventosSeg!,
     resposta: () => eventosResposta!,
     interrupcoes: () => interrupcoes,
-    texto: (t: string) => c.receber(Buffer.from(JSON.stringify({ tipo: "texto", texto: t })), false),
+    transcricoes: () => transcricoes,
+    texto: (t: string) => enviarJson({ tipo: "texto", texto: t }),
+    ligar: async () => (enviarJson({ tipo: "conversa", ligada: true }), await espera()),
+    ativar: () => enviarJson({ tipo: "ativar" }),
+    /** Um trecho de fala completo, como o Silero entrega. */
+    falar: async (ms = 30) => {
+      eventosSeg!.inicioFala();
+      eventosSeg!.fimFala(new Float32Array(16000));
+      await espera(ms);
+    },
+    assistente: () => jsons().filter((x) => x.tipo === "assistente").map((x) => x.texto),
+    fases: () => jsons().filter((x) => x.tipo === "estado").map((x) => x.fase),
+    jsons,
   };
 }
+
+const ateParar = async (m: ReturnType<typeof montar>) => {
+  while (m.fases().at(-1) !== "parado" && m.fases().at(-1) !== "ouvindo") await espera();
+};
 
 test("frases e áudios saem na ordem, com o id da resposta", async () => {
   const m = montar({ frases: ["Primeira frase bem mais longa.", "Segunda.", "Terceira."] });
   m.texto("como está a loja");
   // Espera o fim da resposta em vez de um tempo fixo: com a máquina ocupada, 120 ms não bastavam.
   while (!m.saida.some((x) => "fase" in x && x.fase === "parado")) await espera();
-  const textos = m.saida.filter((x) => "tipo" in x && x.tipo === "assistente").map((x) => (x as { texto: string }).texto);
-  assert.deepEqual(textos, ["Primeira frase bem mais longa.", "Segunda.", "Terceira."]);
+  assert.deepEqual(m.assistente(), ["Primeira frase bem mais longa.", "Segunda.", "Terceira."]);
   const audios = m.saida.filter((x) => "binario" in x).map((x) => (x as { binario: number[] }).binario);
   assert.deepEqual(audios.map((a) => a[1]), [0, 1, 2]);
   assert.ok(audios.every((a) => a[0] === 1 && a[2] === 22050));
-  const fases = m.saida.filter((x) => "tipo" in x && x.tipo === "estado").map((x) => (x as { fase: string }).fase);
-  assert.deepEqual(fases, ["pensando", "falando", "parado"]);
+  assert.deepEqual(m.fases(), ["pensando", "falando", "parado"]);
 });
 
-test("barge-in: interrompe o cérebro, avisa o painel e descarta a resposta antiga", async () => {
-  const m = montar({ segurar: true });
-  m.c.receber(Buffer.from(JSON.stringify({ tipo: "conversa", ligada: true })), false);
+test("em espera: fala sem a palavra não vai ao cérebro, não aparece e não interrompe nada", async () => {
+  const m = montar({ ouvido: ["como está o financeiro?"], segurar: true });
+  await m.ligar();
+  m.texto("conta uma história"); // resposta digitada em andamento
   await espera();
+  const avisos = m.jsons().length;
+  await m.falar();
+  assert.equal(m.interrupcoes(), 0);
+  assert.ok(!m.jsons().slice(avisos).some((x) => x.tipo === "interromper"));
+  assert.deepEqual(m.pedidos, ["conta uma história"]);
+  assert.ok(!m.jsons().some((x) => x.tipo === "voce" && x.texto === "como está o financeiro?"));
+});
+
+test("espera -> conversa -> espera: a palavra ativa, a fala seguinte dispensa a palavra, o prazo encerra", async () => {
+  const m = montar({ ouvido: ["Jarvis, como está o financeiro?", "e a loja?", "e o blog?"], janelaMs: 80 });
+  await m.ligar();
+  await m.falar();
+  await ateParar(m);
+  assert.deepEqual(m.pedidos, ["como está o financeiro?"]);
+  assert.equal(m.fases().at(-1), "ouvindo"); // modo conversa
+  await m.falar();
+  await ateParar(m);
+  assert.deepEqual(m.pedidos, ["como está o financeiro?", "e a loja?"]);
+  await espera(150); // passa o prazo
+  assert.equal(m.fases().at(-1), "parado");
+  await m.falar();
+  assert.deepEqual(m.pedidos, ["como está o financeiro?", "e a loja?"]);
+});
+
+test("só a palavra: responde \"Pois não?\" sem o cérebro e entra em conversa", async () => {
+  const m = montar({ ouvido: ["Jarvis."] });
+  await m.ligar();
+  await m.falar();
+  await ateParar(m);
+  assert.deepEqual(m.assistente(), ["Pois não?"]);
+  assert.deepEqual(m.pedidos, []);
+  assert.equal(m.fases().at(-1), "ouvindo");
+});
+
+test("despedida em conversa volta para a espera", async () => {
+  const m = montar({ ouvido: ["Obrigado, Jarvis.", "como está o financeiro?"] });
+  await m.ligar();
+  m.ativar(); // botão "Modo conversa"
+  assert.equal(m.fases().at(-1), "ouvindo");
+  await m.falar();
+  await ateParar(m);
+  assert.deepEqual(m.assistente(), ["Até mais."]);
+  assert.equal(m.fases().at(-1), "parado");
+  await m.falar();
+  assert.deepEqual(m.pedidos, []);
+});
+
+test("barge-in em conversa: interrompe o cérebro, avisa o painel e descarta a resposta antiga", async () => {
+  const m = montar({ segurar: true, ouvido: ["Jarvis, no financeiro, roda os testes"] });
+  await m.ligar();
+  m.ativar();
   m.texto("conta uma história");
   await espera();
   m.seg().inicioFala(); // a pessoa fala por cima
@@ -86,31 +165,67 @@ test("barge-in: interrompe o cérebro, avisa o painel e descarta a resposta anti
   const antes = m.saida.length;
   m.resposta().frase("Frase atrasada da resposta velha."); // chega depois da interrupção
   await espera(60);
-  assert.equal(m.saida.filter((x, i) => i >= antes && ("binario" in x || (x as { tipo: string }).tipo === "assistente")).length, 0);
+  assert.equal(m.saida.filter((x, i) => i >= antes && ("binario" in x || (x as Saida).tipo === "assistente")).length, 0);
 
-  // A fala nova vira nova resposta, com id maior.
+  // A fala nova (começou com o assistente falando, então precisa da palavra) vira nova resposta, com id maior.
   m.seg().fimFala(new Float32Array(16000));
   await espera(20);
-  assert.ok(m.saida.some((x) => "tipo" in x && x.tipo === "voce" && (x as { texto: string }).texto === "no financeiro, roda os testes"));
+  assert.ok(m.jsons().some((x) => x.tipo === "voce" && x.texto === "Jarvis, no financeiro, roda os testes"));
+  assert.equal(m.pedidos.at(-1), "no financeiro, roda os testes");
   m.resposta().frase("Enviado.");
   await espera(30);
   const ultimo = m.saida.filter((x) => "binario" in x).at(-1) as { binario: number[] };
   assert.equal(ultimo.binario[0], 2);
 });
 
+test("eco: em conversa, trecho que começou com a voz do assistente tocando só vale com a palavra", async () => {
+  const m = montar({ frases: ["Era uma vez."], audioMs: 2000, ouvido: ["Era uma vez.", "Jarvis, e a loja?"] });
+  await m.ligar();
+  m.ativar();
+  m.texto("conta uma história");
+  await ateParar(m); // áudio enviado; o painel ainda toca por 2 s
+  await m.falar(); // o assistente ouvindo a própria voz
+  assert.deepEqual(m.pedidos, ["conta uma história"]);
+  await m.falar(); // a palavra sempre passa
+  assert.deepEqual(m.pedidos, ["conta uma história", "e a loja?"]);
+});
+
+test("não enfileira: com um trecho em transcrição, guarda só o mais novo", async () => {
+  const m = montar({ ouvido: ["um", "dois", "três"], transcricaoMs: 40 });
+  await m.ligar();
+  for (let i = 0; i < 5; i++) m.seg().fimFala(new Float32Array(16000)); // pessoa colada no microfone
+  await espera(150);
+  assert.equal(m.transcricoes(), 2);
+});
+
+test("trecho longo em espera: transcreve só o começo, e o resto só se a palavra estiver lá", async () => {
+  const m = montar({ ouvido: ["então eu falei para ele", "Jarvis, roda os testes", "Jarvis, roda os testes da loja"] });
+  await m.ligar();
+  m.seg().inicioFala();
+  m.seg().fimFala(new Float32Array(16000 * 5));
+  await espera(30);
+  assert.equal(m.transcricoes(), 1);
+  m.seg().inicioFala();
+  m.seg().fimFala(new Float32Array(16000 * 5));
+  while (m.pedidos.length === 0) await espera(); // sem tempo fixo: a máquina pode estar ocupada
+  assert.equal(m.transcricoes(), 3);
+  assert.deepEqual(m.pedidos, ["roda os testes da loja"]);
+});
+
 test("sem chave: o impedimento chega escrito e falado", async () => {
-  const m = montar();
+  const saida: Saida[] = [];
   const c = atenderVoz({
-    enviar: (d) => typeof d === "string" ? m.saida.push(JSON.parse(d)) : m.saida.push({ binario: [] }),
+    enviar: (d) => void saida.push(typeof d === "string" ? JSON.parse(d) : { binario: true }),
     vad: () => undefined,
     fala: () => ({ estado: () => ({ estado: "pronto", progresso: 100 }), sintetizar: async () => ({ amostras: new Float32Array(1), taxa: 22050 }) }) as unknown as Fala,
     cerebro: () => undefined,
     transcrever: async () => "",
     velocidade: () => 1,
     impedimento: () => "Falta a chave do DeepSeek.",
+    ativacao: () => ({ palavra: "Jarvis", janelaMs: 20_000 }),
   });
   c.receber(Buffer.from(JSON.stringify({ tipo: "texto", texto: "oi" })), false);
   await espera(20);
-  assert.ok(m.saida.some((x) => "tipo" in x && x.tipo === "assistente" && (x as { erro?: boolean }).erro && (x as { texto: string }).texto === "Falta a chave do DeepSeek."));
-  assert.ok(m.saida.some((x) => "binario" in x));
+  assert.ok(saida.some((x) => x.tipo === "assistente" && x.erro && x.texto === "Falta a chave do DeepSeek."));
+  assert.ok(saida.some((x) => "binario" in x));
 });

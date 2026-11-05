@@ -1,11 +1,18 @@
 // Protocolo do WebSocket /ws-voz, uma instância por conexão: microfone -> detecção de fala -> transcrição
-// -> cérebro -> frases em texto e áudio, na ordem. A pessoa falando por cima interrompe (barge-in).
+// -> cérebro -> frases em texto e áudio, na ordem.
+// Com o microfone ligado a conexão fica em "espera": cada trecho é transcrito aqui mesmo e só segue se começar
+// pela palavra de ativação ("Jarvis"). Ativada, fica em "conversa" por alguns segundos depois de cada resposta,
+// aceitando falas sem a palavra; só nesse modo a pessoa falando por cima interrompe (barge-in).
 import type { FaseAssistente, MensagemVozPainel, MensagemVozServidor } from "../tipos.js";
 import type { Audio, Cerebro, Fala, Segmentador, Vad } from "./contratos.js";
+import { detectarAtivacao, ehDespedida } from "./ativacao.js";
 
 const TAXA = 16000;
 const MIN_AMOSTRAS = TAXA * 0.25; // trechos menores são ruído
 const MAX_TEXTO = 4000;
+// Em espera, trecho longo: transcreve só o começo para procurar a palavra; o resto só se ela estiver lá.
+// O Parakeet custa ~5 s de CPU (8 threads) por trecho curto e cresce com a duração.
+const PREFIXO = TAXA * 2;
 
 export interface DepsVoz {
   enviar(dados: string | Uint8Array): void;
@@ -16,6 +23,8 @@ export interface DepsVoz {
   velocidade(): number;
   /** Frase explicando por que o assistente não pode responder agora (ex.: sem chave), ou undefined. */
   impedimento(): string | undefined;
+  /** Palavra de ativação e quanto tempo o modo conversa espera a próxima fala sem ela. */
+  ativacao(): { palavra: string; janelaMs: number };
 }
 
 /** Quadro binário de áudio: Uint32 LE id, índice, taxa; depois PCM Float32 mono. */
@@ -29,40 +38,81 @@ export function quadroDeAudio(id: number, indice: number, audio: Audio): Uint8Ar
   return q;
 }
 
+interface Trecho {
+  audio: Float32Array;
+  emConversa: boolean; // o trecho começou com o modo conversa ativo
+  duranteFala: boolean; // o trecho começou com a voz do assistente tocando (pode ser eco)
+}
+
 export function atenderVoz(d: DepsVoz) {
   let seq = 0;
   let ativa = 0; // id da resposta em andamento; 0 = nenhuma
   let anterior: Promise<void> = Promise.resolve();
-  let conversa = false;
-  let seg: Segmentador | undefined;
+  let seg: Segmentador | undefined; // existe enquanto o microfone está ligado
+  let ligado = false;
+  let modo: "espera" | "conversa" = "espera";
+  let prazo: ReturnType<typeof setTimeout> | undefined;
+  let tocaAte = 0; // quando o painel termina de tocar o áudio já enviado (estimativa)
   let fase: FaseAssistente = "parado";
+  // Um trecho transcrito por vez; enquanto isso, guarda só o mais novo e descarta os outros.
+  let transcrevendo = false;
+  let proximo: Trecho | undefined;
+  let inicio = { emConversa: false, duranteFala: false };
 
   const json = (m: MensagemVozServidor) => d.enviar(JSON.stringify(m));
   const mudar = (f: FaseAssistente) => {
     if (f !== fase) json({ tipo: "estado", fase: (fase = f) });
   };
-  const ociosa = () => mudar(conversa ? "ouvindo" : "parado");
+  // "parado" com o microfone ligado = esperando a palavra; "ouvindo" = modo conversa.
+  const ociosa = () => mudar(modo === "conversa" ? "ouvindo" : "parado");
+  const tocando = () => Date.now() < tocaAte; // só com áudio tocando pode haver eco; pensando, não
+
+  /** Mantém o modo conversa até `janelaMs` depois do fim do áudio; esgotado, volta a esperar a palavra. */
+  function armarPrazo(): void {
+    clearTimeout(prazo);
+    if (modo !== "conversa") return;
+    prazo = setTimeout(() => {
+      if (ativa || transcrevendo) return armarPrazo();
+      modo = "espera";
+      ociosa();
+    }, Math.max(0, tocaAte - Date.now()) + d.ativacao().janelaMs);
+    prazo.unref(); // o prazo sozinho não segura o processo aberto
+  }
+
+  function entrarEmConversa(): void {
+    modo = "conversa";
+    if (!ativa) ociosa();
+    armarPrazo();
+  }
+
+  function voltarParaEspera(): void {
+    clearTimeout(prazo);
+    modo = "espera";
+    if (!ativa) ociosa();
+  }
 
   /** Para a voz no painel e descarta a resposta em andamento (o id deixa de valer). */
   function interromper(): void {
     json({ tipo: "interromper" });
+    tocaAte = 0;
     if (!ativa) return;
     ativa = 0;
     d.cerebro()?.interromper();
     ociosa();
   }
 
-  function responder(texto: string): Promise<void> {
+  /** `pronta`: frase fixa falada sem passar pelo cérebro ("Pois não?"). */
+  function responder(texto: string, pronta?: string): Promise<void> {
     const id = ++seq;
     ativa = id;
     mudar("pensando");
     // Um turno por vez: o cérebro termina o interrompido antes de começar o próximo.
-    const vez = anterior.then(() => turno(id, texto));
+    const vez = anterior.then(() => turno(id, texto, pronta));
     anterior = vez.catch(() => {});
     return vez;
   }
 
-  async function turno(id: number, texto: string): Promise<void> {
+  async function turno(id: number, texto: string, pronta?: string): Promise<void> {
     const viva = () => ativa === id;
     if (!viva()) return;
     let audios = Promise.resolve();
@@ -82,12 +132,14 @@ export function atenderVoz(d: DepsVoz) {
           if (!viva()) return;
           mudar("falando");
           d.enviar(quadroDeAudio(id, i, a));
+          tocaAte = Math.max(tocaAte, Date.now()) + (a.amostras.length / a.taxa) * 1000;
         })
         .catch((e: Error) => console.error(`[jarvis] fala: ${e.message}`));
     };
     const impedimento = d.impedimento();
     const cerebro = d.cerebro();
-    if (impedimento || !cerebro) {
+    if (pronta) falar(pronta);
+    else if (impedimento || !cerebro) {
       falar(impedimento ?? "O assistente não está disponível neste painel.", true);
     } else {
       await cerebro
@@ -98,35 +150,85 @@ export function atenderVoz(d: DepsVoz) {
     if (viva()) {
       ativa = 0;
       ociosa();
+      armarPrazo();
     }
   }
 
-  async function ouvido(audio: Float32Array): Promise<void> {
-    if (audio.length < MIN_AMOSTRAS || !conversa) return;
-    if (!ativa) mudar("pensando");
-    let texto: string;
+  function inicioFala(): void {
+    inicio = { emConversa: modo === "conversa", duranteFala: tocando() };
+    if (modo !== "conversa") return; // em espera ninguém é interrompido antes da palavra
+    armarPrazo();
+    if (ativa || inicio.duranteFala) interromper();
+  }
+
+  function fimFala(audio: Float32Array): void {
+    if (audio.length < MIN_AMOSTRAS || !ligado) return;
+    const t = { audio, ...inicio };
+    if (transcrevendo) proximo = t;
+    else void filtrar(t);
+  }
+
+  async function filtrar(t: Trecho): Promise<void> {
+    transcrevendo = true;
     try {
-      texto = (await d.transcrever(audio)).trim();
+      await avaliar(t);
+    } finally {
+      transcrevendo = false;
+    }
+    const p = proximo;
+    proximo = undefined;
+    if (p && ligado) void filtrar(p);
+  }
+
+  /** Trecho descartado: não é registrado em lugar nenhum. */
+  function descartar(emConversa: boolean): void {
+    if (!ativa) ociosa();
+    if (emConversa) armarPrazo();
+  }
+
+  async function avaliar(t: Trecho): Promise<void> {
+    const emConversa = t.emConversa || modo === "conversa";
+    if (emConversa && !ativa) mudar("pensando");
+    let texto = "";
+    try {
+      if ((!emConversa || t.duranteFala) && t.audio.length > PREFIXO * 1.5) {
+        const comeco = await d.transcrever(t.audio.slice(0, PREFIXO));
+        if (!detectarAtivacao(comeco, d.ativacao().palavra)) return descartar(emConversa);
+      }
+      texto = (await d.transcrever(t.audio)).trim();
     } catch (e) {
       console.error(`[jarvis] transcrição: ${(e as Error).message}`);
-      if (!ativa) ociosa();
-      return json({ tipo: "erro", texto: "Falha na transcrição. Confira se o modelo de voz foi baixado." });
+      json({ tipo: "erro", texto: "Falha na transcrição. Confira se o modelo de voz foi baixado." });
     }
-    if (!texto || !conversa) {
-      if (!ativa) ociosa();
-      return;
-    }
+    if (ligado && texto) decidir(texto, emConversa, t.duranteFala);
+    else descartar(emConversa);
+  }
+
+  function decidir(texto: string, emConversa: boolean, duranteFala: boolean): void {
+    const { palavra } = d.ativacao();
+    const chamado = detectarAtivacao(texto, palavra);
+    // Fora da conversa, ou com a voz do assistente tocando (pode ser o eco dela), só vale com a palavra.
+    if (!chamado && (!emConversa || duranteFala)) return descartar(emConversa);
+    const pedido = chamado ? chamado.resto : texto;
     if (ativa) interromper(); // fala nova vale mais que a resposta anterior
     json({ tipo: "voce", texto });
-    void responder(texto);
+    if (ehDespedida(pedido, palavra) && (emConversa || chamado)) {
+      voltarParaEspera();
+      void responder("", "Até mais.");
+      return;
+    }
+    modo = "conversa";
+    clearTimeout(prazo); // rearmado no fim da resposta
+    void responder(pedido, pedido.trim() ? undefined : "Pois não?");
   }
 
   async function ligar(sim: boolean): Promise<void> {
-    conversa = sim;
+    ligado = sim;
     if (!sim) {
       seg?.reiniciar();
       seg = undefined;
-      if (!ativa) ociosa();
+      proximo = undefined;
+      voltarParaEspera();
       return;
     }
     const vad = d.vad();
@@ -137,8 +239,8 @@ export function atenderVoz(d: DepsVoz) {
       console.error(`[jarvis] vad: ${(e as Error).message}`);
       return json({ tipo: "erro", texto: "Não consegui carregar a detecção de fala. Baixe os modelos do assistente." });
     }
-    if (!conversa || seg) return;
-    seg = vad.criarSegmentador({ inicioFala: interromper, fimFala: (a) => void ouvido(a) });
+    if (!ligado || seg) return;
+    seg = vad.criarSegmentador({ inicioFala, fimFala });
     if (!ativa) ociosa();
   }
 
@@ -162,6 +264,9 @@ export function atenderVoz(d: DepsVoz) {
       case "conversa":
         void ligar(m.ligada === true);
         break;
+      case "ativar": // botão "Modo conversa": como se a pessoa tivesse dito a palavra
+        entrarEmConversa();
+        break;
       case "texto": {
         const texto = typeof m.texto === "string" ? m.texto.trim() : "";
         if (!texto || texto.length > MAX_TEXTO) return;
@@ -181,9 +286,11 @@ export function atenderVoz(d: DepsVoz) {
   }
 
   function fechar(): void {
-    conversa = false;
+    ligado = false;
+    clearTimeout(prazo);
     seg?.reiniciar();
     seg = undefined;
+    proximo = undefined;
     if (ativa) {
       ativa = 0;
       d.cerebro()?.interromper();

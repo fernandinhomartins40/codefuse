@@ -98,6 +98,9 @@ export interface PreferenciasAssistente {
   voz: VozPiper;
   velocidade: number; // 0.5 a 2; 1 = normal
   modeloAssistente?: string; // vazio: o padrão do cérebro
+  sempreOuvindo: boolean; // microfone ligado ao abrir o painel, esperando a palavra de ativação; padrão true
+  palavraAtivacao: string; // padrão "Jarvis"
+  janelaConversaS: number; // segundos aceitando a próxima fala sem a palavra; padrão 20
 }
 
 export interface EstadoAssistente {
@@ -111,7 +114,8 @@ export type FaseAssistente = "parado" | "ouvindo" | "pensando" | "falando";
 
 /** Mensagens JSON do painel no WebSocket /ws-voz. O microfone vai em quadros binários Float32 16 kHz mono. */
 export type MensagemVozPainel =
-  | { tipo: "conversa"; ligada: boolean } // liga ou desliga o modo conversa (microfone contínuo)
+  | { tipo: "conversa"; ligada: boolean } // liga ou desliga o microfone contínuo; começa esperando a palavra de ativação
+  | { tipo: "ativar" } // entra no modo conversa sem dizer a palavra
   | { tipo: "texto"; texto: string } // mensagem digitada, ou fala do push-to-talk que o roteador não resolveu
   | { tipo: "parar" } // parar de falar
   | { tipo: "esquecer" }; // nova conversa
