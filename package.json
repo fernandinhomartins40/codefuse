@@ -2,13 +2,20 @@
   "name": "painel-claude",
   "version": "1.0.0",
   "private": true,
+  "productName": "Painel Claude",
+  "description": "Painel local para controlar vários projetos do Claude Code",
+  "author": "Luiz Fernando Martins Oliveira",
   "type": "module",
+  "main": "dist/main.js",
   "scripts": {
     "dev": "tsx watch --ignore web/** src/servidor.ts --dev",
     "build": "vite build --config web/vite.config.ts",
     "start": "tsx src/servidor.ts",
-    "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p web/tsconfig.json",
-    "test": "tsx --test src/**/*.test.ts"
+    "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p web/tsconfig.json && tsc --noEmit -p electron/tsconfig.json",
+    "test": "tsx --test src/**/*.test.ts",
+    "build:electron": "esbuild src/servidor.ts electron/main.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outdir=dist --entry-names=[name]",
+    "app": "npm run build && npm run build:electron && electron .",
+    "dist": "npm run build && npm run build:electron && electron-builder --win nsis --x64"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.318",
@@ -25,6 +32,7 @@
     "react-dom": "^18.3.1",
     "sherpa-onnx-node": "^2.0.1",
     "tailwind-merge": "^3.7.0",
+    "uiohook-napi": "^1.5.5",
     "ws": "^8.22.1"
   },
   "devDependencies": {
@@ -35,6 +43,9 @@
     "@types/react-dom": "^18.3.7",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.2.1",
+    "electron": "^45.2.3",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
     "tailwindcss": "^4.3.4",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
