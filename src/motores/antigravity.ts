@@ -1,0 +1,205 @@
+// Motor do Antigravity (Google): `agy acp`, Agent Client Protocol por stdio (cliente em ./acp.ts).
+// Verificado com o agy 1.5.1 no Windows 11 (instalador oficial em %LOCALAPPDATA%\agy\bin\agy.exe).
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, join, relative, isAbsolute, resolve } from "node:path";
+import type { ContaMotor, Motor, OpcoesTurno, ResultadoTurno } from "./contrato.js";
+import { ClienteAcp, ErroRpc, metodoInexistente } from "./acp.js";
+
+export const MSG_SEM_LOGIN = "Conta Google do Antigravity sem login. Clique em Entrar na conta.";
+export const MSG_CHAVE_RECUSADA = "Chave da API do Gemini recusada pelo Antigravity.";
+export const MSG_SEM_AGY =
+  "Antigravity CLI (agy) não encontrado. Instale com: irm https://antigravity.google/cli/install.ps1 | iex";
+export const MSG_LIMITE = "Limite de uso do Antigravity atingido.";
+
+/** AGY_EXECUTAVEL, senão agy.exe no PATH, senão o caminho do instalador oficial. */
+export function acharAgy(): string {
+  if (process.env.AGY_EXECUTAVEL) return process.env.AGY_EXECUTAVEL;
+  const nome = process.platform === "win32" ? "agy.exe" : "agy";
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) if (dir && existsSync(join(dir, nome))) return join(dir, nome);
+  const padrao = join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "agy", "bin", nome);
+  return existsSync(padrao) ? padrao : nome;
+}
+
+/** Ambiente do processo: sem chaves de API herdadas (assinatura), a não ser no modo api. */
+export function ambienteAntigravity(chaveApi?: string): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  delete env.GEMINI_API_KEY;
+  delete env.GOOGLE_API_KEY;
+  if (chaveApi) env.GEMINI_API_KEY = chaveApi;
+  return env;
+}
+
+// --gemini-dir (flag do `agy acp`) muda a pasta de configuração, conversas e logs: verificado que cria
+// <pasta>\antigravity-cli e <pasta>\config sem tocar em %USERPROFILE%\.gemini.
+const argsConta = (conta: ContaMotor) => ["acp", "--gemini-dir", conta.pasta];
+
+const dentro = (pasta: string, caminho: string) => {
+  const r = relative(resolve(pasta), resolve(pasta, caminho));
+  return r === "" || (!r.startsWith("..") && !isAbsolute(r));
+};
+
+function resumoDaFerramenta(t: any): string {
+  const e = t?.rawInput;
+  const direto = e?.command ?? e?.cmd ?? e?.CommandLine ?? e?.path ?? e?.file_path ?? e?.TargetFile ?? t?.locations?.[0]?.path;
+  if (typeof direto === "string" && direto) return direto;
+  if (Array.isArray(direto)) return direto.join(" ");
+  return t?.title || (e ? JSON.stringify(e).slice(0, 300) : t?.kind || "ferramenta");
+}
+
+const ehErroLogin = (e: unknown) => e instanceof ErroRpc && (e.code === -32000 || /auth/i.test(e.message));
+const ehErroLimite = (e: unknown) => /quota|RESOURCE_EXHAUSTED|rate.?limit|\b429\b/i.test(String((e as Error)?.message ?? e));
+
+const PARADAS: Record<string, string> = {
+  max_tokens: "A resposta parou no limite de tamanho.",
+  max_turn_requests: "O turno parou no limite de passos.",
+  refusal: "O agente recusou o pedido.",
+};
+
+export interface ComandoBase {
+  exe: string;
+  args: string[]; // vem antes de "acp ..." (nos testes: o script do agente falso)
+}
+
+/** comando injetável para os testes. */
+export function criarMotorAntigravity(comando: () => ComandoBase = () => ({ exe: acharAgy(), args: [] })): Motor {
+  async function executarTurno(op: OpcoesTurno): Promise<ResultadoTurno> {
+    if (op.sinal.aborted) return { ok: false, erro: "Interrompido." };
+    const base = comando();
+    const fim = new AbortController(); // cancela pedidos de permissão abertos
+    const ferramentas = new Map<string, any>(); // toolCallId -> último estado conhecido
+    let sessionId: string | undefined;
+    let carregando = false; // session/load reenvia o histórico como session/update: ignorar
+    let bloco = "";
+    let ultimo = "";
+    const soltarTexto = () => {
+      if (bloco.trim()) op.eventos.texto((ultimo = bloco));
+      bloco = "";
+    };
+
+    const cliente = new ClienteAcp({
+      exe: base.exe,
+      args: [...base.args, ...argsConta(op.conta)],
+      env: ambienteAntigravity(op.chaveApi),
+      cwd: op.pasta,
+      aoNotificar(metodo, params) {
+        if (metodo !== "session/update" || carregando || params?.sessionId !== sessionId) return;
+        const u = params.update ?? {};
+        if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") bloco += u.content.text;
+        else if (u.sessionUpdate === "tool_call") {
+          ferramentas.set(u.toolCallId, u);
+          soltarTexto();
+          op.eventos.ferramenta(u.title || u.kind || "ferramenta", u.rawInput ?? { locations: u.locations });
+        } else if (u.sessionUpdate === "tool_call_update" && u.toolCallId)
+          ferramentas.set(u.toolCallId, { ...ferramentas.get(u.toolCallId), ...u });
+      },
+      async aoPedir(metodo, params) {
+        if (metodo !== "session/request_permission") throw metodoInexistente(metodo);
+        const t = { ...ferramentas.get(params?.toolCall?.toolCallId), ...params?.toolCall };
+        const opcoes: any[] = params?.options ?? [];
+        const opcao = (...tipos: string[]) => tipos.map((k) => opcoes.find((o) => o.kind === k)).find(Boolean)?.optionId;
+        const escolher = (id?: string) => (id ? { outcome: { outcome: "selected", optionId: id } } : { outcome: { outcome: "cancelled" } });
+        soltarTexto();
+        // Edição de arquivo dentro do projeto: aprovada sozinha (como o acceptEdits do Claude). Comandos pedem aprovação.
+        const caminhos: string[] = (t.locations ?? []).map((l: any) => l?.path).filter(Boolean);
+        if (t.kind === "edit" && caminhos.length && caminhos.every((c) => dentro(op.pasta, c))) return escolher(opcao("allow_once", "allow_always"));
+        const r = await op.eventos.pedirPermissao(
+          { ferramenta: t.title || t.kind || "ferramenta", resumo: resumoDaFerramenta(t), podeSempre: !!opcao("allow_always") },
+          fim.signal,
+        );
+        if (fim.signal.aborted) return escolher(undefined);
+        if (!r.permitir) return escolher(opcao("reject_once", "reject_always"));
+        return escolher(r.sempre ? opcao("allow_always", "allow_once") : opcao("allow_once", "allow_always"));
+      },
+    });
+
+    const aoParar = () => {
+      fim.abort();
+      if (sessionId) cliente.notificar("session/cancel", { sessionId });
+      void cliente.encerrar();
+    };
+    op.sinal.addEventListener("abort", aoParar, { once: true });
+
+    try {
+      const init = await cliente.pedir(
+        "initialize",
+        {
+          protocolVersion: 1,
+          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, // o agy usa as próprias ferramentas
+          clientInfo: { name: "codefuse", version: "1.0.0" },
+        },
+        60_000,
+      );
+      if (op.chaveApi) {
+        try {
+          await cliente.pedir("authenticate", { methodId: "gemini-api-key" }, 60_000);
+        } catch (e) {
+          if (op.sinal.aborted) throw e;
+          return { ok: false, erro: MSG_CHAVE_RECUSADA };
+        }
+      }
+
+      if (op.sessaoId && init?.agentCapabilities?.loadSession) {
+        carregando = true;
+        sessionId = op.sessaoId;
+        try {
+          await cliente.pedir("session/load", { sessionId: op.sessaoId, cwd: op.pasta, mcpServers: [] }, 120_000);
+        } catch (e) {
+          if (ehErroLogin(e) || op.sinal.aborted) throw e;
+          sessionId = undefined;
+          op.eventos.texto("Não deu para retomar a conversa anterior do Antigravity. Começando uma nova.");
+        }
+        carregando = false;
+      }
+      if (!sessionId) {
+        if (op.sessaoId && !init?.agentCapabilities?.loadSession)
+          op.eventos.texto("Este Antigravity não retoma conversas. Começando uma nova.");
+        const nova = await cliente.pedir("session/new", { cwd: op.pasta, mcpServers: [] }, 120_000);
+        sessionId = String(nova.sessionId);
+      }
+      op.eventos.sessao(sessionId);
+
+      const r = await cliente.pedir("session/prompt", { sessionId, prompt: [{ type: "text", text: op.texto }] });
+      soltarTexto();
+      if (op.sinal.aborted || r?.stopReason === "cancelled") return { ok: false, erro: "Interrompido." };
+      // O agy 1.5.1 encerra com end_turn e só este texto quando a API falha (ex.: chave inválida); detalhes no log do agy.
+      if (/Agent execution terminated due to error/i.test(ultimo))
+        return { ok: false, erro: `O Antigravity parou com erro. Detalhes em ${join(op.conta.pasta, "antigravity-cli", "log")}.` };
+      if (r?.stopReason && r.stopReason !== "end_turn") return { ok: false, resumo: ultimo || undefined, erro: PARADAS[r.stopReason] ?? `O turno parou: ${r.stopReason}.` };
+      return { ok: true, resumo: ultimo || undefined };
+    } catch (e) {
+      soltarTexto();
+      if (op.sinal.aborted) return { ok: false, erro: "Interrompido." };
+      if (ehErroLogin(e)) return { ok: false, erro: op.chaveApi ? MSG_CHAVE_RECUSADA : MSG_SEM_LOGIN };
+      if (ehErroLimite(e)) {
+        op.eventos.limite({ recusado: true });
+        return { ok: false, erro: MSG_LIMITE, limiteAtingido: true };
+      }
+      const msg = String((e as Error)?.message ?? e);
+      if (/ENOENT/.test(msg)) return { ok: false, erro: MSG_SEM_AGY };
+      return { ok: false, erro: `Erro do Antigravity: ${msg}` };
+    } finally {
+      op.sinal.removeEventListener("abort", aoParar);
+      fim.abort();
+      await cliente.encerrar();
+    }
+  }
+
+  return {
+    provedor: "antigravity",
+    executarTurno,
+    // shortcut: o agy guarda o login no Gerenciador de Credenciais do Windows (keyring, nome fixo), não em arquivo na pasta
+    // da conta, então não há arquivo para checar e o painel mostra status desconhecido. O --gemini-dir separa config e
+    // conversas, mas provavelmente NÃO separa o login: na prática só uma conta Google por usuário do Windows.
+    // Reavaliar se o agy passar a gravar o token em arquivo dentro do --gemini-dir.
+    arquivoLogin: () => undefined,
+    comandoLogin(conta) {
+      const base = comando();
+      // `agy acp --login`: login interativo com código colado no terminal, depois sai.
+      return { exe: base.exe, args: [...base.args, ...argsConta(conta), "--login"], env: ambienteAntigravity() as Record<string, string> };
+    },
+    pastaPadrao: (id) => join(process.env.USERPROFILE || homedir(), `.antigravity-${id}`),
+  };
+}
+
+export const motorAntigravity: Motor = criarMotorAntigravity();
