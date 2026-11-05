@@ -1,0 +1,79 @@
+// Contrato comum das IAs que o codefuse controla (um "motor" por provedor).
+//   src/motores/claude.ts      -> export const motorClaude: Motor       (Claude Agent SDK; extraído de sessoes.ts)
+//   src/motores/codex.ts       -> export const motorCodex: Motor        (codex app-server, JSON-RPC por stdio)
+//   src/motores/antigravity.ts -> export const motorAntigravity: Motor  (agy acp, Agent Client Protocol por stdio)
+// A Sessao (fila, status, pausa por limite, permissões no painel, persistência) é a mesma para todos.
+// REGRA INEGOCIÁVEL: nenhum motor troca ou escolhe conta. A conta vem pronta da Sessao, escolhida pelo usuário.
+
+export type Provedor = "claude" | "codex" | "antigravity";
+export const PROVEDORES: Provedor[] = ["claude", "codex", "antigravity"];
+export const NOME_PROVEDOR: Record<Provedor, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
+
+/** Uma conta é uma pasta com o login próprio do provedor (CLAUDE_CONFIG_DIR, CODEX_HOME, ...). */
+export interface ContaMotor {
+  id: string;
+  pasta: string;
+}
+
+export interface PedidoPermissao {
+  ferramenta: string; // ex.: "Bash", "shell", "apply_patch"
+  resumo: string; // comando ou caminho, para ler antes de aprovar
+  podeSempre: boolean; // o motor sabe lembrar "sempre neste projeto"
+}
+
+export interface RespostaPermissao {
+  permitir: boolean;
+  sempre?: boolean;
+}
+
+/** Limite de uso informado pelo provedor. Só exibição e pausa na MESMA conta. */
+export interface InfoLimite {
+  recusado: boolean; // a conta recusou por limite e não há excedente liberado: a Sessao pausa
+  usoPercentual?: number; // 0-100
+  renovaEm?: number; // epoch ms
+}
+
+export interface EventosTurno {
+  sessao(id: string): void; // id da conversa para retomar depois
+  texto(texto: string): void; // resposta do agente (blocos completos)
+  ferramenta(nome: string, entrada: unknown): void; // ação em andamento, para o log e a atividade
+  pedirPermissao(p: PedidoPermissao, sinal: AbortSignal): Promise<RespostaPermissao>;
+  limite(info: InfoLimite): void;
+}
+
+export interface OpcoesTurno {
+  texto: string;
+  pasta: string; // cwd do projeto (ou da cópia isolada)
+  sessaoId?: string; // retomar a conversa
+  conta: ContaMotor;
+  chaveApi?: string; // só no modo api do projeto; lida do cofre na hora
+  sinal: AbortSignal; // Parar
+  eventos: EventosTurno;
+}
+
+export interface ResultadoTurno {
+  ok: boolean;
+  resumo?: string; // texto final do turno
+  erro?: string; // mensagem curta em pt-BR
+  limiteAtingido?: boolean;
+}
+
+export interface ComandoLogin {
+  exe: string;
+  args: string[];
+  env: Record<string, string>; // ambiente limpo com a pasta da conta
+}
+
+export interface Motor {
+  provedor: Provedor;
+  /** Um turno completo: manda o texto, transmite eventos, resolve permissões pelo painel. Nunca lança: devolve erro. */
+  executarTurno(op: OpcoesTurno): Promise<ResultadoTurno>;
+  /** Arquivo cuja EXISTÊNCIA indica login feito (nunca ler o conteúdo). undefined se o provedor não usa arquivo. */
+  arquivoLogin(conta: ContaMotor): string | undefined;
+  /** Comando para a janela de login (aberta pelo servidor num terminal visível). */
+  comandoLogin(conta: ContaMotor): ComandoLogin;
+  /** Copia a conversa para outra conta do MESMO provedor na troca manual. false = não achou (começa conversa nova). */
+  copiarConversa?(sessaoId: string, de: ContaMotor, para: ContaMotor): boolean;
+  /** Pasta padrão de uma conta nova, ex.: %USERPROFILE%\.claude-<id>, %USERPROFILE%\.codex-<id>. */
+  pastaPadrao(idConta: string): string;
+}
