@@ -78,6 +78,20 @@ Segure Ctrl Espaço (ou o microfone ao lado do campo de mensagem) e fale: "no fi
 
 Os projetos que precisam de você são falados um por vez, por prioridade; "próximo" (falado ou clicado) passa para o seguinte. Depois de 20 minutos sem uso, ao voltar aparece um resumo do que mudou. O microfone do topo só liga e desliga os avisos falados.
 
+## Assistente de voz
+
+O botão "Modo conversa" na barra superior (ou Ctrl Shift Espaço, inclusive com a janela do app oculta) liga o microfone contínuo. Não precisa apertar nada para falar: o painel percebe quando você começa e termina, transcreve no computador e responde em voz natural em português. Ele sabe de qual projeto você fala, consulta o estado e pode mandar tarefas, aprovar ou negar pedidos e parar projetos quando você pedir.
+
+- Interromper: fale por cima e ele para na hora. Esc ou "Parar de falar" também calam a voz.
+- Nova conversa: esquece o histórico. A conversa fica em `data/jarvis.json` e sobrevive a reinícios.
+- Sem falar: no campo de mensagem, troque o destino de "Projeto aberto" para "Assistente" e digite.
+- Ctrl Espaço continua igual: comandos diretos ("no financeiro, roda os testes") vão pelo roteador rápido; perguntas e o que ele não resolver vão para o assistente, que responde falando.
+- Voz e velocidade: em "Preferências", escolha entre seis vozes Piper (padrão Miro), ouça uma amostra e ajuste a velocidade. A troca vale na hora e fica em `config/voz.json` (`voz`, `velocidade`, e opcionalmente `modeloAssistente`).
+- Modelos locais: ao ligar o modo conversa pela primeira vez o painel oferece baixar a voz (~21 MB), a detecção de fala (~2 MB) e, se faltar, a transcrição (~490 MB).
+- Avisos falados (terminou, erro, pedido de permissão, fila de atenção, resumo ao voltar) usam a mesma voz quando ela está baixada; sem ela, a voz do navegador.
+
+O assistente usa a API do DeepSeek, cobrada à parte, e não gasta o limite das contas Claude. Cadastre a chave em "Preferências" do assistente: ela vai direto para o Gerenciador de Credenciais do Windows e nunca é mostrada, gravada em arquivo ou registrada em log. O assistente não troca nem escolhe conta de projeto.
+
 ## Atalhos
 
 | Tecla | Ação |
@@ -88,6 +102,8 @@ Os projetos que precisam de você são falados um por vez, por prioridade; "pró
 | Esc | Nega o pedido em foco |
 | Ctrl . | Para o projeto aberto |
 | Ctrl Espaço | Segura para falar |
+| Ctrl Shift Espaço | Liga e desliga o modo conversa |
+| Esc | Cala o assistente enquanto ele fala |
 
 ## Cuidados
 
