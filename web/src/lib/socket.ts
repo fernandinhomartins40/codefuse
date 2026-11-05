@@ -75,7 +75,13 @@ export function useEstado(onAtencao: (ev: Atencao) => void, onVoz?: (ev: Voz) =>
     };
   }, []);
 
-  return { estado, conectado };
+  // Remover projeto ou conta não tem evento próprio no /ws: relê o estado inteiro.
+  const recarregar = async () => {
+    const r = await api<EstadoCompleto>("GET", "/estado");
+    if (r.ok) setEstado((e) => aplicarEvento(e, { tipo: "estado", ...r.dados }));
+  };
+
+  return { estado, conectado, recarregar };
 }
 
 type OuvinteErro = (msg: string) => void;
@@ -83,20 +89,31 @@ let ouvinteErro: OuvinteErro = () => {};
 export function aoErro(fn: OuvinteErro) {
   ouvinteErro = fn;
 }
+export const mostrarErro = (msg: string) => ouvinteErro(msg);
+
+/** Chamada em /api{rota}. Devolve o JSON da resposta ou o { erro } do servidor, sem mostrar nada. */
+export async function api<T = unknown>(
+  metodo: string,
+  rota: string,
+  corpo?: unknown,
+): Promise<{ ok: true; dados: T } | { ok: false; erro: string }> {
+  try {
+    const r = await fetch(`/api${rota}`, {
+      method: metodo,
+      headers: corpo === undefined ? undefined : { "Content-Type": "application/json" },
+      body: corpo === undefined ? undefined : JSON.stringify(corpo),
+    });
+    const dados = await r.json().catch(() => null);
+    if (r.ok) return { ok: true, dados };
+    return { ok: false, erro: dados?.erro ?? `Falha ao enviar (${r.status}).` };
+  } catch {
+    return { ok: false, erro: "Sem conexão com o servidor." };
+  }
+}
 
 /** POST em /api{rota}. Mostra o { erro } do servidor e devolve false se falhar. */
 export async function post(rota: string, corpo?: unknown): Promise<boolean> {
-  try {
-    const r = await fetch(`/api${rota}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(corpo ?? {}),
-    });
-    if (r.ok) return true;
-    const dados = await r.json().catch(() => null);
-    ouvinteErro(dados?.erro ?? `Falha ao enviar (${r.status}).`);
-  } catch {
-    ouvinteErro("Sem conexão com o servidor.");
-  }
-  return false;
+  const r = await api("POST", rota, corpo ?? {});
+  if (!r.ok) ouvinteErro(r.erro);
+  return r.ok;
 }
