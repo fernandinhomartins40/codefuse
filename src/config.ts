@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,6 +37,19 @@ export function expandirCaminho(caminho: string): string {
     .replace(/^~(?=$|[\\/])/, homedir());
 }
 
+/** Grava num temporário e troca pelo arquivo: se o processo cair no meio, o arquivo antigo fica inteiro. */
+export function gravarAtomico(arquivo: string, texto: string): void {
+  mkdirSync(dirname(arquivo), { recursive: true });
+  const temp = `${arquivo}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temp, texto);
+    renameSync(temp, arquivo);
+  } catch (e) {
+    rmSync(temp, { force: true });
+    throw e;
+  }
+}
+
 function lerJson<T>(...partes: string[]): T {
   return JSON.parse(readFileSync(join(DADOS, ...partes), "utf8")) as T;
 }
@@ -58,7 +71,7 @@ export function salvarNoProjeto(projetoId: string, mudanca: Partial<Pick<Projeto
   const projeto = lista.find((p) => p.id === projetoId);
   if (!projeto) return;
   Object.assign(projeto, mudanca);
-  writeFileSync(arquivo, JSON.stringify(lista, null, 2) + "\n");
+  gravarAtomico(arquivo, JSON.stringify(lista, null, 2) + "\n");
 }
 
 const ARQUIVO_ESTADO = join(DADOS, "data", "estado.json");
@@ -72,9 +85,13 @@ export function lerEstadoSalvo(): Record<string, EstadoProjetoSalvo> {
   }
 }
 
+/** Nunca lança: chamado no meio dos turnos, uma falha de disco não pode derrubar a sessão. */
 export function salvarEstado(estado: Record<string, EstadoProjetoSalvo>): void {
-  mkdirSync(dirname(ARQUIVO_ESTADO), { recursive: true });
-  writeFileSync(ARQUIVO_ESTADO, JSON.stringify(estado, null, 2));
+  try {
+    gravarAtomico(ARQUIVO_ESTADO, JSON.stringify(estado, null, 2));
+  } catch (e) {
+    console.error(`Falha ao gravar data/estado.json: ${(e as Error).message}`);
+  }
 }
 
 /**
@@ -112,8 +129,7 @@ export function lerConfigVoz(): ConfigVoz {
 
 /** Mescla a mudança no voz.json sem perder o que já estava lá. */
 export function salvarConfigVoz(mudanca: Partial<ConfigVoz>): void {
-  mkdirSync(dirname(ARQUIVO_VOZ()), { recursive: true });
-  writeFileSync(ARQUIVO_VOZ(), JSON.stringify({ ...lerConfigVoz(), ...mudanca }, null, 2) + "\n");
+  gravarAtomico(ARQUIVO_VOZ(), JSON.stringify({ ...lerConfigVoz(), ...mudanca }, null, 2) + "\n");
 }
 
 /** Histórico da conversa com o assistente, em data/jarvis.json. */
@@ -129,6 +145,5 @@ export function lerHistoricoJarvis<T>(): T[] {
 }
 
 export function salvarHistoricoJarvis(historico: unknown[]): void {
-  mkdirSync(dirname(ARQUIVO_JARVIS()), { recursive: true });
-  writeFileSync(ARQUIVO_JARVIS(), JSON.stringify({ historico }, null, 2));
+  gravarAtomico(ARQUIVO_JARVIS(), JSON.stringify({ historico }, null, 2));
 }
