@@ -16,6 +16,7 @@ import { Sessao } from "./sessoes.js";
 import { apagarChave, chaveValida, gravarChave, lerChave } from "./chaves.js";
 import { lerHook, sessaoDoHook } from "./hooks.js";
 import { reavaliarEspera } from "./prioridade.js";
+import { rotasDeVoz } from "./voz/rotas.js";
 import type { EstadoCompleto, EventoWs, MotivoAtencao, PerfilResumo } from "./tipos.js";
 
 const PORTA = Number(process.env.PORTA ?? 4777);
@@ -186,6 +187,9 @@ app.post("/api/hooks", (req, res) => {
   if (s) s.marcarExterna(hook.hook_event_name, hook.mensagem);
   res.json({ ok: true, projeto: s?.projeto.id ?? null });
 });
+
+// RF-18: transcrição local e roteamento da fala para o projeto.
+rotasDeVoz(app, { sessoes, perfis, transmitir: (e) => transmitir(e) });
 
 app.use("/api", (_req, res) => {
   res.status(404).json({ erro: "Rota não encontrada." });

@@ -74,3 +74,18 @@ export function salvarEstado(estado: Record<string, EstadoProjetoSalvo>): void {
   mkdirSync(dirname(ARQUIVO_ESTADO), { recursive: true });
   writeFileSync(ARQUIVO_ESTADO, JSON.stringify(estado, null, 2));
 }
+
+/**
+ * RF-18: perfil fixo do roteador de voz, em config/voz.json { "perfilRoteador": "<id>" }.
+ * Sem arquivo, o primeiro perfil logado. Nunca escolhido pelo limite restante.
+ */
+export function perfilDoRoteador(perfis: Perfil[], logado: (p: Perfil) => boolean): Perfil | undefined {
+  const arquivo = join(RAIZ, "config", "voz.json");
+  let id: unknown;
+  try {
+    if (existsSync(arquivo)) id = JSON.parse(readFileSync(arquivo, "utf8"))?.perfilRoteador;
+  } catch {
+    console.error("config/voz.json inválido; usando o primeiro perfil logado.");
+  }
+  return typeof id === "string" ? perfis.find((p) => p.id === id) : perfis.find(logado);
+}
