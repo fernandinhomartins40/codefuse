@@ -7,21 +7,17 @@ Especificação em `docs/PRD.md`, decisões em `docs/CONTEXTO-CONVERSA.md`, refe
 ## Requisitos
 
 - Windows 10/11, Node.js 20+, Git for Windows
-- Claude Code instalado e o comando `claude` disponível no PowerShell (para o login dos perfis)
+- Não precisa do comando `claude` instalado: o codefuse usa o `claude.exe` que vem com o Claude Agent SDK.
 
 ## Configurar
 
-1. `config/perfis.json`: uma entrada por conta. Cada `pasta` vira o `CLAUDE_CONFIG_DIR` daquela conta.
-2. `config/projetos.json`: um projeto por entrada, com `pasta`, `perfil` e `prioridade` (1 aparece primeiro).
-3. Faça o login de cada conta:
+Tudo pela interface do codefuse. O primeiro uso vem com uma conta "Pessoal" sem login e nenhum projeto.
 
-```powershell
-.\scripts\login-perfis.ps1           # loga os perfis sem login
-.\scripts\login-perfis.ps1 -Status   # mostra quem está logado
-.\scripts\login-perfis.ps1 -Perfil empresa   # refaz o login de um perfil
-```
+- **Contas:** crie uma conta por login do Claude (ex.: "Pessoal", "Empresa"). Cada conta tem uma pasta própria (padrão `%USERPROFILE%\.claude-<id>`), que vira o `CLAUDE_CONFIG_DIR` dela. "Entrar" abre uma janela do PowerShell com o título "codefuse: entrar na conta <nome>" rodando `claude auth login`; o navegador abre e você entra com a conta Claude que deve ficar ali. Quando o login termina, a conta aparece como logada sozinha e a janela fecha. Se o navegador já estiver em outra conta Claude, saia dela antes ou use uma janela anônima. Remover uma conta só tira do painel (a pasta e o login ficam); não dá para remover uma conta em uso por algum projeto.
+- **Projetos:** escolha a pasta (com o navegador de pastas ou colando o caminho), o nome e a conta. A sessão nasce na hora, sem reiniciar. Editar muda nome, pasta e prioridade (1 aparece primeiro); a conta muda pelo seletor do projeto aberto. Remover tira do painel, mas não apaga a pasta nem a conversa. Editar e remover pedem o projeto parado.
+- O assistente de voz também cadastra projetos quando você pede ("adiciona a pasta loja dentro de C:\dev na conta Pessoal"). Se faltar a pasta ou a conta, ele pergunta; ele nunca escolhe a conta sozinho.
 
-Use uma janela anônima do navegador ao logar a segunda conta, para não reaproveitar a sessão da primeira.
+Avançado: a mesma configuração fica em `config/perfis.json` (`id`, `nome`, `pasta`) e `config/projetos.json` (`id`, `nome`, `pasta`, `perfil`, `prioridade`). Edite com o servidor parado. Pelo terminal, `.\scripts\login-perfis.ps1` faz o login das contas sem login (`-Status` mostra quem está logado, `-Perfil <id>` refaz um login); ele usa o `claude` do PATH ou, se não houver, o `claude.exe` do SDK.
 
 ## Rodar
 
@@ -38,7 +34,7 @@ O painel também roda como app próprio (Electron), com janela, ícone na bandej
 - **Gerar o instalador:** `npm install` e `npm run dist`. O resultado fica em `release\Painel Claude Setup <versão>.exe`; a pasta `release\win-unpacked\` tem o app sem instalar.
 - **Rodar em desenvolvimento:** `npm run app` (compila o painel e o processo do Electron e abre a janela com o código local). Se o terminal tiver `ELECTRON_RUN_AS_NODE=1` (o terminal do VS Code e o Claude Code podem definir), remova a variável antes.
 - **Instalar:** rode o instalador. Ele instala só para o seu usuário (sem pedir administrador), deixa escolher a pasta e cria atalhos na área de trabalho e no Menu Iniciar. Desinstalar não apaga os seus dados.
-- **Configuração e dados:** ficam em `%APPDATA%\Painel Claude`: `config\perfis.json`, `config\projetos.json`, `data\estado.json` e `modelos\` (voz). No primeiro uso o app copia os exemplos de `config\` para lá; edite esses arquivos e reabra o app. Para usar os scripts com o app, defina antes `$env:PAINEL_DADOS = "$env:APPDATA\Painel Claude"`.
+- **Configuração e dados:** ficam em `%APPDATA%\Painel Claude`: `config\perfis.json`, `config\projetos.json`, `data\estado.json` e `modelos\` (voz). No primeiro uso o app copia os exemplos de `config\` para lá (uma conta "Pessoal" e nenhum projeto); contas e projetos se criam pela interface. Para usar os scripts com o app, defina antes `$env:PAINEL_DADOS = "$env:APPDATA\Painel Claude"`.
 - **Bandeja:** fechar a janela só esconde o painel; os projetos continuam rodando. Clique no ícone para abrir. No menu do ícone: "Abrir painel", "Iniciar com o Windows" (abre direto na bandeja ao entrar no Windows) e "Sair", que interrompe os turnos em andamento e encerra.
 - **Atalho de voz:** segurar Ctrl+Espaço fala com o painel mesmo com a janela oculta. A tecla também chega ao programa em foco.
 - **Porta ocupada:** se o `npm start` ou outra cópia já estiver na porta 4777, o app avisa e fecha. Abrir o app de novo só traz a janela que já está aberta.

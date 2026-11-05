@@ -16,8 +16,14 @@ $ErrorActionPreference = "Stop"
 $raiz = if ($env:PAINEL_DADOS) { $env:PAINEL_DADOS } else { Split-Path -Parent $PSScriptRoot }
 $perfis = Get-Content (Join-Path (Join-Path $raiz "config") "perfis.json") -Raw -Encoding UTF8 | ConvertFrom-Json
 
-if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
-  Write-Host "O comando 'claude' não foi encontrado. Instale o Claude Code antes." -ForegroundColor Red
+# Mesma ordem do servidor (src/gestao-login.ts): CLAUDE_EXECUTAVEL, `claude` no PATH, claude.exe do SDK.
+$claude = $env:CLAUDE_EXECUTAVEL
+if (-not ($claude -and (Test-Path $claude))) {
+  $comando = Get-Command claude -ErrorAction SilentlyContinue
+  $claude = if ($comando) { $comando.Source } else { Join-Path (Split-Path -Parent $PSScriptRoot) "node_modules\@anthropic-ai\claude-agent-sdk-win32-x64\claude.exe" }
+}
+if (-not (Test-Path $claude)) {
+  Write-Host "Claude Code não encontrado. Rode 'npm install' na pasta do codefuse ou instale o Claude Code." -ForegroundColor Red
   exit 1
 }
 
@@ -42,7 +48,7 @@ foreach ($p in $perfis) {
   if ($Status) {
     Write-Host ""
     Write-Host "== $($p.nome) ($pasta)" -ForegroundColor Cyan
-    claude auth status
+    & $claude auth status
     continue
   }
 
@@ -55,7 +61,7 @@ foreach ($p in $perfis) {
   Write-Host "== Login do perfil '$($p.nome)'" -ForegroundColor Cyan
   Write-Host "   O navegador vai abrir. Entre com a conta deste perfil." -ForegroundColor Yellow
   Write-Host "   Dica: use uma janela anônima se o navegador já estiver logado em outra conta." -ForegroundColor Yellow
-  claude auth login
+  & $claude auth login --claudeai
 }
 
 Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue
