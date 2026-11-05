@@ -3,7 +3,7 @@ import type { ProjetoResumo, Status } from "../../../src/tipos";
 export const GRUPOS: { titulo: string; status: Status[] }[] = [
   { titulo: "Precisa de você", status: ["aguardando_permissao", "erro"] },
   { titulo: "Em andamento", status: ["trabalhando"] },
-  { titulo: "Concluídos e pausados", status: ["pronto", "pausado_limite", "parado"] },
+  { titulo: "Concluídos e pausados", status: ["pronto", "em_espera", "pausado_limite", "parado"] },
 ];
 
 /** Projetos na ordem exibida: grupo, depois prioridade (menor primeiro). */

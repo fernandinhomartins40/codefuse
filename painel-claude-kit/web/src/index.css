@@ -73,7 +73,7 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: 0.55; }
 .s-erro { background: var(--err); }
 .s-trabalhando { background: var(--work); }
 .s-pronto { background: var(--done); }
-.s-pausado_limite { background: transparent; border: 1.5px solid var(--paused); }
+.s-pausado_limite, .s-em_espera { background: transparent; border: 1.5px solid var(--paused); }
 .s-parado { background: var(--fg-3); }
 @media (prefers-reduced-motion: no-preference) {
   .s-trabalhando { animation: respira 1.6s ease-in-out infinite; }
