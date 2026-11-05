@@ -13,7 +13,8 @@ const NOMES_VOZ: Record<VozPiper, string> = {
   "edresson-low": "Edresson (masculina, baixa qualidade)",
 };
 
-const ROTULO_FASE = { parado: "Modo conversa desligado", ouvindo: "Ouvindo", pensando: "Pensando", falando: "Falando" };
+const ROTULO_FASE = { parado: "Microfone desligado", ouvindo: "Ouvindo", pensando: "Pensando", falando: "Falando" };
+const palavraDe = (a: Assistente) => a.estado?.preferencias.palavraAtivacao ?? "Jarvis";
 
 const IconeConversa = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -22,7 +23,39 @@ const IconeConversa = () => (
   </svg>
 );
 
-/** Botão da barra superior: liga e desliga o microfone contínuo do assistente. */
+/**
+ * Indicador sempre visível na barra superior: estado do microfone, com um clique para pausar e retomar
+ * (Ctrl Shift Espaço faz o mesmo). Quando o navegador pede um gesto, vira o botão "Permitir microfone".
+ */
+export function IndicadorEscuta({ a, onAlternar, onPermitir }: { a: Assistente; onAlternar: () => void; onPermitir: () => void }) {
+  if (!a.escuta && a.aviso === "permitir") {
+    return (
+      <button type="button" className="rounded-lg border border-line px-2 py-1 text-xs" onClick={onPermitir}>
+        Permitir microfone
+      </button>
+    );
+  }
+  const rotulo = a.conversa ? "Conversando" : a.escuta ? `Ouvindo "${palavraDe(a)}"` : a.aviso === "bloqueado" ? "Microfone bloqueado" : "Microfone desligado";
+  const dica = a.escuta
+    ? `O codefuse só envia o que vem depois de "${palavraDe(a)}". Clique para pausar o microfone (Ctrl Shift Espaço).`
+    : a.aviso === "bloqueado"
+      ? "Libere o microfone nas permissões do site e clique para tentar de novo."
+      : "Clique para ligar o microfone (Ctrl Shift Espaço).";
+  return (
+    <button
+      type="button"
+      className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs ${a.escuta ? "text-fg-2" : "text-fg-3"}`}
+      aria-pressed={a.escuta}
+      title={dica}
+      onClick={onAlternar}
+    >
+      <span className={`size-2 rounded-full ${a.conversa ? "bg-accent" : a.escuta ? "bg-fg-2" : "border border-fg-3"}`} aria-hidden="true" />
+      {rotulo}
+    </button>
+  );
+}
+
+/** Botão da barra superior: entra no modo conversa sem dizer a palavra de ativação. */
 export function BotaoConversa({ ligado, onClick }: { ligado: boolean; onClick: () => void }) {
   return (
     <button
@@ -30,7 +63,7 @@ export function BotaoConversa({ ligado, onClick }: { ligado: boolean; onClick: (
       className="iconbtn"
       aria-pressed={ligado}
       aria-label="Modo conversa"
-      title={`${ligado ? "Desligar" : "Ligar"} o modo conversa (Ctrl Shift Espaço)`}
+      title="Conversar agora, sem dizer a palavra de ativação"
       onClick={onClick}
     >
       <IconeConversa />
@@ -88,6 +121,7 @@ export function PainelAssistente({
   }, [a.falas.length]);
 
   if (!cheio && !a.aberto && !a.conversa && a.fase === "parado") return null;
+  const rotulo = a.fase === "parado" && a.escuta ? `Diga "${palavraDe(a)}"` : ROTULO_FASE[a.fase];
   const e = a.estado;
   const { semChave, faltaModelo } = pendencias(a, transcricao);
   const baixando = e?.modelos.fala.estado === "baixando" || e?.modelos.vad.estado === "baixando" || transcricao?.estado === "baixando";
@@ -104,7 +138,7 @@ export function PainelAssistente({
           </span>
         ) : null}
         <span className="flex-1 font-medium text-accent" role="status">
-          {ROTULO_FASE[a.fase]}
+          {rotulo}
         </span>
         <Button onClick={a.pararDeFalar} disabled={a.fase !== "falando" && a.fase !== "pensando"}>
           Parar de falar
@@ -113,9 +147,9 @@ export function PainelAssistente({
         <Button aria-expanded={prefs} onClick={() => setPrefs(!prefs)}>
           Preferências
         </Button>
-        {a.conversa ? (
-          <button type="button" className="border-0 bg-transparent text-xs underline" onClick={a.desligarConversa}>
-            Desligar
+        {a.escuta ? (
+          <button type="button" className="border-0 bg-transparent text-xs underline" onClick={() => a.alternarEscuta(true)}>
+            Pausar microfone
           </button>
         ) : (
           !cheio && (
@@ -134,7 +168,7 @@ export function PainelAssistente({
 
       {faltaModelo && (
         <div className="flex flex-wrap items-center gap-3 text-[13px]">
-          <span className="flex-1">O modo conversa usa modelos locais: voz (~21 MB), detecção de fala (~2 MB) e transcrição (~490 MB).</span>
+          <span className="flex-1">A conversa por voz usa modelos locais: voz (~21 MB), detecção de fala (~2 MB) e transcrição (~490 MB).</span>
           {e && <Progresso nome="Voz" m={e.modelos.fala} />}
           {e && <Progresso nome="Detecção de fala" m={e.modelos.vad} />}
           {transcricao && <Progresso nome="Transcrição" m={transcricao} />}
@@ -211,11 +245,47 @@ export function PainelAssistente({
             />
             <span className="w-8 font-mono text-xs">{e.preferencias.velocidade.toFixed(1)}</span>
           </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={e.preferencias.sempreOuvindo}
+              onChange={(ev) => void a.salvarPreferencias({ sempreOuvindo: ev.target.checked })}
+            />
+            Ligar o microfone ao abrir
+          </label>
+          <label className="flex items-center gap-2">
+            Palavra de ativação
+            <input
+              key={e.preferencias.palavraAtivacao}
+              className="campo w-28 py-1"
+              defaultValue={e.preferencias.palavraAtivacao}
+              maxLength={30}
+              onBlur={(ev) => {
+                const p = ev.target.value.trim();
+                if (p.length >= 2 && p !== e.preferencias.palavraAtivacao) void a.salvarPreferencias({ palavraAtivacao: p });
+              }}
+            />
+          </label>
+          <label className="flex items-center gap-2">
+            Conversa sem a palavra por
+            <input
+              type="number"
+              className="campo w-16 py-1"
+              min={5}
+              max={120}
+              value={e.preferencias.janelaConversaS}
+              onChange={(ev) => {
+                const s = Number(ev.target.value);
+                if (s >= 5 && s <= 120) void a.salvarPreferencias({ janelaConversaS: s });
+              }}
+            />
+            s
+          </label>
         </div>
       )}
 
       {cheio && a.falas.length === 0 && (
-        <p className="dica m-0 text-[13px]">Nenhum projeto aberto. Ligue o modo conversa com Ctrl Shift Espaço ou escreva para o assistente abaixo.</p>
+        <p className="dica m-0 text-[13px]">Nenhum projeto aberto. Diga "{palavraDe(a)}" ou escreva para o assistente abaixo.</p>
       )}
       {a.falas.length > 0 && (
         <ol

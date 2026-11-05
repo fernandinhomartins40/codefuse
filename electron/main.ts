@@ -194,6 +194,8 @@ function criarBandeja(): void {
   bandeja.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Abrir painel", click: mostrar },
+      // Com a janela na bandeja o microfone do assistente continua ouvindo a palavra de ativação.
+      { label: "Pausar ou retomar o microfone do codefuse", accelerator: "Ctrl+Shift+Space", click: () => void chamarVoz("alternarEscuta") },
       {
         label: "Iniciar com o Windows",
         type: "checkbox",
@@ -222,32 +224,33 @@ app.on("before-quit", (ev) => {
 });
 
 // Push-to-talk global (RF-19): segurar Ctrl+Espaço chama a voz do painel mesmo com a janela oculta.
-// Ctrl+Shift+Espaço liga e desliga o modo conversa do assistente.
+// Ctrl+Shift+Espaço pausa e retoma o microfone do assistente (que fica ouvindo a palavra de ativação).
 let pararAtalho: (() => void) | undefined;
+
+const chamarVoz = (metodo: "iniciar" | "parar" | "alternarEscuta") =>
+  janela?.webContents.executeJavaScript(`window.painelVoz?.${metodo}?.()`, true).catch((e) => console.error("Atalho de voz:", e));
 
 function iniciarAtalhoGlobal(): void {
   try {
     const { uIOhook, UiohookKey } = createRequire(import.meta.url)("uiohook-napi") as typeof import("uiohook-napi");
     let falando = false;
     let alternou = false; // a repetição da tecla segurada não liga e desliga de novo
-    const chamar = (metodo: "iniciar" | "parar" | "alternarConversa") =>
-      janela?.webContents.executeJavaScript(`window.painelVoz?.${metodo}?.()`, true).catch((e) => console.error("Atalho de voz:", e));
     uIOhook.on("keydown", (e) => {
       // Com a janela em foco quem trata o atalho é a própria página.
       if (falando || e.keycode !== UiohookKey.Space || !e.ctrlKey || janela?.isFocused()) return;
       if (e.shiftKey) {
-        if (!alternou) void chamar("alternarConversa");
+        if (!alternou) void chamarVoz("alternarEscuta");
         alternou = true;
         return;
       }
       falando = true;
-      void chamar("iniciar");
+      void chamarVoz("iniciar");
     });
     uIOhook.on("keyup", (e) => {
       if (e.keycode === UiohookKey.Space) alternou = false;
       if (!falando || (e.keycode !== UiohookKey.Space && e.keycode !== UiohookKey.Ctrl && e.keycode !== UiohookKey.CtrlRight)) return;
       falando = false;
-      void chamar("parar");
+      void chamarVoz("parar");
     });
     uIOhook.start();
     pararAtalho = () => uIOhook.stop();

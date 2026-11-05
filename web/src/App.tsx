@@ -12,7 +12,7 @@ import { useVoz } from "@/lib/voz";
 import { useFilaAtencao, useResumoAoVoltar } from "@/lib/atencao";
 import { useAssistente } from "@/lib/assistente";
 import { pararAudio } from "@/lib/reprodutor";
-import { BotaoConversa, CampoAssistente, PainelAssistente, pendencias } from "@/components/Assistente";
+import { BotaoConversa, CampoAssistente, IndicadorEscuta, PainelAssistente, pendencias } from "@/components/Assistente";
 import { BoasVindas, Contas, FormProjeto, useLogin } from "@/components/Gestao";
 
 const campoDeTexto = (el: Element | null) =>
@@ -55,9 +55,12 @@ export default function App() {
     (ev) => assistente.aoEventoEstado(ev.estado),
   );
 
-  // Modo conversa: botão do topo, Ctrl Shift Espaço e o atalho global do app.
-  const alternarConversa = useRef(() => {});
-  alternarConversa.current = () => assistente.alternarConversa(gravador.modelo?.estado === "pronto");
+  // Microfone sempre ouvindo a palavra de ativação; o indicador do topo, Ctrl Shift Espaço e o atalho global pausam e retomam.
+  const transcricaoPronta = gravador.modelo?.estado === "pronto";
+  const alternarEscuta = useRef(() => {});
+  alternarEscuta.current = () => assistente.alternarEscuta(transcricaoPronta);
+  const { ouvirSozinho } = assistente;
+  useEffect(() => ouvirSozinho(transcricaoPronta), [ouvirSozinho, transcricaoPronta]);
   const tocandoRef = useRef(false);
   tocandoRef.current = assistente.tocando || assistente.fase === "pensando";
   const pararDeFalar = assistente.pararDeFalar;
@@ -65,7 +68,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.shiftKey && e.code === "Space") {
         e.preventDefault();
-        if (!e.repeat) alternarConversa.current();
+        if (!e.repeat) alternarEscuta.current();
       } else if (e.key === "Escape" && tocandoRef.current) {
         // Esc cala o assistente antes de qualquer outra ação do Esc.
         e.preventDefault();
@@ -74,7 +77,7 @@ export default function App() {
       }
     };
     window.addEventListener("keydown", onKey, true);
-    window.painelVoz = { ...window.painelVoz, alternarConversa: () => alternarConversa.current() };
+    window.painelVoz = { ...window.painelVoz, alternarEscuta: () => alternarEscuta.current() };
     return () => window.removeEventListener("keydown", onKey, true);
   }, [pararDeFalar]);
   if (estado) carregou.current = true;
@@ -179,7 +182,12 @@ export default function App() {
         temaClaro={temaClaro}
         onTema={() => setTemaClaro(!temaClaro)}
         onBusca={() => setBusca(true)}
-        botaoConversa={<BotaoConversa ligado={assistente.conversa} onClick={() => alternarConversa.current()} />}
+        botaoConversa={
+          <>
+            <IndicadorEscuta a={assistente} onAlternar={() => alternarEscuta.current()} onPermitir={() => assistente.alternarEscuta(transcricaoPronta)} />
+            <BotaoConversa ligado={assistente.conversa} onClick={() => void assistente.ativarConversa(transcricaoPronta)} />
+          </>
+        }
         onContas={() => setTela("contas")}
         onEntrar={entrar}
       />

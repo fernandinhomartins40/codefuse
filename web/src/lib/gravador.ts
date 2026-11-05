@@ -67,6 +67,8 @@ const PROCESSADOR_CONTINUO = `class Envio extends AudioWorkletProcessor {
 }
 registerProcessor("envio", Envio);`;
 
+export const PRECISA_GESTO = "precisa de um clique";
+
 /** Microfone contínuo em Float32 16 kHz. Devolve a função que desliga. */
 export async function iniciarCaptura(enviar: (pedaco: Float32Array) => void): Promise<() => void> {
   const stream = await navigator.mediaDevices.getUserMedia({
@@ -75,7 +77,9 @@ export async function iniciarCaptura(enviar: (pedaco: Float32Array) => void): Pr
   // Com a taxa fixa em 16 kHz o próprio navegador reamostra o microfone.
   const ctx = new AudioContext({ sampleRate: TAXA });
   try {
-    await ctx.resume();
+    // Sem um clique na página o navegador pode deixar o áudio suspenso para sempre: desiste e pede o gesto.
+    await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 1500))]);
+    if (ctx.state !== "running") throw new Error(PRECISA_GESTO);
     const url = URL.createObjectURL(new Blob([PROCESSADOR_CONTINUO], { type: "text/javascript" }));
     await ctx.audioWorklet.addModule(url);
     URL.revokeObjectURL(url);

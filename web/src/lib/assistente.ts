@@ -1,7 +1,8 @@
-// Assistente de voz: conversa contínua pelo /ws-voz, fila de áudio e preferências.
+// Assistente de voz: microfone sempre ligado pelo /ws-voz (o servidor espera a palavra de ativação),
+// fila de áudio e preferências.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EstadoAssistente, FaseAssistente, MensagemVozPainel, MensagemVozServidor, PreferenciasAssistente } from "../../../src/tipos";
-import { iniciarCaptura } from "./gravador";
+import { iniciarCaptura, PRECISA_GESTO } from "./gravador";
 import { aoTocar, lerQuadro, pararAudio, tocar } from "./reprodutor";
 import { falar, falarNoNavegador } from "./avisos";
 import { post } from "./socket";
@@ -13,18 +14,24 @@ export interface FalaAssistente {
 }
 
 const MAX_FALAS = 60;
+const NO_APP = navigator.userAgent.includes("Electron"); // o app do Windows já concede o microfone
+
+/** "permitir": falta o primeiro clique (permissão ou áudio suspenso); "bloqueado": o navegador negou. */
+export type AvisoMicrofone = "permitir" | "bloqueado" | undefined;
 
 export function useAssistente() {
   const [estado, setEstado] = useState<EstadoAssistente | null>(null);
   const [fase, setFase] = useState<FaseAssistente>("parado");
   const [tocando, setTocando] = useState(false);
-  const [conversa, setConversa] = useState(false);
+  const [escuta, setEscuta] = useState(false); // microfone ligado
+  const [aviso, setAviso] = useState<AvisoMicrofone>();
   const [falas, setFalas] = useState<FalaAssistente[]>([]);
   const [erro, setErro] = useState<string>();
   const [aberto, setAberto] = useState(false);
   const ws = useRef<WebSocket | null>(null);
   const captura = useRef<(() => void) | null>(null);
-  const conversaRef = useRef(false);
+  const escutaRef = useRef(false);
+  const pausado = useRef(false); // a pessoa desligou o microfone: não religa sozinho até ela retomar
   const ultimoId = useRef(0);
   const descartarAte = useRef(0); // respostas interrompidas: o áudio que ainda chegar é jogado fora
   const geracao = useRef(0); // cada ligar/desligar invalida a captura que ainda estava abrindo
@@ -39,12 +46,12 @@ export function useAssistente() {
     pararAudio();
   }, []);
 
-  const desligarConversa = useCallback(() => {
+  const desligarEscuta = useCallback(() => {
     geracao.current++;
     captura.current?.();
     captura.current = null;
-    conversaRef.current = false;
-    setConversa(false);
+    escutaRef.current = false;
+    setEscuta(false);
     enviar({ tipo: "conversa", ligada: false });
   }, [enviar]);
 
@@ -67,7 +74,7 @@ export function useAssistente() {
           .then((r) => r.json())
           .then(setEstado)
           .catch(() => {});
-        if (conversaRef.current) s.send(JSON.stringify({ tipo: "conversa", ligada: true } satisfies MensagemVozPainel));
+        if (escutaRef.current) s.send(JSON.stringify({ tipo: "conversa", ligada: true } satisfies MensagemVozPainel));
       };
       s.onmessage = (ev) => {
         if (ev.data instanceof ArrayBuffer) {
@@ -91,7 +98,8 @@ export function useAssistente() {
           if (!m.audio) falarNoNavegador(m.texto); // voz Piper ainda não baixada
         } else if (m.tipo === "erro") {
           setErro(m.texto);
-          desligarConversa();
+          setAberto(true);
+          desligarEscuta();
         }
       };
       s.onclose = () => {
@@ -109,43 +117,89 @@ export function useAssistente() {
       ws.current?.close();
       captura.current?.();
     };
-  }, [calar, desligarConversa]);
+  }, [calar, desligarEscuta]);
 
   const modelosProntos = estado?.modelos.fala.estado === "pronto" && estado.modelos.vad.estado === "pronto";
 
-  /** Liga o microfone contínuo. Sem os modelos, abre o painel com a oferta de baixar. */
-  const ligarConversa = useCallback(
-    async (transcricaoPronta: boolean) => {
-      setAberto(true);
-      setErro(undefined);
-      if (!modelosProntos || !transcricaoPronta) return setErro("Baixe os modelos do assistente para conversar por voz.");
-      if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) return setErro("Este navegador não grava áudio.");
+  /** Liga o microfone contínuo, em espera da palavra de ativação. `peloUsuario`: veio de um clique ou atalho. */
+  const ligarEscuta = useCallback(
+    async (transcricaoPronta: boolean, peloUsuario: boolean): Promise<boolean> => {
+      if (escutaRef.current) return true;
+      if (peloUsuario) setErro(undefined);
+      const falta = !modelosProntos || !transcricaoPronta;
+      if (falta || !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) {
+        if (peloUsuario) {
+          setAberto(true);
+          setErro(falta ? "Baixe os modelos do assistente para conversar por voz." : "Este navegador não grava áudio.");
+        }
+        return false;
+      }
       const g = ++geracao.current;
       // Já conta como ligado enquanto o microfone abre: um segundo atalho desliga em vez de abrir outro microfone.
-      conversaRef.current = true;
-      setConversa(true);
+      escutaRef.current = true;
+      setEscuta(true);
       let desligar: () => void;
       try {
         desligar = await iniciarCaptura((pedaco) => {
           if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(pedaco as Float32Array<ArrayBuffer>);
         });
-      } catch {
-        if (g !== geracao.current) return;
-        conversaRef.current = false;
-        setConversa(false);
-        return setErro("Sem acesso ao microfone.");
+      } catch (e) {
+        if (g !== geracao.current) return false;
+        escutaRef.current = false;
+        setEscuta(false);
+        const negado = (e as Error).name === "NotAllowedError";
+        setAviso(negado ? "bloqueado" : "permitir");
+        if (peloUsuario && (e as Error).message !== PRECISA_GESTO) setErro(negado ? "O navegador bloqueou o microfone." : "Sem acesso ao microfone.");
+        return false;
       }
-      if (g !== geracao.current) return desligar(); // desligado enquanto abria
+      if (g !== geracao.current) return (desligar(), false); // desligado enquanto abria
       captura.current = desligar;
+      setAviso(undefined);
       enviar({ tipo: "conversa", ligada: true });
+      return true;
     },
     [modelosProntos, enviar],
   );
 
-  // Lê o ref, não o estado: dois atalhos seguidos antes de renderizar ainda alternam certo.
-  const alternarConversa = useCallback(
-    (transcricaoPronta: boolean) => (conversaRef.current ? desligarConversa() : void ligarConversa(transcricaoPronta)),
-    [desligarConversa, ligarConversa],
+  /**
+   * Sempre ouvindo: chamado pelo App quando os modelos ou as preferências mudam. No navegador, sem a permissão
+   * dada, não abre o pedido sozinho: mostra o aviso "Permitir microfone" (o navegador exige um clique).
+   */
+  const ouvirSozinho = useCallback(
+    (transcricaoPronta: boolean) => {
+      if (!estado?.preferencias.sempreOuvindo || pausado.current || escutaRef.current || !modelosProntos || !transcricaoPronta) return;
+      const permissao = NO_APP
+        ? Promise.resolve("granted")
+        : navigator.permissions?.query({ name: "microphone" as PermissionName }).then((p) => p.state, () => "prompt") ?? Promise.resolve("prompt");
+      void permissao.then((p) => {
+        if (p === "granted") void ligarEscuta(transcricaoPronta, false);
+        else setAviso(p === "denied" ? "bloqueado" : "permitir");
+      });
+    },
+    [estado?.preferencias.sempreOuvindo, modelosProntos, ligarEscuta],
+  );
+
+  /** Clique no indicador ou Ctrl Shift Espaço: pausa e retoma o microfone (privacidade). */
+  const alternarEscuta = useCallback(
+    (transcricaoPronta: boolean) => {
+      if (escutaRef.current) {
+        pausado.current = true;
+        return desligarEscuta();
+      }
+      pausado.current = false;
+      void ligarEscuta(transcricaoPronta, true);
+    },
+    [desligarEscuta, ligarEscuta],
+  );
+
+  /** Botão "Modo conversa": conversa já, sem dizer a palavra. */
+  const ativarConversa = useCallback(
+    async (transcricaoPronta: boolean) => {
+      setAberto(true);
+      pausado.current = false;
+      if (await ligarEscuta(transcricaoPronta, true)) enviar({ tipo: "ativar" });
+    },
+    [ligarEscuta, enviar],
   );
 
   const pararDeFalar = useCallback(() => {
@@ -178,14 +232,19 @@ export function useAssistente() {
     aoEventoEstado: setEstado, // downloads e preferências chegam pelo /ws
     fase: tocando ? ("falando" as const) : fase,
     tocando,
-    conversa,
+    escuta,
+    aviso,
+    // Em conversa: o microfone ligado e o assistente fora da espera da palavra.
+    conversa: escuta && fase !== "parado",
     falas,
     erro,
     aberto,
     setAberto,
     modelosProntos,
-    alternarConversa,
-    desligarConversa,
+    ouvirSozinho,
+    alternarEscuta,
+    ativarConversa,
+    desligarEscuta,
     pararDeFalar,
     enviarTexto,
     novaConversa,
