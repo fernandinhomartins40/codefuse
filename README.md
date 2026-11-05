@@ -57,6 +57,12 @@ O script faz backup do `settings.json` (`settings.json.bak-<data>`), não duplic
 
 No menu "⋯" do projeto, "Cobrança" alterna entre a assinatura da conta e uma chave de API. A chave fica no Gerenciador de Credenciais do Windows (`Painel Claude`, `api:<projeto>`), nunca em arquivo, log ou na tela. O modo fica em `cobranca` no `config/projetos.json`. Só em modo API a sessão recebe `ANTHROPIC_API_KEY`, lida na hora de cada turno. Mude a cobrança com o projeto parado.
 
+## Voz
+
+Segure Ctrl Espaço (ou o microfone ao lado do campo de mensagem) e fale: "no financeiro, roda os testes". A transcrição é local, com o modelo Parakeet em `data/modelos`; na primeira vez o painel oferece "Baixar modelo de voz (~490 MB)". Com o nome do projeto no início, o envio é imediato. Sem o nome, o Haiku decide pelo perfil fixo de `config/voz.json` (`{ "perfilRoteador": "<id>" }`; padrão: o primeiro perfil logado). Na dúvida, o painel pergunta "Para qual projeto?" e a próxima fala responde. Também entende "permitir", "negar", "parar", "status" e "próximo".
+
+Os projetos que precisam de você são falados um por vez, por prioridade; "próximo" (falado ou clicado) passa para o seguinte. Depois de 20 minutos sem uso, ao voltar aparece um resumo do que mudou. O microfone do topo só liga e desliga os avisos falados.
+
 ## Atalhos
 
 | Tecla | Ação |
@@ -66,6 +72,7 @@ No menu "⋯" do projeto, "Cobrança" alterna entre a assinatura da conta e uma 
 | Enter | Aprova o primeiro pedido pendente |
 | Esc | Nega o pedido em foco |
 | Ctrl . | Para o projeto aberto |
+| Ctrl Espaço | Segura para falar |
 
 ## Cuidados
 
