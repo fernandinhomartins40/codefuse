@@ -14,8 +14,8 @@ export interface EstadoVoz {
 
 declare global {
   interface Window {
-    /** Para o atalho global do app (Fase 4): inicia e para a gravação. */
-    painelVoz?: { iniciar: () => void; parar: () => void };
+    /** Para o atalho global do app (Fase 4): inicia e para a gravação; liga e desliga o modo conversa. */
+    painelVoz?: { iniciar?: () => void; parar?: () => void; alternarConversa?: () => void };
   }
 }
 
@@ -117,7 +117,7 @@ export function useVoz(opcoes: { aberto?: string; onResposta: (r: RespostaVoz) =
   useEffect(() => {
     let peloTeclado = false;
     const baixo = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey && e.code === "Space")) return;
+      if (!(e.ctrlKey && e.code === "Space") || e.shiftKey) return; // Ctrl Shift Espaço é o modo conversa
       e.preventDefault();
       if (e.repeat || peloTeclado) return;
       peloTeclado = true;
@@ -138,12 +138,12 @@ export function useVoz(opcoes: { aberto?: string; onResposta: (r: RespostaVoz) =
     window.addEventListener("keydown", baixo);
     window.addEventListener("keyup", cima);
     window.addEventListener("blur", sair);
-    window.painelVoz = { iniciar, parar: () => void parar() };
+    window.painelVoz = { ...window.painelVoz, iniciar, parar: () => void parar() };
     return () => {
       window.removeEventListener("keydown", baixo);
       window.removeEventListener("keyup", cima);
       window.removeEventListener("blur", sair);
-      delete window.painelVoz;
+      if (window.painelVoz) window.painelVoz = { alternarConversa: window.painelVoz.alternarConversa };
     };
   }, [iniciar, parar]);
 

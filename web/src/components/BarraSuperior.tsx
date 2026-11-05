@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { PerfilResumo } from "../../../src/tipos";
 
 const IconeMic = () => (
@@ -22,6 +23,7 @@ export function BarraSuperior(props: {
   temaClaro: boolean;
   onTema: () => void;
   onBusca: () => void;
+  botaoConversa?: ReactNode; // assistente de voz
 }) {
   return (
     <header className="flex flex-wrap items-center gap-2.5 border-b border-line bg-panel px-3.5 py-2.5">
@@ -73,6 +75,7 @@ export function BarraSuperior(props: {
         );
       })}
 
+      {props.botaoConversa}
       <button
         type="button"
         className="iconbtn"

@@ -10,6 +10,9 @@ import { Button } from "@/components/ui/button";
 import { BotaoMicCampo, FaixaVoz } from "@/components/Voz";
 import { useVoz } from "@/lib/voz";
 import { useFilaAtencao, useResumoAoVoltar } from "@/lib/atencao";
+import { useAssistente } from "@/lib/assistente";
+import { pararAudio } from "@/lib/reprodutor";
+import { BotaoConversa, PainelAssistente } from "@/components/Assistente";
 
 const campoDeTexto = (el: Element | null) =>
   el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el as HTMLElement | null)?.isContentEditable;
@@ -25,11 +28,17 @@ export default function App() {
 
   // RF-18: o microfone do campo e Ctrl Espaço gravam; o botão do topo só liga e desliga os avisos falados.
   const proximoRef = useRef(() => {});
+  const assistente = useAssistente();
   const gravador = useVoz({
     aberto: selecionado, // só o projeto escolhido pelo usuário conta como "aberto"
     onResposta: (r) => {
-      if (r.intencao.tipo === "proximo") proximoRef.current();
-      else if (voz && (r.intencao.tipo === "pergunta" || r.intencao.tipo === "status" || r.intencao.tipo === "nada")) falar(r.fala);
+      const t = r.intencao.tipo;
+      if (t === "proximo") proximoRef.current();
+      // O que o roteador rápido não resolve vai para o assistente, que responde falando.
+      else if ((t === "pergunta" || t === "status" || t === "nada") && r.texto.trim()) {
+        gravador.fechar();
+        assistente.enviarTexto(r.texto.trim());
+      } else if (voz && (r.intencao.tipo === "pergunta" || r.intencao.tipo === "status" || r.intencao.tipo === "nada")) falar(r.fala);
     },
   });
 
@@ -40,7 +49,32 @@ export default function App() {
       if (document.hidden) notificar(ev.texto);
     },
     (ev) => gravador.aoEventoModelo(ev.modelo),
+    (ev) => assistente.aoEventoEstado(ev.estado),
   );
+
+  // Modo conversa: botão do topo, Ctrl Shift Espaço e o atalho global do app.
+  const alternarConversa = useRef(() => {});
+  alternarConversa.current = () =>
+    assistente.conversa ? assistente.desligarConversa() : void assistente.ligarConversa(gravador.modelo?.estado === "pronto");
+  const tocandoRef = useRef(false);
+  tocandoRef.current = assistente.tocando || assistente.fase === "pensando";
+  const pararDeFalar = assistente.pararDeFalar;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.shiftKey && e.code === "Space") {
+        e.preventDefault();
+        if (!e.repeat) alternarConversa.current();
+      } else if (e.key === "Escape" && tocandoRef.current) {
+        // Esc cala o assistente antes de qualquer outra ação do Esc.
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        pararDeFalar();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.painelVoz = { ...window.painelVoz, alternarConversa: () => alternarConversa.current() };
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [pararDeFalar]);
   if (estado) carregou.current = true;
 
   const projetos = useMemo(() => ordenar(estado?.projetos ?? []), [estado]);
@@ -51,7 +85,7 @@ export default function App() {
 
   useEffect(() => {
     localStorage.setItem("voz", voz ? "on" : "off");
-    if (!voz && "speechSynthesis" in window) speechSynthesis.cancel();
+    if (!voz) pararAudio();
   }, [voz]);
 
   useEffect(() => {
@@ -130,6 +164,7 @@ export default function App() {
         temaClaro={temaClaro}
         onTema={() => setTemaClaro(!temaClaro)}
         onBusca={() => setBusca(true)}
+        botaoConversa={<BotaoConversa ligado={assistente.conversa} onClick={() => alternarConversa.current()} />}
       />
       {erro && (
         <div role="alert" className="flex items-center gap-3 border-b border-err bg-err-bg px-4 py-2 text-[13px] text-err">
@@ -166,8 +201,14 @@ export default function App() {
             key={aberto.id}
             projeto={aberto}
             perfis={estado?.perfis ?? []}
-            faixaVoz={<FaixaVoz voz={gravador} />}
+            faixaVoz={
+              <>
+                <PainelAssistente a={assistente} transcricao={gravador.modelo} baixarTranscricao={gravador.baixar} />
+                <FaixaVoz voz={gravador} />
+              </>
+            }
             botaoMic={<BotaoMicCampo voz={gravador} />}
+            paraAssistente={assistente.enviarTexto}
           />
         ) : (
           <main className="flex flex-1 items-center justify-center text-[13px] text-fg-3">

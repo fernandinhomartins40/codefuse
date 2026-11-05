@@ -16,16 +16,19 @@ export function ProjetoAberto({
   perfis,
   faixaVoz,
   botaoMic,
+  paraAssistente,
 }: {
   projeto: ProjetoResumo;
   perfis: PerfilResumo[];
   faixaVoz?: ReactNode; // RF-18: faixa acima do campo
   botaoMic?: ReactNode; // RF-18: microfone do campo (não é o liga/desliga dos avisos no topo)
+  paraAssistente?: (texto: string) => void; // o mesmo campo pode escrever para o assistente de voz
 }) {
   const [contaPendente, setContaPendente] = useState<string | null>(null);
   const [editandoCobranca, setEditandoCobranca] = useState(false);
   const [logCompleto, setLogCompleto] = useState(false);
   const [texto, setTexto] = useState("");
+  const [destino, setDestino] = useState<"projeto" | "assistente">("projeto");
   const conversaRef = useRef<HTMLDivElement>(null);
   const travado = ocupado(p);
   const base = `/projetos/${p.id}`;
@@ -40,6 +43,10 @@ export function ProjetoAberto({
 
   async function enviar(t: string) {
     if (!t.trim()) return;
+    if (destino === "assistente" && paraAssistente) {
+      paraAssistente(t.trim());
+      return setTexto("");
+    }
     if (await post(`${base}/mensagem`, { texto: t.trim() })) setTexto("");
   }
 
@@ -173,10 +180,21 @@ export function ProjetoAberto({
           void enviar(texto);
         }}
       >
+        {paraAssistente && (
+          <select
+            className="campo shrink-0 py-1.5"
+            aria-label="Destino da mensagem"
+            value={destino}
+            onChange={(e) => setDestino(e.target.value as "projeto" | "assistente")}
+          >
+            <option value="projeto">Projeto aberto</option>
+            <option value="assistente">Assistente</option>
+          </select>
+        )}
         <input
           className="campo min-w-0 flex-1"
-          aria-label={`Mensagem para ${p.nome}`}
-          placeholder={`Mensagem para ${p.nome}`}
+          aria-label={destino === "assistente" ? "Mensagem para o assistente" : `Mensagem para ${p.nome}`}
+          placeholder={destino === "assistente" ? "Mensagem para o assistente" : `Mensagem para ${p.nome}`}
           autoComplete="off"
           value={texto}
           onChange={(e) => setTexto(e.target.value)}
