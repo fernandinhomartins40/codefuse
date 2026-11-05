@@ -1,0 +1,16 @@
+[
+  {
+    "id": "loja",
+    "nome": "Loja virtual",
+    "pasta": "C:\\dev\\loja",
+    "perfil": "pessoal",
+    "prioridade": 1
+  },
+  {
+    "id": "financeiro",
+    "nome": "App financeiro",
+    "pasta": "C:\\dev\\financeiro",
+    "perfil": "empresa",
+    "prioridade": 2
+  }
+]
