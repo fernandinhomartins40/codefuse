@@ -63,7 +63,8 @@ function montar(opcoes: { frases?: string[]; segurar?: boolean } = {}) {
 test("frases e áudios saem na ordem, com o id da resposta", async () => {
   const m = montar({ frases: ["Primeira frase bem mais longa.", "Segunda.", "Terceira."] });
   m.texto("como está a loja");
-  await espera(120);
+  // Espera o fim da resposta em vez de um tempo fixo: com a máquina ocupada, 120 ms não bastavam.
+  while (!m.saida.some((x) => "fase" in x && x.fase === "parado")) await espera();
   const textos = m.saida.filter((x) => "tipo" in x && x.tipo === "assistente").map((x) => (x as { texto: string }).texto);
   assert.deepEqual(textos, ["Primeira frase bem mais longa.", "Segunda.", "Terceira."]);
   const audios = m.saida.filter((x) => "binario" in x).map((x) => (x as { binario: number[] }).binario);
