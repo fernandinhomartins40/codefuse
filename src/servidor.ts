@@ -17,6 +17,7 @@ import { apagarChave, chaveValida, gravarChave, lerChave } from "./chaves.js";
 import { lerHook, sessaoDoHook } from "./hooks.js";
 import { reavaliarEspera } from "./prioridade.js";
 import { rotasDeVoz } from "./voz/rotas.js";
+import { montarJarvis } from "./jarvis/montagem.js";
 import type { EstadoCompleto, EventoWs, MotivoAtencao, PerfilResumo } from "./tipos.js";
 
 const PORTA = Number(process.env.PORTA ?? 4777);
@@ -174,10 +175,15 @@ app.post("/api/projetos/:id/liberar", (req, res) => {
   const s = obterSessao(req.params.id, res);
   if (!s) return;
   if (s.status !== "em_espera") return void res.status(409).json({ erro: "O projeto não está em espera." });
-  liberados.add(s.projeto.id);
-  reavaliar();
+  liberar(s.projeto.id);
   res.json({ ok: true });
 });
+
+function liberar(projetoId: string): void {
+  if (sessoes.get(projetoId)?.status !== "em_espera") throw new Error("O projeto não está em espera.");
+  liberados.add(projetoId);
+  reavaliar();
+}
 
 // RF-15: hooks Stop e Notification de sessões abertas fora do painel. cwd sem projeto é ignorado.
 app.post("/api/hooks", (req, res) => {
@@ -189,7 +195,10 @@ app.post("/api/hooks", (req, res) => {
 });
 
 // RF-18: transcrição local e roteamento da fala para o projeto.
-rotasDeVoz(app, { sessoes, perfis, transmitir: (e) => transmitir(e) });
+const { transcritor } = rotasDeVoz(app, { sessoes, perfis, transmitir: (e) => transmitir(e) });
+
+// Assistente de voz: rotas /api/jarvis e conversa contínua pelo /ws-voz.
+const jarvis = montarJarvis(app, { sessoes, resumoPerfis, liberar, transmitir: (e) => transmitir(e), transcritor });
 
 app.use("/api", (_req, res) => {
   res.status(404).json({ erro: "Rota não encontrada." });
@@ -226,10 +235,26 @@ if (DEV) {
 
 // noServer: upgrades fora de /ws ficam para o HMR do vite.
 const wss = new WebSocketServer({ noServer: true });
+const wssVoz = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 });
 servidorHttp.on("upgrade", (req, socket, cabeca) => {
-  if (new URL(req.url ?? "/", "http://localhost").pathname !== "/ws") return;
-  wss.handleUpgrade(req, socket, cabeca, (ws) => wss.emit("connection", ws, req));
+  const caminho = new URL(req.url ?? "/", "http://localhost").pathname;
+  if (caminho === "/ws") wss.handleUpgrade(req, socket, cabeca, (ws) => wss.emit("connection", ws, req));
+  // O assistente age nos projetos: só a página do próprio painel conecta (sites abertos no navegador não).
+  else if (caminho === "/ws-voz") {
+    if (origemLocal(req.headers.origin)) wssVoz.handleUpgrade(req, socket, cabeca, (ws) => jarvis.conectar(ws));
+    else socket.destroy();
+  }
 });
+
+function origemLocal(origem: string | undefined): boolean {
+  if (!origem) return true; // clientes fora do navegador não mandam Origin
+  try {
+    const u = new URL(origem);
+    return (u.hostname === "localhost" || u.hostname === "127.0.0.1") && Number(u.port) === PORTA;
+  } catch {
+    return false;
+  }
+}
 
 function transmitir(evento: EventoWs): void {
   const dados = JSON.stringify(evento);
@@ -252,6 +277,8 @@ servidorHttp.listen(PORTA, "127.0.0.1", () => {
 export async function encerrar(): Promise<void> {
   for (const s of sessoes.values()) if (s.ocupado) s.parar();
   for (const cliente of wss.clients) cliente.terminate();
+  for (const cliente of wssVoz.clients) cliente.terminate();
+  await jarvis.encerrar();
   const fechado = new Promise((resolve) => servidorHttp.close(resolve));
   servidorHttp.closeAllConnections();
   await fechado;

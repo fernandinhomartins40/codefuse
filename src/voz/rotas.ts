@@ -15,7 +15,7 @@ const MAX_BYTES = MAX_SEGUNDOS * TAXA * 4; // Float32 mono
 export function rotasDeVoz(
   app: express.Express,
   d: { sessoes: Map<string, Sessao>; perfis: Perfil[]; transmitir: (e: EventoWs) => void },
-): void {
+): { transcritor: ReturnType<typeof criarTranscritor> } {
   const transcritor = criarTranscritor();
   // Pré-aquece sem travar a subida: a primeira fala não paga o carregamento.
   if (transcritor.estadoModelo().estado === "pronto") {
@@ -138,4 +138,5 @@ export function rotasDeVoz(
     if (erro?.type === "entity.too.large") return void res.status(413).json({ erro: `Áudio longo demais. O limite é ${MAX_SEGUNDOS} segundos.` });
     next(erro);
   });
+  return { transcritor }; // o assistente de voz usa o mesmo motor
 }
