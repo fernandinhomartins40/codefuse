@@ -192,7 +192,10 @@ export function criarCerebro(opcoes: OpcoesCerebro): Cerebro {
   const url = `${(opcoes.urlBase ?? URL_PADRAO).replace(/\/+$/, "")}/chat/completions`;
   const modelo = opcoes.modelo ?? MODELO_PADRAO;
 
-  let salvas: MensagemSalva[] = (opcoes.historicoSalvo ?? []).slice(-MAX_TURNOS * 2);
+  // data/jarvis.json editado à mão ou estragado: entradas inválidas ficam de fora em vez de derrubar a subida.
+  let salvas: MensagemSalva[] = (opcoes.historicoSalvo ?? [])
+    .filter((m) => (m?.papel === "user" || m?.papel === "assistant") && typeof m.texto === "string")
+    .slice(-MAX_TURNOS * 2);
   let historico: Mensagem[] = salvas.map((m) => ({ role: m.papel, content: m.texto }));
   let atual: { abort: AbortController; feito: Promise<void> } | undefined;
 

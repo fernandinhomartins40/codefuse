@@ -223,3 +223,11 @@ test("erros curtos em pt-BR: sem chave, 401, 402, 429 e rede", async () => {
   assert.match(rede.ev.erros[0], /Sem conexão com o DeepSeek/);
   assert.equal(rede.ev.fim, 1);
 });
+
+test("histórico salvo com entradas estragadas não impede subir; só as válidas voltam", async () => {
+  const estragado = [null, 3, { papel: "x", texto: "?" }, { papel: "user" }, { papel: "user", texto: "oi", quando: 1 }] as unknown as MensagemSalva[];
+  const f = fetchFalso([sse([texto("Oi.")])]);
+  const c = criarCerebro({ ferramentas: painelFalso().f, chave: () => "k", fetch: f.f, historicoSalvo: estragado });
+  await c.conversar("tudo bem?", coletor().eventos);
+  assert.deepEqual(f.corpos[0].messages.slice(1).map((m: any) => m.content), ["oi", "tudo bem?"]);
+});
