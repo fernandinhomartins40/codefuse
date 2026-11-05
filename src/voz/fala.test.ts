@@ -12,11 +12,11 @@ after(() => rmSync(vazia, { recursive: true, force: true }));
 test("pasta vazia: voz ausente", () => {
   const fala = criarFala({ pastaModelos: vazia });
   assert.deepEqual(fala.estado(), { estado: "ausente", progresso: 0 });
-  assert.equal(fala.vozAtual(), "faber-medium");
+  assert.equal(fala.vozAtual(), "miro-high");
 });
 
 test("sintetizar sem modelo dá erro claro", async () => {
-  await assert.rejects(criarFala({ pastaModelos: vazia }).sintetizar("Oi"), /Voz faber-medium ausente/);
+  await assert.rejects(criarFala({ pastaModelos: vazia }).sintetizar("Oi"), /Voz miro-high ausente/);
 });
 
 const real = criarFala();
