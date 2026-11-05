@@ -6,6 +6,10 @@ import { CommandDialog, CommandEmpty, CommandInput, CommandItem, CommandList } f
 import { aoErro, post, useEstado } from "@/lib/socket";
 import { falar, notificar, pedirNotificacaoNoPrimeiroClique } from "@/lib/avisos";
 import { ocupado, ordenar } from "@/lib/projetos";
+import { Button } from "@/components/ui/button";
+import { BotaoMicCampo, FaixaVoz } from "@/components/Voz";
+import { useVoz } from "@/lib/voz";
+import { useFilaAtencao, useResumoAoVoltar } from "@/lib/atencao";
 
 const campoDeTexto = (el: Element | null) =>
   el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el as HTMLElement | null)?.isContentEditable;
@@ -19,14 +23,31 @@ export default function App() {
   const [agora, setAgora] = useState(Date.now());
   const carregou = useRef(false);
 
-  const { estado, conectado } = useEstado((ev) => {
-    if (voz) falar(ev.texto);
-    if (document.hidden) notificar(ev.texto);
+  // RF-18: o microfone do campo e Ctrl Espaço gravam; o botão do topo só liga e desliga os avisos falados.
+  const proximoRef = useRef(() => {});
+  const gravador = useVoz({
+    aberto: selecionado, // só o projeto escolhido pelo usuário conta como "aberto"
+    onResposta: (r) => {
+      if (r.intencao.tipo === "proximo") proximoRef.current();
+      else if (voz && (r.intencao.tipo === "pergunta" || r.intencao.tipo === "status" || r.intencao.tipo === "nada")) falar(r.fala);
+    },
   });
+
+  const { estado, conectado } = useEstado(
+    (ev) => {
+      // Permissão e erro são falados pela fila de atenção, um por vez (RF-19).
+      if (voz && ev.motivo !== "permissao" && ev.motivo !== "erro") falar(ev.texto);
+      if (document.hidden) notificar(ev.texto);
+    },
+    (ev) => gravador.aoEventoModelo(ev.modelo),
+  );
   if (estado) carregou.current = true;
 
   const projetos = useMemo(() => ordenar(estado?.projetos ?? []), [estado]);
   const aberto = projetos.find((p) => p.id === selecionado) ?? projetos[0];
+  const fila = useFilaAtencao(projetos, voz);
+  proximoRef.current = fila.proximo;
+  const resumo = useResumoAoVoltar(projetos, voz);
 
   useEffect(() => {
     localStorage.setItem("voz", voz ? "on" : "off");
@@ -118,10 +139,36 @@ export default function App() {
           </button>
         </div>
       )}
+      {resumo.aviso && (
+        <div role="status" className="flex flex-wrap items-center gap-3 border-b border-line bg-raised px-4 py-2 text-[13px]">
+          <span className="flex-1">{resumo.aviso.texto}</span>
+          <Button
+            onClick={() => {
+              setSelecionado(resumo.aviso!.projetoId);
+              resumo.dispensar();
+            }}
+          >
+            Ver {resumo.aviso.nome}
+          </Button>
+          <Button onClick={resumo.dispensar}>Dispensar</Button>
+        </div>
+      )}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <ListaProjetos projetos={projetos} selecionado={aberto?.id} agora={agora} onAbrir={setSelecionado} />
+        <ListaProjetos
+          projetos={projetos}
+          selecionado={aberto?.id}
+          agora={agora}
+          onAbrir={setSelecionado}
+          fila={{ posicao: fila.posicao, total: fila.total, onProximo: fila.proximo }}
+        />
         {aberto ? (
-          <ProjetoAberto key={aberto.id} projeto={aberto} perfis={estado?.perfis ?? []} />
+          <ProjetoAberto
+            key={aberto.id}
+            projeto={aberto}
+            perfis={estado?.perfis ?? []}
+            faixaVoz={<FaixaVoz voz={gravador} />}
+            botaoMic={<BotaoMicCampo voz={gravador} />}
+          />
         ) : (
           <main className="flex flex-1 items-center justify-center text-[13px] text-fg-3">
             {estado ? "Escolha um projeto na lista." : "Carregando projetos."}

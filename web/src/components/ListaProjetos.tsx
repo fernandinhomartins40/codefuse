@@ -6,6 +6,7 @@ export function ListaProjetos(props: {
   selecionado?: string;
   agora: number;
   onAbrir: (id: string) => void;
+  fila?: { posicao: number; total: number; onProximo: () => void }; // RF-19
 }) {
   return (
     <nav
@@ -20,7 +21,18 @@ export function ListaProjetos(props: {
           <section key={g.titulo} aria-label={g.titulo}>
             <div className="rotulo flex justify-between px-4 pt-3.5 pb-1.5">
               <span>{g.titulo}</span>
-              <span>{itens.length}</span>
+              {g.titulo === "Precisa de você" && props.fila && props.fila.posicao > 0 && props.fila.total > 1 ? (
+                <span className="flex items-center gap-2">
+                  <span aria-label={`Aviso ${props.fila.posicao} de ${props.fila.total}`}>
+                    {props.fila.posicao} de {props.fila.total}
+                  </span>
+                  <button type="button" className="rotulo border-0 bg-transparent p-0 underline" onClick={props.fila.onProximo}>
+                    Próximo
+                  </button>
+                </span>
+              ) : (
+                <span>{itens.length}</span>
+              )}
             </div>
             {itens.map((p) => (
               <button
