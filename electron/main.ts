@@ -139,7 +139,8 @@ function criarJanela(visivel: boolean): void {
     show: false,
     backgroundColor: "#0E1013",
     autoHideMenuBar: true,
-    webPreferences: { backgroundThrottling: false, contextIsolation: true, sandbox: true },
+    // A voz do assistente e os avisos tocam sem esperar um clique na página.
+    webPreferences: { backgroundThrottling: false, contextIsolation: true, sandbox: true, autoplayPolicy: "no-user-gesture-required" },
   });
   if (e.maximizada) janela.maximize();
   janela.once("ready-to-show", () => visivel && janela?.show());
@@ -218,21 +219,29 @@ app.on("before-quit", (ev) => {
 });
 
 // Push-to-talk global (RF-19): segurar Ctrl+Espaço chama a voz do painel mesmo com a janela oculta.
+// Ctrl+Shift+Espaço liga e desliga o modo conversa do assistente.
 let pararAtalho: (() => void) | undefined;
 
 function iniciarAtalhoGlobal(): void {
   try {
     const { uIOhook, UiohookKey } = createRequire(import.meta.url)("uiohook-napi") as typeof import("uiohook-napi");
     let falando = false;
-    const chamar = (metodo: "iniciar" | "parar") =>
+    let alternou = false; // a repetição da tecla segurada não liga e desliga de novo
+    const chamar = (metodo: "iniciar" | "parar" | "alternarConversa") =>
       janela?.webContents.executeJavaScript(`window.painelVoz?.${metodo}?.()`, true).catch((e) => console.error("Atalho de voz:", e));
     uIOhook.on("keydown", (e) => {
       // Com a janela em foco quem trata o atalho é a própria página.
       if (falando || e.keycode !== UiohookKey.Space || !e.ctrlKey || janela?.isFocused()) return;
+      if (e.shiftKey) {
+        if (!alternou) void chamar("alternarConversa");
+        alternou = true;
+        return;
+      }
       falando = true;
       void chamar("iniciar");
     });
     uIOhook.on("keyup", (e) => {
+      if (e.keycode === UiohookKey.Space) alternou = false;
       if (!falando || (e.keycode !== UiohookKey.Space && e.keycode !== UiohookKey.Ctrl && e.keycode !== UiohookKey.CtrlRight)) return;
       falando = false;
       void chamar("parar");
