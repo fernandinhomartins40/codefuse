@@ -3,6 +3,7 @@
 import type { Cerebro, EventosResposta, FerramentasPainel, MensagemSalva, OpcoesCerebro } from "./contratos.js";
 import { criarDivisor } from "./frases.js";
 import { PERSONA } from "./persona.js";
+import { listarPastas } from "../gestao.js";
 
 export const MODELO_PADRAO = "deepseek-flash"; // modelo de chat atual da DeepSeek (nov/2026)
 export const URL_PADRAO = "https://api.deepseek.com";
@@ -26,6 +27,7 @@ interface Ferramenta {
   nome: string;
   descricao: string;
   parametros: Record<string, { type: string; description: string }>;
+  opcionais?: string[];
   executar(args: Record<string, unknown>, f: FerramentasPainel): string;
 }
 
@@ -124,8 +126,40 @@ export const FERRAMENTAS: Ferramenta[] = [
     descricao: "Mostra as contas do Claude: nome, se está logada e o uso em porcentagem. Só informação.",
     parametros: {},
     executar(_a, f) {
-      const linhas = f.perfis().map((p) => `${p.nome} | logada=${p.logado ? "sim" : "não"} | uso=${p.usoPercentual ?? "?"}%`);
+      const linhas = f.perfis().map((p) => `id=${p.id} | ${p.nome} | logada=${p.logado ? "sim" : "não"} | uso=${p.usoPercentual ?? "?"}%`);
       return linhas.join("\n") || "Nenhuma conta cadastrada.";
+    },
+  },
+  {
+    nome: "listar_pastas",
+    descricao: "Lista as subpastas de um caminho completo (ex.: C:\\dev), para achar a pasta de um projeto pelo nome. Caminho vazio lista as unidades.",
+    parametros: { caminho: { type: "string", description: "caminho completo, ou vazio para as unidades" } },
+    executar(a) {
+      const l = listarPastas(texto(a.caminho));
+      if (!l.caminho) return `Unidades: ${l.unidades?.join(", ") || "nenhuma"}.`;
+      return `Pasta ${l.caminho} tem ${l.pastas.length} subpastas: ${curto(l.pastas.join(", "), 2000) || "nenhuma"}.`;
+    },
+  },
+  {
+    nome: "criar_projeto",
+    descricao:
+      "Cadastra uma pasta como projeto novo no painel. Só use quando o usuário pedir. A conta é a que o usuário disser; se ele não disse a pasta ou a conta, pergunte antes.",
+    parametros: {
+      nome: { type: "string", description: "nome do projeto" },
+      pasta: { type: "string", description: "caminho completo de uma pasta existente" },
+      conta: { type: "string", description: "id da conta dita pelo usuário (veja uso_das_contas)" },
+      prioridade: { type: "integer", description: "opcional; 1 é a mais alta" },
+    },
+    opcionais: ["prioridade"],
+    executar(a, f) {
+      const r = f.criarProjeto({
+        nome: texto(a.nome),
+        pasta: texto(a.pasta),
+        perfil: texto(a.conta),
+        prioridade: typeof a.prioridade === "number" ? a.prioridade : undefined,
+      });
+      if ("erro" in r) throw new Error(r.erro);
+      return `Projeto ${r.nome} criado (id=${r.id}, prioridade ${r.prioridade}).`;
     },
   },
 ];
@@ -135,7 +169,7 @@ const DEFINICOES = FERRAMENTAS.map((t) => ({
   function: {
     name: t.nome,
     description: t.descricao,
-    parameters: { type: "object", properties: t.parametros, required: Object.keys(t.parametros) },
+    parameters: { type: "object", properties: t.parametros, required: Object.keys(t.parametros).filter((k) => !t.opcionais?.includes(k)) },
   },
 }));
 

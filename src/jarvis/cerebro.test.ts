@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { criarDivisor, limpar } from "./frases.js";
 import { criarCerebro, executarFerramenta, FERRAMENTAS, SEM_CHAVE } from "./cerebro.js";
 import { PERSONA } from "./persona.js";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { EventosResposta, FerramentasPainel, MensagemSalva } from "./contratos.js";
 import type { ProjetoResumo } from "../tipos.js";
 
@@ -94,6 +97,10 @@ function painelFalso() {
     responderPermissao: (...a) => void acoes.push(["permissao", ...a]),
     parar: (...a) => void acoes.push(["parar", ...a]),
     liberar: (...a) => void acoes.push(["liberar", ...a]),
+    criarProjeto: (novo) => {
+      acoes.push(["criar", novo]);
+      return novo.perfil === "pessoal" ? projeto("site", novo.nome, { prioridade: 3 }) : { erro: `Conta desconhecida: ${novo.perfil}.` };
+    },
   };
   return { f, acoes };
 }
@@ -143,9 +150,21 @@ test("handlers das ferramentas chamam o painel e validam ids", () => {
   assert.deepEqual(acoes, [["permissao", "loja", "p1", true], ["parar", "loja"], ["liberar", "fin"]]);
 });
 
+test("criar_projeto repassa a conta dita pelo usuário e devolve o erro; listar_pastas lê subpastas", () => {
+  const { f, acoes } = painelFalso();
+  const args = (conta: string) => JSON.stringify({ nome: "Site", pasta: "C:\\dev\\site", conta });
+  assert.equal(executarFerramenta("criar_projeto", args("pessoal"), f), "Projeto Site criado (id=site, prioridade 3).");
+  assert.equal(executarFerramenta("criar_projeto", args("outra"), f), "Erro: Conta desconhecida: outra.");
+  assert.deepEqual(acoes[0], ["criar", { nome: "Site", pasta: "C:\\dev\\site", perfil: "pessoal", prioridade: undefined }]);
+  const dir = mkdtempSync(join(tmpdir(), "painel-"));
+  mkdirSync(join(dir, "loja"));
+  assert.equal(executarFerramenta("listar_pastas", JSON.stringify({ caminho: dir }), f), `Pasta ${dir} tem 1 subpastas: loja.`);
+  assert.match(executarFerramenta("listar_pastas", '{"caminho":""}', f), /^Unidades: /);
+});
+
 test("nenhuma ferramenta troca ou escolhe conta", () => {
   for (const t of FERRAMENTAS) assert.doesNotMatch(`${t.nome} ${t.descricao}`, /troca(r)? (de )?conta|trocar_conta|perfil\b|escolher conta|mudar conta/i);
-  assert.deepEqual(FERRAMENTAS.map((t) => t.nome).sort(), ["enviar_mensagem", "liberar", "listar_projetos", "parar", "responder_permissao", "uso_das_contas", "ver_projeto"]);
+  assert.deepEqual(FERRAMENTAS.map((t) => t.nome).sort(), ["criar_projeto", "enviar_mensagem", "liberar", "listar_pastas", "listar_projetos", "parar", "responder_permissao", "uso_das_contas", "ver_projeto"]);
   assert.match(PERSONA, /NUNCA troque, escolha ou sugira trocar de conta/);
 });
 
