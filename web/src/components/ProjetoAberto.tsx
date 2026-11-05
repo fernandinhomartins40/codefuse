@@ -17,12 +17,14 @@ export function ProjetoAberto({
   faixaVoz,
   botaoMic,
   paraAssistente,
+  acaoNaFaixa = false,
 }: {
   projeto: ProjetoResumo;
   perfis: PerfilResumo[];
   faixaVoz?: ReactNode; // RF-18: faixa acima do campo
   botaoMic?: ReactNode; // RF-18: microfone do campo (não é o liga/desliga dos avisos no topo)
   paraAssistente?: (texto: string) => void; // o mesmo campo pode escrever para o assistente de voz
+  acaoNaFaixa?: boolean; // a faixa do assistente já mostra um botão sólido
 }) {
   const [contaPendente, setContaPendente] = useState<string | null>(null);
   const [editandoCobranca, setEditandoCobranca] = useState(false);
@@ -30,11 +32,17 @@ export function ProjetoAberto({
   const [texto, setTexto] = useState("");
   const [destino, setDestino] = useState<"projeto" | "assistente">("projeto");
   const conversaRef = useRef<HTMLDivElement>(null);
+  const focoNaCobranca = useRef(false); // o foco vai para o formulário, não volta ao botão ⋯
   const travado = ocupado(p);
   const base = `/projetos/${p.id}`;
   const nomePerfil = (id: string) => perfis.find((x) => x.id === id)?.nome ?? id;
   // Um botão sólido por vez: Enviar só é sólido quando nada mais pede ação.
-  const outraAcao = p.permissoes.length > 0 || p.status === "erro" || contaPendente !== null || editandoCobranca;
+  const outraAcao = acaoNaFaixa || p.permissoes.length > 0 || p.status === "erro" || contaPendente !== null || editandoCobranca;
+
+  // Começou a trabalhar com a troca por confirmar: a troca só vale com o projeto parado.
+  useEffect(() => {
+    if (travado) setContaPendente(null);
+  }, [travado]);
 
   useEffect(() => {
     const c = conversaRef.current;
@@ -102,11 +110,24 @@ export function ProjetoAberto({
               <circle cx="19" cy="12" r="1.6" />
             </svg>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
+          <DropdownMenuContent
+            align="end"
+            onCloseAutoFocus={(e) => {
+              if (!focoNaCobranca.current) return;
+              focoNaCobranca.current = false;
+              e.preventDefault();
+              // Depois do menu desmontar; antes disso o foco preso no menu se perde.
+              setTimeout(() => document.querySelector<HTMLInputElement>('input[name="cobranca"]:checked')?.focus());
+            }}
+          >
             <DropdownMenuItem disabled={travado} onSelect={() => post(`${base}/nova-conversa`)}>
               Nova conversa
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={travado} onSelect={() => setEditandoCobranca(true)}>
+            <DropdownMenuItem disabled={travado} onSelect={() => {
+                focoNaCobranca.current = true;
+                setEditandoCobranca(true);
+              }}
+            >
               Cobrança
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -133,7 +154,7 @@ export function ProjetoAberto({
         </div>
       )}
 
-      <div ref={conversaRef} className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-[18px]">
+      <div ref={conversaRef} role="log" aria-label={`Conversa de ${p.nome}`} className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-[18px]">
         {p.log.length === 0 && <p className="dica">Nenhuma mensagem ainda. Escreva abaixo para começar.</p>}
         <Conversa log={p.log} logCompleto={logCompleto} />
         {p.permissoes.map((pd, i) => (
