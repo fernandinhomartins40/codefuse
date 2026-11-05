@@ -55,3 +55,42 @@ async function para16k(x: Float32Array, taxa: number): Promise<Float32Array> {
   fonte.start();
   return (await off.startRendering()).getChannelData(0);
 }
+
+// Modo conversa: junta 640 amostras (40 ms a 16 kHz) e entrega cada pedaço.
+const PROCESSADOR_CONTINUO = `class Envio extends AudioWorkletProcessor {
+  constructor() { super(); this.b = new Float32Array(640); this.n = 0; }
+  process(entradas) {
+    const c = entradas[0] && entradas[0][0];
+    if (c) for (let i = 0; i < c.length; i++) { this.b[this.n++] = c[i]; if (this.n === 640) { this.port.postMessage(this.b.slice(0)); this.n = 0; } }
+    return true;
+  }
+}
+registerProcessor("envio", Envio);`;
+
+/** Microfone contínuo em Float32 16 kHz. Devolve a função que desliga. */
+export async function iniciarCaptura(enviar: (pedaco: Float32Array) => void): Promise<() => void> {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  });
+  // Com a taxa fixa em 16 kHz o próprio navegador reamostra o microfone.
+  const ctx = new AudioContext({ sampleRate: TAXA });
+  try {
+    await ctx.resume();
+    const url = URL.createObjectURL(new Blob([PROCESSADOR_CONTINUO], { type: "text/javascript" }));
+    await ctx.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    stream.getTracks().forEach((t) => t.stop());
+    void ctx.close();
+    throw e;
+  }
+  const fonte = ctx.createMediaStreamSource(stream);
+  const no = new AudioWorkletNode(ctx, "envio", { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
+  no.port.onmessage = (e: MessageEvent<Float32Array>) => enviar(e.data);
+  fonte.connect(no);
+  return () => {
+    fonte.disconnect();
+    stream.getTracks().forEach((t) => t.stop());
+    void ctx.close();
+  };
+}
