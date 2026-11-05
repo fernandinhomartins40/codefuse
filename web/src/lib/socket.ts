@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EstadoCompleto, EventoWs } from "../../../src/tipos";
 
 type Atencao = Extract<EventoWs, { tipo: "atencao" }>;
+type Voz = Extract<EventoWs, { tipo: "voz" }>;
 
 export function aplicarEvento(estado: EstadoCompleto | null, ev: EventoWs): EstadoCompleto | null {
   if (ev.tipo === "estado") return { perfis: ev.perfis, projetos: ev.projetos };
@@ -18,11 +19,13 @@ export function aplicarEvento(estado: EstadoCompleto | null, ev: EventoWs): Esta
 }
 
 /** Estado vivo do servidor via WebSocket, com reconexão (backoff até 5 s). */
-export function useEstado(onAtencao: (ev: Atencao) => void) {
+export function useEstado(onAtencao: (ev: Atencao) => void, onVoz?: (ev: Voz) => void) {
   const [estado, setEstado] = useState<EstadoCompleto | null>(null);
   const [conectado, setConectado] = useState(false);
   const onAtencaoRef = useRef(onAtencao);
   onAtencaoRef.current = onAtencao;
+  const onVozRef = useRef(onVoz);
+  onVozRef.current = onVoz;
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -50,6 +53,7 @@ export function useEstado(onAtencao: (ev: Atencao) => void) {
           if (primeiroEstadoEm && Date.now() - primeiroEstadoEm > 1500) onAtencaoRef.current(ev);
           return;
         }
+        if (ev.tipo === "voz") return onVozRef.current?.(ev);
         setEstado((e) => aplicarEvento(e, ev));
       };
       ws.onclose = () => {
