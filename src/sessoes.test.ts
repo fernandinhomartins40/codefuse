@@ -141,3 +141,34 @@ test("modo api não alimenta o uso da conta", async () => {
   await s.enviar("oi");
   assert.equal(emitiu, false);
 });
+
+test("pausa por limite sobrevive ao reinício do servidor e retoma na mesma conta", async () => {
+  const resetSeg = Math.floor(Date.now() / 1000) + 3600;
+  const { query } = queryFalsa([[limite({ status: "rejected", resetsAt: resetSeg, utilization: 1 })]]);
+  const antes = new Sessao(projeto(), perfil, {}, { query, agendar: () => () => {} });
+  const salvos: ReturnType<Sessao["estadoSalvo"]>[] = [];
+  antes.on("persistir", () => salvos.push(antes.estadoSalvo()));
+  await antes.enviar("faz o checkout");
+  await antes.enviar("e depois o carrinho");
+  const salvo = JSON.parse(JSON.stringify(salvos.at(-1)));
+  assert.deepEqual(salvo.pausa, { ate: resetSeg * 1000, fila: [MENSAGEM_RETOMADA, "e depois o carrinho"] });
+
+  // Servidor reiniciado: nova Sessao a partir do estado.json.
+  const depois = queryFalsa([[{ type: "result", subtype: "success", is_error: false, result: "Feito.", session_id: "s1" } as Partial<SDKMessage>]]);
+  const agendados: (() => void)[] = [];
+  const s = new Sessao(projeto(), perfil, salvo, { query: depois.query, agendar: (fn) => (agendados.push(fn), () => {}) });
+  assert.equal(s.status, "pausado_limite");
+  assert.equal(s.pausadoAte, resetSeg * 1000);
+  assert.equal(agendados.length, 1);
+  agendados[0]();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(depois.chamadas[0].prompt, MENSAGEM_RETOMADA);
+  assert.equal(depois.chamadas[0].options?.env?.CLAUDE_CONFIG_DIR, perfil.pasta);
+
+  // Parar durante a pausa apaga a pausa salva.
+  const p = new Sessao(projeto(), perfil, salvo, { query: depois.query, agendar: () => () => {} });
+  let ultimo = p.estadoSalvo();
+  p.on("persistir", () => (ultimo = p.estadoSalvo()));
+  p.parar();
+  assert.equal(ultimo.pausa, undefined);
+});

@@ -27,6 +27,7 @@ export interface Projeto {
 export interface EstadoProjetoSalvo {
   sessionId?: string;
   log?: EntradaLog[]; // últimas 30
+  pausa?: { ate: number; fila: string[] }; // RF-12: pausa por limite com horário, para a retomada sobreviver ao reinício
 }
 
 /** Expande %VARIAVEL% (Windows), $VARIAVEL e ~ no início do caminho. */

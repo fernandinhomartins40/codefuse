@@ -74,6 +74,19 @@ export class Sessao extends EventEmitter {
     this.consultar = deps.query ?? queryDoSdk;
     this.agendar = deps.agendar ?? agendarPadrao;
     this.lerChave = deps.lerChave ?? lerChaveDoCofre;
+    const pausa = salvo.pausa;
+    if (pausa && typeof pausa.ate === "number" && Array.isArray(pausa.fila)) {
+      // Servidor reiniciado durante a pausa por limite: volta a pausar e retoma na mesma conta.
+      this.fila = pausa.fila.filter((t) => typeof t === "string");
+      if (this.fila[0] !== MENSAGEM_RETOMADA) this.fila.unshift(MENSAGEM_RETOMADA);
+      this.agendarRetomada(pausa.ate);
+    }
+  }
+
+  /** O que vai para data/estado.json (RF-08). */
+  estadoSalvo(): EstadoProjetoSalvo {
+    const pausa = this.status === "pausado_limite" && this.pausadoAte ? { ate: this.pausadoAte, fila: [...this.fila] } : undefined;
+    return { sessionId: this.sessionId, log: this.log.slice(-30), pausa };
   }
 
   get filaAtual(): readonly string[] {
@@ -315,26 +328,33 @@ export class Sessao extends EventEmitter {
     this.pausadoAte = ms;
     this.fila.unshift(MENSAGEM_RETOMADA);
     if (ms) {
+      this.agendarRetomada(ms);
       this.registrar("sistema", `Limite atingido. Retoma sozinho às ${hora(ms)}, na mesma conta.`);
-      this.definirStatus("pausado_limite", `Retoma às ${hora(ms)}`);
-      this.cancelarTimer = this.agendar(() => {
-        this.cancelarTimer = undefined;
-        this.pausadoAte = undefined;
-        this.registrar("sistema", "Limite renovado. Retomando.");
-        this.definirStatus("parado", "");
-        void this.processarFila();
-      }, Math.max(ms - Date.now() + 60_000, 60_000));
     } else {
       this.registrar("sistema", "Limite atingido. Horário de renovação desconhecido. Retome manualmente.");
       this.definirStatus("pausado_limite", "Limite atingido");
     }
   }
 
+  private agendarRetomada(ms: number): void {
+    this.pausadoAte = ms;
+    this.definirStatus("pausado_limite", `Retoma às ${hora(ms)}`);
+    this.cancelarTimer = this.agendar(() => {
+      this.cancelarTimer = undefined;
+      this.pausadoAte = undefined;
+      this.registrar("sistema", "Limite renovado. Retomando.");
+      this.definirStatus("parado", "");
+      void this.processarFila();
+    }, Math.max(ms - Date.now() + 60_000, 60_000));
+  }
+
   private cancelarRetomada(): void {
+    const pausado = this.pausadoAte !== undefined;
     this.cancelarTimer?.();
     this.cancelarTimer = undefined;
     this.pausadoAte = undefined;
     if (this.fila[0] === MENSAGEM_RETOMADA) this.fila.shift();
+    if (pausado) this.emit("persistir"); // a pausa salva não pode voltar depois de parar ou trocar a conta
   }
 
   private pedirPermissao(

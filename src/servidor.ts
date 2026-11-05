@@ -39,7 +39,7 @@ const liberados = new Set<string>(); // RF-17: "Rodar mesmo assim"
 const reavaliar = () => reavaliarEspera([...sessoes.values()], usoPorPerfil, liberados);
 
 function persistir(s: Sessao): void {
-  estadoSalvo[s.projeto.id] = { sessionId: s.sessionId, log: s.log.slice(-30) };
+  estadoSalvo[s.projeto.id] = s.estadoSalvo();
   salvarEstado(estadoSalvo);
 }
 
