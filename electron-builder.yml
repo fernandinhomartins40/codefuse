@@ -1,0 +1,40 @@
+# Instalador do Windows (RF-20): npm run dist gera release\Painel Claude Setup <versão>.exe
+appId: br.painel.claude
+directories:
+  output: release
+  buildResources: build
+files:
+  - package.json
+  - dist/**
+  - web/dist/**
+  - config/*.json
+  - build/icon.ico
+# Binários nativos e o claude.exe do SDK precisam existir fora do asar para serem carregados ou executados.
+asarUnpack:
+  - node_modules/@anthropic-ai/**
+  - node_modules/sherpa-onnx-*/**
+  - node_modules/@napi-rs/**
+  - node_modules/uiohook-napi/**
+# Todos são N-API: o mesmo binário serve ao Node e ao Electron.
+npmRebuild: false
+# Sem isto, um ELECTRON_RUN_AS_NODE herdado (o VS Code define) faria o exe rodar como Node puro.
+electronFuses:
+  runAsNode: false
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.ico
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Painel Claude
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  # Os dados ficam em %APPDATA%\Painel Claude e sobrevivem à desinstalação.
+  deleteAppDataOnUninstall: false
+  include: build/installer.nsh

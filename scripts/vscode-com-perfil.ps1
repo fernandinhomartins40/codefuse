@@ -10,7 +10,8 @@ param(
   [string]$Pasta = "."
 )
 
-$raiz = Split-Path -Parent $PSScriptRoot
+# config do app (RF-20) quando PAINEL_DADOS aponta para %APPDATA%\Painel Claude.
+$raiz = if ($env:PAINEL_DADOS) { $env:PAINEL_DADOS } else { Split-Path -Parent $PSScriptRoot }
 $perfis = Get-Content (Join-Path (Join-Path $raiz "config") "perfis.json") -Raw -Encoding UTF8 | ConvertFrom-Json
 $p = $perfis | Where-Object { $_.id -eq $Perfil }
 if (-not $p) {

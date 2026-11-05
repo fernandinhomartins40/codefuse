@@ -16,6 +16,8 @@ Painel local para Windows que controla vários projetos do Claude Code ao mesmo 
 - `npm run build` — build do painel
 - `npm start` — sobe o servidor servindo o build em http://localhost:4777
 - `npm run check` — checagem de tipos
+- `npm run app` — app do Windows (Electron) com o código local
+- `npm run dist` — instalador do Windows em `release/`
 
 ## Regras inegociáveis
 
