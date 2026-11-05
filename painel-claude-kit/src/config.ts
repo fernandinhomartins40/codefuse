@@ -1,0 +1,75 @@
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { EntradaLog } from "./tipos.js";
+
+export const RAIZ = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+export interface Perfil {
+  id: string;
+  nome: string;
+  pasta: string;
+}
+
+export interface Projeto {
+  id: string;
+  nome: string;
+  pasta: string;
+  perfil: string;
+  prioridade: number;
+}
+
+/** O que sobrevive a reinícios do servidor, por projeto (RF-08). */
+export interface EstadoProjetoSalvo {
+  sessionId?: string;
+  log?: EntradaLog[]; // últimas 30
+}
+
+/** Expande %VARIAVEL% (Windows), $VARIAVEL e ~ no início do caminho. */
+export function expandirCaminho(caminho: string): string {
+  return caminho
+    .replace(/%([^%]+)%/g, (_, nome) => process.env[nome] ?? process.env[nome.toUpperCase()] ?? (nome.toUpperCase() === "USERPROFILE" ? homedir() : ""))
+    .replace(/\$([A-Za-z_][A-Za-z0-9_]*)/g, (_, nome) => process.env[nome] ?? "")
+    .replace(/^~(?=$|[\\/])/, homedir());
+}
+
+function lerJson<T>(...partes: string[]): T {
+  return JSON.parse(readFileSync(join(RAIZ, ...partes), "utf8")) as T;
+}
+
+export function carregarPerfis(): Perfil[] {
+  return lerJson<Perfil[]>("config", "perfis.json").map((p) => ({ ...p, pasta: expandirCaminho(p.pasta) }));
+}
+
+export function carregarProjetos(): Projeto[] {
+  return lerJson<Projeto[]>("config", "projetos.json")
+    .map((p) => ({ ...p, pasta: expandirCaminho(p.pasta) }))
+    .sort((a, b) => a.prioridade - b.prioridade);
+}
+
+/** Salva o perfil escolhido para um projeto de volta no projetos.json (RF-10). */
+export function salvarPerfilDoProjeto(projetoId: string, perfilId: string): void {
+  const arquivo = join(RAIZ, "config", "projetos.json");
+  const lista = JSON.parse(readFileSync(arquivo, "utf8")) as Projeto[];
+  const projeto = lista.find((p) => p.id === projetoId);
+  if (!projeto) return;
+  projeto.perfil = perfilId;
+  writeFileSync(arquivo, JSON.stringify(lista, null, 2) + "\n");
+}
+
+const ARQUIVO_ESTADO = join(RAIZ, "data", "estado.json");
+
+export function lerEstadoSalvo(): Record<string, EstadoProjetoSalvo> {
+  if (!existsSync(ARQUIVO_ESTADO)) return {};
+  try {
+    return JSON.parse(readFileSync(ARQUIVO_ESTADO, "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+export function salvarEstado(estado: Record<string, EstadoProjetoSalvo>): void {
+  mkdirSync(dirname(ARQUIVO_ESTADO), { recursive: true });
+  writeFileSync(ARQUIVO_ESTADO, JSON.stringify(estado, null, 2));
+}
