@@ -4,7 +4,7 @@ import { Entry } from "@napi-rs/keyring";
  * Chaves de API por projeto no Gerenciador de Credenciais do Windows (RF-16).
  * A chave só sai daqui para o env da sessão na hora do turno: nunca vai para arquivo, log, estado.json, WebSocket ou HTTP.
  */
-const SERVICO = "Painel Claude";
+const SERVICO = "codefuse";
 const entrada = (projetoId: string) => new Entry(SERVICO, `api:${projetoId}`);
 
 export function lerChave(projetoId: string): string | undefined {

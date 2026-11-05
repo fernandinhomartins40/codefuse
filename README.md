@@ -1,4 +1,4 @@
-# Painel Claude
+# codefuse
 
 Painel local para Windows que controla vários projetos do Claude Code numa tela só. Cada projeto roda como uma sessão do Claude Agent SDK, com a conta (perfil) que você escolher.
 
@@ -31,10 +31,10 @@ Para abrir o VS Code com uma conta específica: `.\scripts\vscode-com-perfil.ps1
 
 O painel também roda como app próprio (Electron), com janela, ícone na bandeja e instalador. O servidor sobe dentro do app, na mesma porta 4777 e só em `127.0.0.1`.
 
-- **Gerar o instalador:** `npm install` e `npm run dist`. O resultado fica em `release\Painel Claude Setup <versão>.exe`; a pasta `release\win-unpacked\` tem o app sem instalar.
+- **Gerar o instalador:** `npm install` e `npm run dist`. O resultado fica em `release\codefuse Setup <versão>.exe`; a pasta `release\win-unpacked\` tem o app sem instalar.
 - **Rodar em desenvolvimento:** `npm run app` (compila o painel e o processo do Electron e abre a janela com o código local). Se o terminal tiver `ELECTRON_RUN_AS_NODE=1` (o terminal do VS Code e o Claude Code podem definir), remova a variável antes.
 - **Instalar:** rode o instalador. Ele instala só para o seu usuário (sem pedir administrador), deixa escolher a pasta e cria atalhos na área de trabalho e no Menu Iniciar. Desinstalar não apaga os seus dados.
-- **Configuração e dados:** ficam em `%APPDATA%\Painel Claude`: `config\perfis.json`, `config\projetos.json`, `data\estado.json` e `modelos\` (voz). No primeiro uso o app copia os exemplos de `config\` para lá (uma conta "Pessoal" e nenhum projeto); contas e projetos se criam pela interface. Para usar os scripts com o app, defina antes `$env:PAINEL_DADOS = "$env:APPDATA\Painel Claude"`.
+- **Configuração e dados:** ficam em `%APPDATA%\codefuse`: `config\perfis.json`, `config\projetos.json`, `data\estado.json` e `modelos\` (voz). No primeiro uso o app copia os exemplos de `config\` para lá (uma conta "Pessoal" e nenhum projeto); contas e projetos se criam pela interface. Para usar os scripts com o app, defina antes `$env:PAINEL_DADOS = "$env:APPDATA\codefuse"`.
 - **Bandeja:** fechar a janela só esconde o painel; os projetos continuam rodando. Clique no ícone para abrir. No menu do ícone: "Abrir painel", "Iniciar com o Windows" (abre direto na bandeja ao entrar no Windows) e "Sair", que interrompe os turnos em andamento e encerra.
 - **Atalho de voz:** segurar Ctrl+Espaço fala com o painel mesmo com a janela oculta. A tecla também chega ao programa em foco.
 - **Porta ocupada:** se o `npm start` ou outra cópia já estiver na porta 4777, o app avisa e fecha. Abrir o app de novo só traz a janela que já está aberta.
@@ -66,7 +66,7 @@ O script faz backup do `settings.json` (`settings.json.bak-<data>`), não duplic
 
 ## Cobrança por projeto (chave de API)
 
-No menu "⋯" do projeto, "Cobrança" alterna entre a assinatura da conta e uma chave de API. A chave fica no Gerenciador de Credenciais do Windows (`Painel Claude`, `api:<projeto>`), nunca em arquivo, log ou na tela. O modo fica em `cobranca` no `config/projetos.json`. Só em modo API a sessão recebe `ANTHROPIC_API_KEY`, lida na hora de cada turno. Mude a cobrança com o projeto parado.
+No menu "⋯" do projeto, "Cobrança" alterna entre a assinatura da conta e uma chave de API. A chave fica no Gerenciador de Credenciais do Windows (`codefuse`, `api:<projeto>`), nunca em arquivo, log ou na tela. O modo fica em `cobranca` no `config/projetos.json`. Só em modo API a sessão recebe `ANTHROPIC_API_KEY`, lida na hora de cada turno. Mude a cobrança com o projeto parado.
 
 ## Voz
 

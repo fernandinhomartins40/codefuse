@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { Cobranca, EntradaLog } from "./tipos.js";
 
 export const RAIZ = join(dirname(fileURLToPath(import.meta.url)), "..");
-/** Onde ficam config/ e data/. O app do Windows (RF-20) aponta para %APPDATA%\Painel Claude. */
+/** Onde ficam config/ e data/. O app do Windows (RF-20) aponta para %APPDATA%\codefuse. */
 export const DADOS = process.env.PAINEL_DADOS || RAIZ;
 
 export interface Perfil {

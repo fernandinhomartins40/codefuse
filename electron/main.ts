@@ -13,7 +13,7 @@ const RAIZ_APP = app.getAppPath(); // app.asar no app empacotado; a raiz do proj
 const RAIZ_DESEMPACOTADA = RAIZ_APP.replace(/app\.asar$/, "app.asar.unpacked");
 const ICONE = join(RAIZ_APP, "build", "icon.ico");
 const ARG_OCULTO = "--oculto"; // passado ao iniciar com o Windows: abre direto na bandeja
-const AUMID = "br.painel.claude"; // igual ao appId do electron-builder, para as notificações saírem com o nome do atalho
+const AUMID = "com.codefuse.app"; // igual ao appId do electron-builder, para as notificações saírem com o nome do atalho
 
 let janela: BrowserWindow | null = null;
 let bandeja: Tray | null = null;
@@ -35,7 +35,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 function falhar(mensagem: string): void {
-  dialog.showMessageBoxSync({ type: "error", title: "Painel Claude", message: mensagem });
+  dialog.showMessageBoxSync({ type: "error", title: "codefuse", message: mensagem });
   encerrado = true;
   app.exit(1);
 }
@@ -51,7 +51,7 @@ async function iniciar(): Promise<void> {
   if (process.argv.includes("--diagnostico")) diagnosticar(claudeExe);
 
   if (!(await portaLivre())) {
-    return falhar(`A porta ${PORTA} já está em uso. Feche o outro Painel Claude (ou o npm start) e abra de novo.`);
+    return falhar(`A porta ${PORTA} já está em uso. Feche o outro codefuse (ou o npm start) e abra de novo.`);
   }
   try {
     servidor = await import(pathToFileURL(join(RAIZ_APP, "dist", "servidor.js")).href);
@@ -131,7 +131,7 @@ function salvarEstadoJanela(): void {
 function criarJanela(visivel: boolean): void {
   const e = lerEstadoJanela();
   janela = new BrowserWindow({
-    title: "Painel Claude",
+    title: "codefuse",
     icon: ICONE,
     x: e.x,
     y: e.y,
@@ -173,7 +173,7 @@ function criarJanela(visivel: boolean): void {
     janela?.hide();
     if (!avisouBandeja) {
       avisouBandeja = true;
-      bandeja?.displayBalloon({ title: "Painel Claude", content: "O painel continua na bandeja. Para encerrar, use Sair no menu do ícone." });
+      bandeja?.displayBalloon({ title: "codefuse", content: "O codefuse continua na bandeja. Para encerrar, use Sair no menu do ícone." });
     }
   });
   void janela.loadURL(ORIGEM);
@@ -188,7 +188,7 @@ function mostrar(): void {
 
 function criarBandeja(): void {
   bandeja = new Tray(ICONE);
-  bandeja.setToolTip("Painel Claude");
+  bandeja.setToolTip("codefuse");
   bandeja.on("click", mostrar);
   const login = { args: [ARG_OCULTO] };
   bandeja.setContextMenu(

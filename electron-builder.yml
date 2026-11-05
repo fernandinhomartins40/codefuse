@@ -1,5 +1,5 @@
-# Instalador do Windows (RF-20): npm run dist gera release\Painel Claude Setup <versão>.exe
-appId: br.painel.claude
+# Instalador do Windows (RF-20): npm run dist gera release\codefuse Setup <versão>.exe
+appId: com.codefuse.app
 directories:
   output: release
   buildResources: build
@@ -39,9 +39,9 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: always
   createStartMenuShortcut: true
-  shortcutName: Painel Claude
+  shortcutName: codefuse
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
-  # Os dados ficam em %APPDATA%\Painel Claude e sobrevivem à desinstalação.
+  # Os dados ficam em %APPDATA%\codefuse e sobrevivem à desinstalação.
   deleteAppDataOnUninstall: false
   include: build/installer.nsh

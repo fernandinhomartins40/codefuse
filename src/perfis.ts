@@ -18,7 +18,7 @@ export function ambienteDoPerfil(perfil: Perfil, chaveApi?: string): Record<stri
   delete env.ANTHROPIC_AUTH_TOKEN;
   delete env.CLAUDE_CODE_OAUTH_TOKEN;
   env.CLAUDE_CONFIG_DIR = perfil.pasta;
-  env.CLAUDE_AGENT_SDK_CLIENT_APP = "painel-claude/1.0";
+  env.CLAUDE_AGENT_SDK_CLIENT_APP = "codefuse/1.0";
   if (chaveApi) env.ANTHROPIC_API_KEY = chaveApi;
   return env;
 }

@@ -1,8 +1,8 @@
 {
-  "name": "painel-claude",
+  "name": "codefuse",
   "version": "1.0.0",
   "private": true,
-  "productName": "Painel Claude",
+  "productName": "codefuse",
   "description": "Painel local para controlar vários projetos do Claude Code",
   "author": "Luiz Fernando Martins Oliveira",
   "type": "module",

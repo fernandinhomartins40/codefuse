@@ -1,4 +1,4 @@
-# PRD — Painel Claude
+# PRD — codefuse (antes chamado Painel Claude)
 
 4 de novembro de 2026 · Luiz · versão 2 (inclui o design aprovado)
 
