@@ -1,4 +1,5 @@
 // Contrato entre servidor (src/) e painel (web/). Só tipos: o painel importa com `import type`.
+import type { VozPiper } from "./jarvis/contratos.js";
 
 export type Status =
   | "parado" // nunca rodou ou foi interrompido
@@ -64,7 +65,8 @@ export type EventoWs =
   | { tipo: "projeto"; projeto: ProjetoResumo }
   | { tipo: "perfis"; perfis: PerfilResumo[] }
   | { tipo: "atencao"; projetoId: string; motivo: MotivoAtencao; texto: string }
-  | { tipo: "voz"; modelo: EstadoModeloVoz }; // RF-18: progresso do download do modelo
+  | { tipo: "voz"; modelo: EstadoModeloVoz } // RF-18: progresso do download do modelo
+  | { tipo: "assistente"; estado: EstadoAssistente }; // assistente de voz: downloads e preferências
 
 /** RF-18: modelo local de transcrição. */
 export interface EstadoModeloVoz {
@@ -89,6 +91,42 @@ export interface RespostaVoz {
   ms: { transcricao?: number; roteamento: number; origem: "regra" | "haiku" };
 }
 
+// ---------- Assistente de voz ----------
+
+/** Preferências do assistente em config/voz.json. */
+export interface PreferenciasAssistente {
+  voz: VozPiper;
+  velocidade: number; // 0.5 a 2; 1 = normal
+  modeloAssistente?: string; // vazio: o padrão do cérebro
+}
+
+export interface EstadoAssistente {
+  cerebro: boolean; // módulo do cérebro carregado
+  temChaveDeepSeek: boolean; // a chave fica no Gerenciador de Credenciais e nunca sai do servidor
+  modelos: { fala: EstadoModeloVoz; vad: EstadoModeloVoz }; // ~21 MB a voz, ~2 MB a detecção de fala
+  preferencias: PreferenciasAssistente;
+}
+
+export type FaseAssistente = "parado" | "ouvindo" | "pensando" | "falando";
+
+/** Mensagens JSON do painel no WebSocket /ws-voz. O microfone vai em quadros binários Float32 16 kHz mono. */
+export type MensagemVozPainel =
+  | { tipo: "conversa"; ligada: boolean } // liga ou desliga o modo conversa (microfone contínuo)
+  | { tipo: "texto"; texto: string } // mensagem digitada, ou fala do push-to-talk que o roteador não resolveu
+  | { tipo: "parar" } // parar de falar
+  | { tipo: "esquecer" }; // nova conversa
+
+/**
+ * Mensagens JSON do servidor no /ws-voz. O áudio de cada frase vai em quadro binário:
+ * cabeçalho de 12 bytes (Uint32 little-endian: id da resposta, índice da frase, taxa em Hz) e PCM Float32 mono.
+ */
+export type MensagemVozServidor =
+  | { tipo: "estado"; fase: FaseAssistente }
+  | { tipo: "interromper" } // pare de tocar já
+  | { tipo: "voce"; texto: string }
+  | { tipo: "assistente"; id: number; texto: string; audio: boolean; erro?: boolean } // audio false: o painel fala com speechSynthesis
+  | { tipo: "erro"; texto: string }; // o modo conversa não pôde seguir
+
 /**
  * API HTTP (corpo JSON; erro responde { erro: string } com 4xx):
  * GET  /api/estado                          -> EstadoCompleto
@@ -104,4 +142,10 @@ export interface RespostaVoz {
  * POST /api/voz/baixar                      baixa o modelo (~490 MB); progresso no evento WebSocket "voz"
  * POST /api/voz/transcrever?aberto=<id>     corpo application/octet-stream: Float32 16 kHz mono, até 60 s -> RespostaVoz
  * POST /api/voz/comando                     { texto, aberto? } -> RespostaVoz
+ * GET  /api/jarvis/estado                   -> EstadoAssistente
+ * POST /api/jarvis/preferencias             Partial<PreferenciasAssistente> -> EstadoAssistente (a voz troca na hora)
+ * POST /api/jarvis/chave                    { chave } ou { esquecer: true }   chave do DeepSeek, direto para o cofre
+ * POST /api/jarvis/baixar                   baixa a voz e a detecção de fala que faltarem; progresso no evento "assistente"
+ * POST /api/jarvis/falar                    { texto } -> quadro de áudio (application/octet-stream); 409 se a voz não está pronta
+ * WS   /ws-voz                              conversa por voz (MensagemVozPainel e MensagemVozServidor)
  */

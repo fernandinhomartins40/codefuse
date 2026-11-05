@@ -28,3 +28,27 @@ export function apagarChave(projetoId: string): boolean {
 export function chaveValida(chave: unknown): chave is string {
   return typeof chave === "string" && /^sk-ant-[A-Za-z0-9_-]{20,300}$/.test(chave);
 }
+
+// Assistente de voz: chave do DeepSeek no mesmo cofre. Mesmas regras: nunca sai do servidor.
+const entradaDeepSeek = () => new Entry(SERVICO, "deepseek");
+
+export function lerChaveDeepSeek(): string | undefined {
+  try {
+    return entradaDeepSeek().getPassword() ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function gravarChaveDeepSeek(chave: string): void {
+  entradaDeepSeek().setPassword(chave);
+}
+
+export function apagarChaveDeepSeek(): boolean {
+  return entradaDeepSeek().deletePassword();
+}
+
+/** Formato básico de uma chave do DeepSeek (sk-...). Não confirma que a chave funciona. */
+export function chaveDeepSeekValida(chave: unknown): chave is string {
+  return typeof chave === "string" && /^sk-[A-Za-z0-9_-]{16,200}$/.test(chave);
+}

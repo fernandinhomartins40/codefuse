@@ -91,3 +91,44 @@ export function perfilDoRoteador(perfis: Perfil[], logado: (p: Perfil) => boolea
   }
   return typeof id === "string" ? perfis.find((p) => p.id === id) : perfis.find(logado);
 }
+
+/** Assistente de voz: preferências em config/voz.json, ao lado do perfilRoteador. */
+export interface ConfigVoz {
+  perfilRoteador?: string;
+  voz?: string;
+  velocidade?: number;
+  modeloAssistente?: string;
+}
+
+const ARQUIVO_VOZ = () => join(DADOS, "config", "voz.json");
+
+export function lerConfigVoz(): ConfigVoz {
+  try {
+    return existsSync(ARQUIVO_VOZ()) ? (JSON.parse(readFileSync(ARQUIVO_VOZ(), "utf8")) ?? {}) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Mescla a mudança no voz.json sem perder o que já estava lá. */
+export function salvarConfigVoz(mudanca: Partial<ConfigVoz>): void {
+  mkdirSync(dirname(ARQUIVO_VOZ()), { recursive: true });
+  writeFileSync(ARQUIVO_VOZ(), JSON.stringify({ ...lerConfigVoz(), ...mudanca }, null, 2) + "\n");
+}
+
+/** Histórico da conversa com o assistente, em data/jarvis.json. */
+const ARQUIVO_JARVIS = () => join(DADOS, "data", "jarvis.json");
+
+export function lerHistoricoJarvis<T>(): T[] {
+  try {
+    const h = JSON.parse(readFileSync(ARQUIVO_JARVIS(), "utf8"))?.historico;
+    return Array.isArray(h) ? h : [];
+  } catch {
+    return [];
+  }
+}
+
+export function salvarHistoricoJarvis(historico: unknown[]): void {
+  mkdirSync(dirname(ARQUIVO_JARVIS()), { recursive: true });
+  writeFileSync(ARQUIVO_JARVIS(), JSON.stringify({ historico }, null, 2));
+}
