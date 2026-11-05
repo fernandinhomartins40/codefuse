@@ -1,0 +1,94 @@
+import { useEffect, useRef, useState } from "react";
+import type { EstadoCompleto, EventoWs } from "../../../src/tipos";
+
+type Atencao = Extract<EventoWs, { tipo: "atencao" }>;
+
+export function aplicarEvento(estado: EstadoCompleto | null, ev: EventoWs): EstadoCompleto | null {
+  if (ev.tipo === "estado") return { perfis: ev.perfis, projetos: ev.projetos };
+  if (!estado) return estado;
+  if (ev.tipo === "perfis") return { ...estado, perfis: ev.perfis };
+  if (ev.tipo === "projeto") {
+    const existe = estado.projetos.some((p) => p.id === ev.projeto.id);
+    const projetos = existe
+      ? estado.projetos.map((p) => (p.id === ev.projeto.id ? ev.projeto : p))
+      : [...estado.projetos, ev.projeto];
+    return { ...estado, projetos };
+  }
+  return estado;
+}
+
+/** Estado vivo do servidor via WebSocket, com reconexão (backoff até 5 s). */
+export function useEstado(onAtencao: (ev: Atencao) => void) {
+  const [estado, setEstado] = useState<EstadoCompleto | null>(null);
+  const [conectado, setConectado] = useState(false);
+  const onAtencaoRef = useRef(onAtencao);
+  onAtencaoRef.current = onAtencao;
+
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    let espera = 500;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let fechado = false;
+    let primeiroEstadoEm = 0;
+
+    const conectar = () => {
+      ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws`);
+      ws.onopen = () => {
+        espera = 500;
+        setConectado(true);
+      };
+      ws.onmessage = (m) => {
+        let ev: EventoWs;
+        try {
+          ev = JSON.parse(String(m.data));
+        } catch {
+          return;
+        }
+        if (ev.tipo === "estado" && !primeiroEstadoEm) primeiroEstadoEm = Date.now();
+        // Não avisar no carregamento inicial.
+        if (ev.tipo === "atencao") {
+          if (primeiroEstadoEm && Date.now() - primeiroEstadoEm > 1500) onAtencaoRef.current(ev);
+          return;
+        }
+        setEstado((e) => aplicarEvento(e, ev));
+      };
+      ws.onclose = () => {
+        setConectado(false);
+        if (fechado) return;
+        timer = setTimeout(conectar, espera);
+        espera = Math.min(espera * 2, 5000);
+      };
+    };
+    conectar();
+    return () => {
+      fechado = true;
+      clearTimeout(timer);
+      ws?.close();
+    };
+  }, []);
+
+  return { estado, conectado };
+}
+
+type OuvinteErro = (msg: string) => void;
+let ouvinteErro: OuvinteErro = () => {};
+export function aoErro(fn: OuvinteErro) {
+  ouvinteErro = fn;
+}
+
+/** POST em /api{rota}. Mostra o { erro } do servidor e devolve false se falhar. */
+export async function post(rota: string, corpo?: unknown): Promise<boolean> {
+  try {
+    const r = await fetch(`/api${rota}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(corpo ?? {}),
+    });
+    if (r.ok) return true;
+    const dados = await r.json().catch(() => null);
+    ouvinteErro(dados?.erro ?? `Falha ao enviar (${r.status}).`);
+  } catch {
+    ouvinteErro("Sem conexão com o servidor.");
+  }
+  return false;
+}
