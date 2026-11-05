@@ -31,6 +31,21 @@ Use uma janela anônima do navegador ao logar a segunda conta, para não reaprov
 
 Para abrir o VS Code com uma conta específica: `.\scripts\vscode-com-perfil.ps1 -Perfil empresa -Pasta C:\dev\financeiro`.
 
+## App para Windows
+
+O painel também roda como app próprio (Electron), com janela, ícone na bandeja e instalador. O servidor sobe dentro do app, na mesma porta 4777 e só em `127.0.0.1`.
+
+- **Gerar o instalador:** `npm install` e `npm run dist`. O resultado fica em `release\Painel Claude Setup <versão>.exe`; a pasta `release\win-unpacked\` tem o app sem instalar.
+- **Rodar em desenvolvimento:** `npm run app` (compila o painel e o processo do Electron e abre a janela com o código local). Se o terminal tiver `ELECTRON_RUN_AS_NODE=1` (o terminal do VS Code e o Claude Code podem definir), remova a variável antes.
+- **Instalar:** rode o instalador. Ele instala só para o seu usuário (sem pedir administrador), deixa escolher a pasta e cria atalhos na área de trabalho e no Menu Iniciar. Desinstalar não apaga os seus dados.
+- **Configuração e dados:** ficam em `%APPDATA%\Painel Claude`: `config\perfis.json`, `config\projetos.json`, `data\estado.json` e `modelos\` (voz). No primeiro uso o app copia os exemplos de `config\` para lá; edite esses arquivos e reabra o app. Para usar os scripts com o app, defina antes `$env:PAINEL_DADOS = "$env:APPDATA\Painel Claude"`.
+- **Bandeja:** fechar a janela só esconde o painel; os projetos continuam rodando. Clique no ícone para abrir. No menu do ícone: "Abrir painel", "Iniciar com o Windows" (abre direto na bandeja ao entrar no Windows) e "Sair", que interrompe os turnos em andamento e encerra.
+- **Atalho de voz:** segurar Ctrl+Espaço fala com o painel mesmo com a janela oculta. A tecla também chega ao programa em foco.
+- **Porta ocupada:** se o `npm start` ou outra cópia já estiver na porta 4777, o app avisa e fecha. Abrir o app de novo só traz a janela que já está aberta.
+- **Aviso do Windows:** o instalador e o app não têm assinatura digital. O SmartScreen mostra "O Windows protegeu o computador"; clique em "Mais informações" e "Executar assim mesmo". Com o Controle Inteligente de Aplicativos (Smart App Control) ligado, o Windows pode bloquear o app sem essa opção; nesse caso, rode pelo código (`npm run app` ou `iniciar.cmd`).
+
+Para recriar o ícone a partir da marca do design: `powershell -ExecutionPolicy Bypass -File build\gerar-icone.ps1`.
+
 ## Como funciona
 
 - **Contas.** Todas ficam logadas ao mesmo tempo, cada uma na sua pasta. A troca de conta de um projeto é sempre manual, no cabeçalho do projeto aberto, só com o projeto parado. A conversa é copiada para a conta nova.
