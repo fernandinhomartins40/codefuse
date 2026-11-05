@@ -4,23 +4,15 @@ import type { WebSocket } from "ws";
 import { lerConfigVoz, lerHistoricoJarvis, salvarConfigVoz, salvarHistoricoJarvis } from "../config.js";
 import { apagarChaveDeepSeek, chaveDeepSeekValida, gravarChaveDeepSeek, lerChaveDeepSeek } from "../chaves.js";
 import type { Transcritor } from "../voz/transcricao.js";
-import type { EstadoAssistente, EstadoModeloVoz, EventoWs, PerfilResumo, PreferenciasAssistente } from "../tipos.js";
-import { VOZES_PIPER, type Cerebro, type Fala, type MensagemSalva, type OpcoesCerebro, type OpcoesFala, type Vad, type VozPiper } from "./contratos.js";
+import type { EstadoAssistente, EventoWs, PerfilResumo, PreferenciasAssistente } from "../tipos.js";
+import { VOZES_PIPER, type MensagemSalva, type VozPiper } from "./contratos.js";
+import { criarFala } from "../voz/fala.js";
+import { criarVad } from "../voz/vad.js";
+import { criarCerebro } from "./cerebro.js";
 import { criarFerramentas, type SessaoFerramentas } from "./ferramentas.js";
 import { atenderVoz, quadroDeAudio } from "./conversa.js";
 
-// shortcut: import dinâmico protegido enquanto algum dos módulos não existe; trocar por import normal quando existirem.
-async function modulo<T>(nome: string): Promise<T | undefined> {
-  try {
-    return (await import(nome)) as T;
-  } catch (e) {
-    console.warn(`[jarvis] ${nome} indisponível: ${(e as Error).message}`);
-    return undefined;
-  }
-}
-
 const SEM_CHAVE = "Falta a chave do DeepSeek. Cadastre a chave nas preferências do assistente.";
-const SEM_MODULO: EstadoModeloVoz = { estado: "erro", progresso: 0, erro: "Módulo indisponível neste painel." };
 const MAX_FALAR = 1000;
 
 export interface DepsJarvis {
@@ -34,65 +26,48 @@ export interface DepsJarvis {
 /** Preferências válidas do voz.json; valores estranhos voltam ao padrão. */
 function preferencias(): PreferenciasAssistente {
   const c = lerConfigVoz();
-  const voz = VOZES_PIPER.includes(c.voz as VozPiper) ? (c.voz as VozPiper) : "faber-medium";
+  const voz = VOZES_PIPER.includes(c.voz as VozPiper) ? (c.voz as VozPiper) : "miro-high";
   const velocidade = typeof c.velocidade === "number" && c.velocidade >= 0.5 && c.velocidade <= 2 ? c.velocidade : 1;
   const modeloAssistente = typeof c.modeloAssistente === "string" && c.modeloAssistente ? c.modeloAssistente : undefined;
   return { voz, velocidade, modeloAssistente };
 }
 
 export function montarJarvis(app: express.Express, d: DepsJarvis) {
-  let fala: Fala | undefined;
-  let vad: Vad | undefined;
-  let cerebro: Cerebro | undefined;
-  let criarCerebro: ((o: OpcoesCerebro) => Cerebro) | undefined;
+  const fala = criarFala({ voz: preferencias().voz });
+  const vad = criarVad();
 
   const ferramentas = criarFerramentas({ sessoes: d.sessoes, perfis: d.resumoPerfis, liberar: d.liberar });
 
   function estado(): EstadoAssistente {
     return {
-      cerebro: criarCerebro !== undefined,
+      cerebro: true,
       temChaveDeepSeek: lerChaveDeepSeek() !== undefined,
-      modelos: { fala: fala?.estado() ?? SEM_MODULO, vad: vad?.estado() ?? SEM_MODULO },
+      modelos: { fala: fala.estado(), vad: vad.estado() },
       preferencias: preferencias(),
     };
   }
   const avisar = () => d.transmitir({ tipo: "assistente", estado: estado() });
   const registrar = (onde: string) => (e: Error) => console.error(`[jarvis] ${onde}: ${e.message}`);
 
-  function novoCerebro(): void {
-    void cerebro?.encerrar().catch(registrar("encerrar"));
-    cerebro = criarCerebro?.({
+  const novoCerebro = () =>
+    criarCerebro({
       ferramentas,
       chave: lerChaveDeepSeek, // lida a cada chamada; nunca logada
       modelo: preferencias().modeloAssistente,
       historicoSalvo: lerHistoricoJarvis<MensagemSalva>(),
       aoSalvarHistorico: salvarHistoricoJarvis,
     });
-  }
+  let cerebro = novoCerebro();
 
-  const pronto = (async () => {
-    const [mf, mv, mc] = await Promise.all([
-      modulo<{ criarFala(o?: OpcoesFala): Fala }>("../voz/fala.js"),
-      modulo<{ criarVad(o?: { pastaModelos?: string }): Vad }>("../voz/vad.js"),
-      modulo<{ criarCerebro(o: OpcoesCerebro): Cerebro }>("./cerebro.js"),
-    ]);
-    fala = mf?.criarFala({ voz: preferencias().voz });
-    vad = mv?.criarVad();
-    criarCerebro = mc?.criarCerebro;
-    novoCerebro();
-    // Pré-aquece sem travar a subida: a primeira frase não paga o carregamento.
-    if (fala?.estado().estado === "pronto") fala.carregar().catch(registrar("fala"));
-    if (vad?.estado().estado === "pronto") vad.carregar().catch(registrar("vad"));
-    avisar();
-  })();
+  // Pré-aquece sem travar a subida: a primeira frase não paga o carregamento.
+  if (fala.estado().estado === "pronto") fala.carregar().catch(registrar("fala"));
+  if (vad.estado().estado === "pronto") vad.carregar().catch(registrar("vad"));
 
-  app.get("/api/jarvis/estado", async (_req, res) => {
-    await pronto;
+  app.get("/api/jarvis/estado", (_req, res) => {
     res.json(estado());
   });
 
   app.post("/api/jarvis/preferencias", async (req, res) => {
-    await pronto;
     const { voz, velocidade, modeloAssistente } = req.body ?? {};
     if (voz !== undefined && !VOZES_PIPER.includes(voz)) return void res.status(400).json({ erro: "Voz desconhecida." });
     if (velocidade !== undefined && !(typeof velocidade === "number" && velocidade >= 0.5 && velocidade <= 2)) {
@@ -108,8 +83,11 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       ...(modeloAssistente !== undefined && { modeloAssistente: modeloAssistente || undefined }),
     });
     const depois = preferencias();
-    if (depois.modeloAssistente !== antes.modeloAssistente) novoCerebro();
-    if (fala && depois.voz !== fala.vozAtual()) {
+    if (depois.modeloAssistente !== antes.modeloAssistente) {
+      void cerebro.encerrar().catch(registrar("encerrar"));
+      cerebro = novoCerebro();
+    }
+    if (depois.voz !== fala.vozAtual()) {
       // trocarVoz baixa a voz se faltar; o estado novo vai pelo /ws quando terminar.
       fala.trocarVoz(depois.voz).catch(registrar("trocar voz")).finally(avisar);
     }
@@ -131,10 +109,9 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
     res.json({ ok: true });
   });
 
-  app.post("/api/jarvis/baixar", async (_req, res) => {
-    await pronto;
+  app.post("/api/jarvis/baixar", (_req, res) => {
     for (const m of [fala, vad]) {
-      if (m && m.estado().estado !== "pronto" && m.estado().estado !== "baixando") {
+      if (m.estado().estado !== "pronto" && m.estado().estado !== "baixando") {
         m.baixar(avisar)
           .then(() => m.carregar())
           .catch(registrar("baixar"))
@@ -147,10 +124,9 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
 
   // Avisos falados com a voz Piper: o servidor sintetiza, o painel toca.
   app.post("/api/jarvis/falar", async (req, res) => {
-    await pronto;
     const texto = req.body?.texto;
     if (typeof texto !== "string" || !texto.trim() || texto.length > MAX_FALAR) return void res.status(400).json({ erro: "Texto inválido." });
-    if (fala?.estado().estado !== "pronto") return void res.status(409).json({ erro: "A voz do assistente não está pronta." });
+    if (fala.estado().estado !== "pronto") return void res.status(409).json({ erro: "A voz do assistente não está pronta." });
     try {
       const audio = await fala.sintetizar(texto, preferencias().velocidade);
       res.type("application/octet-stream").send(Buffer.from(quadroDeAudio(0, 0, audio)));
@@ -170,15 +146,15 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       cerebro: () => cerebro,
       transcrever: async (a) => (await d.transcritor.transcrever(a, 16000)).texto,
       velocidade: () => preferencias().velocidade,
-      impedimento: () => (!criarCerebro ? undefined : lerChaveDeepSeek() === undefined ? SEM_CHAVE : undefined),
+      impedimento: () => (lerChaveDeepSeek() === undefined ? SEM_CHAVE : undefined),
     });
     ws.on("message", (dados, binario) => c.receber(dados as Buffer, binario));
     ws.on("close", c.fechar);
   }
 
   async function encerrar(): Promise<void> {
-    await Promise.allSettled([cerebro?.encerrar(), fala?.descarregar()]);
+    await Promise.allSettled([cerebro.encerrar(), fala.descarregar()]);
   }
 
-  return { pronto, conectar, encerrar };
+  return { conectar, encerrar };
 }
