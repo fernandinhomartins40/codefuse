@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import type { Cobranca, EntradaLog } from "./tipos.js";
 
 export const RAIZ = join(dirname(fileURLToPath(import.meta.url)), "..");
+/** Onde ficam config/ e data/. O app do Windows (RF-20) aponta para %APPDATA%\Painel Claude. */
+export const DADOS = process.env.PAINEL_DADOS || RAIZ;
 
 export interface Perfil {
   id: string;
@@ -36,7 +38,7 @@ export function expandirCaminho(caminho: string): string {
 }
 
 function lerJson<T>(...partes: string[]): T {
-  return JSON.parse(readFileSync(join(RAIZ, ...partes), "utf8")) as T;
+  return JSON.parse(readFileSync(join(DADOS, ...partes), "utf8")) as T;
 }
 
 export function carregarPerfis(): Perfil[] {
@@ -51,7 +53,7 @@ export function carregarProjetos(): Projeto[] {
 
 /** Grava a conta (RF-10) ou o modo de cobrança (RF-16) de um projeto de volta no projetos.json. */
 export function salvarNoProjeto(projetoId: string, mudanca: Partial<Pick<Projeto, "perfil" | "cobranca">>): void {
-  const arquivo = join(RAIZ, "config", "projetos.json");
+  const arquivo = join(DADOS, "config", "projetos.json");
   const lista = JSON.parse(readFileSync(arquivo, "utf8")) as Projeto[];
   const projeto = lista.find((p) => p.id === projetoId);
   if (!projeto) return;
@@ -59,7 +61,7 @@ export function salvarNoProjeto(projetoId: string, mudanca: Partial<Pick<Projeto
   writeFileSync(arquivo, JSON.stringify(lista, null, 2) + "\n");
 }
 
-const ARQUIVO_ESTADO = join(RAIZ, "data", "estado.json");
+const ARQUIVO_ESTADO = join(DADOS, "data", "estado.json");
 
 export function lerEstadoSalvo(): Record<string, EstadoProjetoSalvo> {
   if (!existsSync(ARQUIVO_ESTADO)) return {};
