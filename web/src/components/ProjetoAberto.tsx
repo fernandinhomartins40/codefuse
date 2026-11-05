@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PerfilResumo, ProjetoResumo } from "../../../src/tipos";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -11,7 +11,17 @@ export function responder(projetoId: string, pid: string, permitir: boolean, sem
   return post(`/projetos/${projetoId}/permissao/${pid}`, { permitir, sempre });
 }
 
-export function ProjetoAberto({ projeto: p, perfis }: { projeto: ProjetoResumo; perfis: PerfilResumo[] }) {
+export function ProjetoAberto({
+  projeto: p,
+  perfis,
+  faixaVoz,
+  botaoMic,
+}: {
+  projeto: ProjetoResumo;
+  perfis: PerfilResumo[];
+  faixaVoz?: ReactNode; // RF-18: faixa acima do campo
+  botaoMic?: ReactNode; // RF-18: microfone do campo (não é o liga/desliga dos avisos no topo)
+}) {
   const [contaPendente, setContaPendente] = useState<string | null>(null);
   const [editandoCobranca, setEditandoCobranca] = useState(false);
   const [logCompleto, setLogCompleto] = useState(false);
@@ -155,6 +165,7 @@ export function ProjetoAberto({ projeto: p, perfis }: { projeto: ProjetoResumo; 
         )}
       </div>
 
+      {faixaVoz}
       <form
         className="flex items-center gap-2 border-t border-line px-4 py-3"
         onSubmit={(e) => {
@@ -170,6 +181,7 @@ export function ProjetoAberto({ projeto: p, perfis }: { projeto: ProjetoResumo; 
           value={texto}
           onChange={(e) => setTexto(e.target.value)}
         />
+        {botaoMic}
         <Button type="submit" variant={outraAcao ? "contorno" : "solido"} disabled={!texto.trim()}>
           Enviar
         </Button>

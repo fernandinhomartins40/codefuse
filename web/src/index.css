@@ -91,5 +91,17 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: 0.55; }
 .msg.voce { align-self: flex-end; background: var(--raised); padding: 8px 12px; border-radius: 12px 12px 4px 12px; max-width: min(52ch, 88%); }
 .msg.sistema { font-size: 13px; color: var(--fg-3); font-family: var(--font-mono); }
 .cmd { font: 13px var(--font-mono); background: var(--bg); border: 1px solid var(--line); padding: 7px 10px; border-radius: 6px; overflow-x: auto; white-space: pre; }
+/* RF-18: faixa de voz acima do campo, como .listening da proposta. */
+.listening { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-top: 1px solid var(--line); background: var(--accent-bg); font-size: 13px; color: var(--accent); }
+.listening.erro { background: var(--err-bg); color: var(--err); }
+.wave { display: flex; gap: 3px; align-items: center; height: 16px; }
+.wave i { width: 3px; border-radius: 2px; background: var(--accent); height: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+  .wave i { animation: onda 1s ease-in-out infinite; }
+  .wave i:nth-child(2) { animation-delay: 0.15s; }
+  .wave i:nth-child(3) { animation-delay: 0.3s; }
+  .wave i:nth-child(4) { animation-delay: 0.45s; }
+  @keyframes onda { 0%, 100% { height: 5px; } 50% { height: 16px; } }
+}
 .campo { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; font-size: 14px; }
 }
