@@ -148,4 +148,36 @@ export type MensagemVozServidor =
  * POST /api/jarvis/baixar                   baixa a voz e a detecção de fala que faltarem; progresso no evento "assistente"
  * POST /api/jarvis/falar                    { texto } -> quadro de áudio (application/octet-stream); 409 se a voz não está pronta
  * WS   /ws-voz                              conversa por voz (MensagemVozPainel e MensagemVozServidor)
+ *
+ * Gestão pela interface (nada de editar JSON na mão):
+ * POST   /api/projetos                      NovoProjeto -> ProjetoResumo   (400 pasta inexistente, 409 id repetido)
+ * PATCH  /api/projetos/:id                  Partial<NovoProjeto> sem perfil (troca de conta segue em /perfil) (409 se trabalhando)
+ * DELETE /api/projetos/:id                  remove do painel; não apaga a pasta nem a conversa (409 se trabalhando)
+ * GET    /api/pastas?caminho=<abs>          -> ListaPastas   navegador de pastas para quem usa o painel no navegador
+ * POST   /api/perfis                        NovoPerfil -> PerfilResumo      cria a pasta da conta
+ * PATCH  /api/perfis/:id                    { nome }
+ * DELETE /api/perfis/:id                    remove do painel (409 se algum projeto usa); não apaga a pasta
+ * POST   /api/perfis/:id/login              abre o login OAuth da conta (claude auth login com CLAUDE_CONFIG_DIR); o status
+ *                                           muda sozinho no evento "perfis" quando .credentials.json aparecer
  */
+
+export interface NovoProjeto {
+  nome: string;
+  pasta: string; // caminho absoluto existente
+  perfil: string; // id de um perfil existente; escolhido pelo usuário
+  prioridade?: number; // padrão: última + 1
+  id?: string; // padrão: gerado do nome
+}
+
+export interface NovoPerfil {
+  nome: string; // ex.: "Pessoal"
+  id?: string; // padrão: gerado do nome
+  pasta?: string; // padrão: %USERPROFILE%\.claude-<id>
+}
+
+export interface ListaPastas {
+  caminho: string; // absoluto, normalizado
+  pai?: string;
+  pastas: string[]; // só nomes das subpastas
+  unidades?: string[]; // no Windows, quando caminho vazio: C:\, D:\ ...
+}

@@ -61,6 +61,9 @@ export interface FerramentasPainel {
   responderPermissao(projetoId: string, permissaoId: string, permitir: boolean): void;
   parar(projetoId: string): void;
   liberar(projetoId: string): void; // "Rodar mesmo assim" de um projeto em espera
+  /** Cadastra um projeto quando o usuário pede ("adiciona a pasta C:\dev\x como projeto Y na conta Pessoal").
+   *  A conta vem do pedido do usuário; se ele não disser, o assistente pergunta. Devolve erro em texto. */
+  criarProjeto(novo: import("../tipos.js").NovoProjeto): ProjetoResumo | { erro: string };
 }
 
 /** Histórico guardado em data/jarvis.json para lembrar da conversa após reiniciar. */
