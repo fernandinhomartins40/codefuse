@@ -1,7 +1,7 @@
 // Contrato entre as peças do assistente de voz ("Jarvis"). Cada peça é feita por um módulo:
 //   src/voz/fala.ts      -> export function criarFala(opcoes?: OpcoesFala): Fala
 //   src/voz/vad.ts       -> export function criarVad(opcoes?: { pastaModelos?: string }): Vad
-//   src/jarvis/cerebro.ts -> export function criarCerebro(opcoes: OpcoesCerebro): Cerebro
+//   src/jarvis/cerebro.ts -> export function criarCerebro(opcoes: OpcoesCerebro): Cerebro  (API do DeepSeek)
 // A integração (servidor, painel, Electron) depende só destes tipos.
 import type { EstadoModeloVoz, PerfilResumo, ProjetoResumo } from "../tipos.js";
 
@@ -63,15 +63,27 @@ export interface FerramentasPainel {
   liberar(projetoId: string): void; // "Rodar mesmo assim" de um projeto em espera
 }
 
+/** Histórico guardado em data/jarvis.json para lembrar da conversa após reiniciar. */
+export interface MensagemSalva {
+  papel: "user" | "assistant";
+  texto: string;
+  quando: number; // epoch ms
+}
+
+/**
+ * O cérebro usa a API do DeepSeek (compatível com OpenAI: chat completions com streaming e tools),
+ * não a assinatura do Claude: conversar com o assistente não gasta o limite das contas dos projetos.
+ */
 export interface OpcoesCerebro {
   ferramentas: FerramentasPainel;
-  /** Ambiente limpo do perfil fixo escolhido pelo usuário em config/voz.json (nunca escolhido por limite). */
-  ambiente: () => Record<string, string>;
-  modelo?: string; // padrão "sonnet"
-  sessionIdSalvo?: string; // para lembrar da conversa após reiniciar
-  aoSalvarSessao?: (sessionId: string) => void;
-  /** Injeção para testes; padrão: query do Agent SDK. */
-  query?: typeof import("@anthropic-ai/claude-agent-sdk").query;
+  /** Chave do DeepSeek lida do Gerenciador de Credenciais na hora de cada chamada. Nunca logar. */
+  chave: () => string | undefined;
+  modelo?: string; // padrão: o modelo de chat atual da DeepSeek
+  urlBase?: string; // padrão: https://api.deepseek.com
+  historicoSalvo?: MensagemSalva[];
+  aoSalvarHistorico?: (historico: MensagemSalva[]) => void;
+  /** Injeção para testes; padrão: fetch global. */
+  fetch?: typeof fetch;
 }
 
 export interface EventosResposta {
