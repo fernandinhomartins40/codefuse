@@ -1,4 +1,5 @@
 import type { ProjetoResumo } from "../../../src/tipos";
+import { Button } from "@/components/ui/button";
 import { GRUPOS, hora, tempoRelativo } from "@/lib/projetos";
 
 export function ListaProjetos(props: {
@@ -7,13 +8,27 @@ export function ListaProjetos(props: {
   agora: number;
   onAbrir: (id: string) => void;
   fila?: { posicao: number; total: number; onProximo: () => void }; // RF-19
+  onNovo: () => void;
 }) {
   return (
     <nav
       aria-label="Projetos"
       className="flex shrink-0 flex-col overflow-y-auto border-line bg-panel max-md:max-h-[40vh] max-md:border-b md:w-[320px] md:border-r lg:w-[340px]"
     >
-      {props.projetos.length === 0 && <p className="px-4 py-6 text-[13px] text-fg-3">Nenhum projeto em config/projetos.json.</p>}
+      <div className="flex items-center justify-between py-1.5 pr-2.5 pl-4">
+        <span className="rotulo">Projetos</span>
+        <button type="button" className="iconbtn size-7" aria-label="Novo projeto" title="Novo projeto" onClick={props.onNovo}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+        </button>
+      </div>
+      {props.projetos.length === 0 && (
+        <div className="flex flex-col items-start gap-2.5 px-4 py-4 text-[13px] text-fg-2">
+          Nenhum projeto. Adicione o primeiro.
+          <Button onClick={props.onNovo}>+ Novo projeto</Button>
+        </div>
+      )}
       {GRUPOS.map((g) => {
         const itens = props.projetos.filter((p) => g.status.includes(p.status));
         if (!itens.length) return null;

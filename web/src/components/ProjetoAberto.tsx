@@ -4,8 +4,14 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Conversa } from "./Conversa";
 import { PedidoPermissao } from "./PedidoPermissao";
-import { post } from "@/lib/socket";
+import { api, mostrarErro, post } from "@/lib/socket";
 import { hora, ocupado } from "@/lib/projetos";
+
+async function apagar(rota: string) {
+  const r = await api("DELETE", rota);
+  if (!r.ok) mostrarErro(r.erro);
+  return r.ok;
+}
 
 export function responder(projetoId: string, pid: string, permitir: boolean, sempre = false) {
   return post(`/projetos/${projetoId}/permissao/${pid}`, { permitir, sempre });
@@ -18,6 +24,9 @@ export function ProjetoAberto({
   botaoMic,
   paraAssistente,
   acaoNaFaixa = false,
+  onEditar,
+  onRemovido,
+  onEntrar,
 }: {
   projeto: ProjetoResumo;
   perfis: PerfilResumo[];
@@ -25,7 +34,11 @@ export function ProjetoAberto({
   botaoMic?: ReactNode; // RF-18: microfone do campo (não é o liga/desliga dos avisos no topo)
   paraAssistente?: (texto: string) => void; // o mesmo campo pode escrever para o assistente de voz
   acaoNaFaixa?: boolean; // a faixa do assistente já mostra um botão sólido
+  onEditar?: () => void;
+  onRemovido?: () => void;
+  onEntrar?: (perfilId: string) => void; // conta sem login no seletor leva ao login
 }) {
+  const [removendo, setRemovendo] = useState(false);
   const [contaPendente, setContaPendente] = useState<string | null>(null);
   const [editandoCobranca, setEditandoCobranca] = useState(false);
   const [logCompleto, setLogCompleto] = useState(false);
@@ -37,11 +50,14 @@ export function ProjetoAberto({
   const base = `/projetos/${p.id}`;
   const nomePerfil = (id: string) => perfis.find((x) => x.id === id)?.nome ?? id;
   // Um botão sólido por vez: Enviar só é sólido quando nada mais pede ação.
-  const outraAcao = acaoNaFaixa || p.permissoes.length > 0 || p.status === "erro" || contaPendente !== null || editandoCobranca;
+  const outraAcao = acaoNaFaixa || p.permissoes.length > 0 || p.status === "erro" || contaPendente !== null || editandoCobranca || removendo;
 
   // Começou a trabalhar com a troca por confirmar: a troca só vale com o projeto parado.
   useEffect(() => {
-    if (travado) setContaPendente(null);
+    if (travado) {
+      setContaPendente(null);
+      setRemovendo(false);
+    }
   }, [travado]);
 
   useEffect(() => {
@@ -87,12 +103,16 @@ export function ProjetoAberto({
             className="border-0 bg-transparent text-fg"
             disabled={travado}
             value={contaPendente ?? p.perfil}
-            onChange={(e) => setContaPendente(e.target.value === p.perfil ? null : e.target.value)}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (onEntrar && !perfis.find((x) => x.id === v)?.logado) return onEntrar(v);
+              setContaPendente(v === p.perfil ? null : v);
+            }}
           >
             {perfis.map((x) => (
               <option key={x.id} value={x.id} className="bg-panel">
                 {x.nome}
-                {x.logado ? "" : " (sem login)"}
+                {x.logado ? "" : onEntrar ? " (sem login — Entrar)" : " (sem login)"}
               </option>
             ))}
           </select>
@@ -130,9 +150,36 @@ export function ProjetoAberto({
             >
               Cobrança
             </DropdownMenuItem>
+            {onEditar && (
+              <DropdownMenuItem disabled={travado} onSelect={onEditar}>
+                Editar
+              </DropdownMenuItem>
+            )}
+            {onRemovido && (
+              <DropdownMenuItem disabled={travado} onSelect={() => setRemovendo(true)}>
+                Remover do painel
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
         {editandoCobranca && <FormCobranca projeto={p} onFechar={() => setEditandoCobranca(false)} />}
+        {removendo && (
+          <div className="basis-full rounded-lg border border-line px-3 py-2.5 text-[13px] text-fg-2" role="group" aria-label="Confirmar remoção">
+            Remover {p.nome} do painel? A pasta e os arquivos continuam no disco.
+            <div className="mt-2 flex gap-2">
+              <Button
+                variant="solido"
+                autoFocus
+                onClick={async () => {
+                  if (await apagar(base)) onRemovido?.();
+                }}
+              >
+                Remover
+              </Button>
+              <Button onClick={() => setRemovendo(false)}>Cancelar</Button>
+            </div>
+          </div>
+        )}
         {contaPendente && (
           <div className="basis-full rounded-lg border border-line px-3 py-2.5 text-[13px] text-fg-2" role="group" aria-label="Confirmar troca de conta">
             Trocar {p.nome} para a conta {nomePerfil(contaPendente)}? A conversa continua de onde parou.

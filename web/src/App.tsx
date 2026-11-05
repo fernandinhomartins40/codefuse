@@ -13,6 +13,7 @@ import { useFilaAtencao, useResumoAoVoltar } from "@/lib/atencao";
 import { useAssistente } from "@/lib/assistente";
 import { pararAudio } from "@/lib/reprodutor";
 import { BotaoConversa, CampoAssistente, PainelAssistente, pendencias } from "@/components/Assistente";
+import { BoasVindas, Contas, FormProjeto, useLogin } from "@/components/Gestao";
 
 const campoDeTexto = (el: Element | null) =>
   el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el as HTMLElement | null)?.isContentEditable;
@@ -22,6 +23,8 @@ export default function App() {
   const [temaClaro, setTemaClaro] = useState(() => localStorage.getItem("tema") === "light");
   const [selecionado, setSelecionado] = useState<string>();
   const [busca, setBusca] = useState(false);
+  // Gestão na coluna direita: contas, novo projeto ou edição de um projeto.
+  const [tela, setTela] = useState<null | "contas" | { projeto?: string }>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [agora, setAgora] = useState(Date.now());
   const carregou = useRef(false);
@@ -42,7 +45,7 @@ export default function App() {
     },
   });
 
-  const { estado, conectado } = useEstado(
+  const { estado, conectado, recarregar } = useEstado(
     (ev) => {
       // Permissão e erro são falados pela fila de atenção, um por vez (RF-19).
       if (voz && ev.motivo !== "permissao" && ev.motivo !== "erro") falar(ev.texto);
@@ -79,6 +82,16 @@ export default function App() {
   const faixaAberta = assistente.aberto || assistente.conversa || assistente.fase !== "parado";
   const projetos = useMemo(() => ordenar(estado?.projetos ?? []), [estado]);
   const aberto = projetos.find((p) => p.id === selecionado) ?? projetos[0];
+  const login = useLogin(estado?.perfis ?? [], recarregar);
+  const boasVindas = !!estado && !selecionado && (projetos.length === 0 || !estado.perfis.some((p) => p.logado));
+  const abrir = (id?: string) => {
+    setSelecionado(id);
+    setTela(null);
+  };
+  const entrar = (perfilId: string) => {
+    void login.entrar(perfilId);
+    if (!boasVindas) setTela("contas"); // a espera do login aparece em Contas
+  };
   const fila = useFilaAtencao(projetos, voz);
   proximoRef.current = fila.proximo;
   const resumo = useResumoAoVoltar(projetos, voz);
@@ -124,6 +137,7 @@ export default function App() {
         if (p) {
           e.preventDefault();
           setSelecionado(p.id);
+          setTela(null);
         }
         return;
       }
@@ -166,6 +180,8 @@ export default function App() {
         onTema={() => setTemaClaro(!temaClaro)}
         onBusca={() => setBusca(true)}
         botaoConversa={<BotaoConversa ligado={assistente.conversa} onClick={() => alternarConversa.current()} />}
+        onContas={() => setTela("contas")}
+        onEntrar={entrar}
       />
       {erro && (
         <div role="alert" className="flex items-center gap-3 border-b border-err bg-err-bg px-4 py-2 text-[13px] text-err">
@@ -194,10 +210,40 @@ export default function App() {
           projetos={projetos}
           selecionado={aberto?.id}
           agora={agora}
-          onAbrir={setSelecionado}
+          onAbrir={abrir}
+          onNovo={() => setTela({})}
           fila={{ posicao: fila.posicao, total: fila.total, onProximo: fila.proximo }}
         />
-        {aberto ? (
+        {tela === "contas" && estado ? (
+          <Contas perfis={estado.perfis} projetos={projetos} login={login} recarregar={recarregar} onFechar={() => setTela(null)} />
+        ) : typeof tela === "object" && tela && estado ? (
+          <FormProjeto
+            key={tela.projeto ?? "novo"}
+            projeto={projetos.find((p) => p.id === tela.projeto)}
+            perfis={estado.perfis}
+            onPronto={async (id) => {
+              await recarregar();
+              abrir(id);
+            }}
+            onCancelar={() => setTela(null)}
+            onContas={() => setTela("contas")}
+          />
+        ) : boasVindas && estado ? (
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <BoasVindas
+              perfis={estado.perfis}
+              temProjeto={projetos.length > 0}
+              vozPronta={!pendencias(assistente, gravador.modelo).alguma}
+              login={login}
+              onNovoProjeto={() => setTela({})}
+              onContas={() => setTela("contas")}
+              onVoz={() => assistente.setAberto(true)}
+            />
+            <PainelAssistente a={assistente} transcricao={gravador.modelo} baixarTranscricao={gravador.baixar} />
+            <FaixaVoz voz={gravador} />
+            <CampoAssistente onEnviar={assistente.enviarTexto} botaoMic={<BotaoMicCampo voz={gravador} />} outraAcao />
+          </main>
+        ) : aberto ? (
           <ProjetoAberto
             key={aberto.id}
             projeto={aberto}
@@ -211,6 +257,12 @@ export default function App() {
             botaoMic={<BotaoMicCampo voz={gravador} />}
             paraAssistente={assistente.enviarTexto}
             acaoNaFaixa={faixaAberta && pendencias(assistente, gravador.modelo).alguma}
+            onEditar={() => setTela({ projeto: aberto.id })}
+            onRemovido={async () => {
+              await recarregar();
+              abrir(undefined);
+            }}
+            onEntrar={entrar}
           />
         ) : estado ? (
           // Sem projeto, a coluna direita é do assistente: conversa e modo conversa não dependem de projeto.
@@ -232,6 +284,21 @@ export default function App() {
         <CommandInput placeholder="Buscar projeto" aria-label="Buscar projeto" />
         <CommandList>
           <CommandEmpty>Nenhum projeto encontrado.</CommandEmpty>
+          {[
+            { nome: "Novo projeto", acao: () => setTela({}) },
+            { nome: "Contas", acao: () => setTela("contas") },
+          ].map((c) => (
+            <CommandItem
+              key={c.nome}
+              value={c.nome}
+              onSelect={() => {
+                c.acao();
+                setBusca(false);
+              }}
+            >
+              <span className="flex-1">{c.nome}</span>
+            </CommandItem>
+          ))}
           {projetos.map((p, i) => (
             <CommandItem
               key={p.id}

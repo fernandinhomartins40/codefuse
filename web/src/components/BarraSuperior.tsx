@@ -24,6 +24,8 @@ export function BarraSuperior(props: {
   onTema: () => void;
   onBusca: () => void;
   botaoConversa?: ReactNode; // assistente de voz
+  onContas?: () => void;
+  onEntrar?: (perfilId: string) => void;
 }) {
   return (
     <header className="flex flex-wrap items-center gap-2.5 border-b border-line bg-panel px-3.5 py-2.5">
@@ -31,7 +33,7 @@ export function BarraSuperior(props: {
         <span className="relative size-[18px] rounded-[5px] border-[1.5px] border-fg" aria-hidden="true">
           <span className="absolute inset-[3px] rounded-[2px] bg-accent" />
         </span>
-        Painel
+        codefuse
       </div>
 
       <button
@@ -60,23 +62,39 @@ export function BarraSuperior(props: {
       {props.perfis.map((p) => {
         const uso = p.usoPercentual;
         return (
-          <div
-            key={p.id}
-            className="flex items-center gap-2 rounded-lg px-2 py-1 text-xs text-fg-2"
-            title={`Uso da conta ${p.nome} na janela atual${p.logado ? "" : " · sem login"}`}
-          >
-            <span>{p.nome}</span>
-            {/* Na tela estreita o "sem login" fica no title para o topo caber numa linha. */}
-            {!p.logado && <span className="text-[11px] text-fg-3 max-sm:hidden">sem login</span>}
-            <span className={`meter${uso !== undefined && uso > 80 ? " hot" : ""}`} aria-hidden="true">
-              <i style={{ width: `${Math.min(100, uso ?? 0)}%` }} />
-            </span>
-            <span className="font-mono" aria-label={uso === undefined ? "uso sem dado" : `uso ${Math.round(uso)}%`}>
-              {uso === undefined ? "—" : `${Math.round(uso)}%`}
-            </span>
+          <div key={p.id} className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={props.onContas}
+              className="flex items-center gap-2 rounded-lg border-0 bg-transparent px-2 py-1 text-xs text-fg-2 hover:bg-raised"
+              title={`Conta ${p.nome}: uso na janela atual${p.logado ? "" : " · sem login"}. Abrir contas.`}
+            >
+              <span>{p.nome}</span>
+              <span className={`meter${uso !== undefined && uso > 80 ? " hot" : ""}`} aria-hidden="true">
+                <i style={{ width: `${Math.min(100, uso ?? 0)}%` }} />
+              </span>
+              <span className="font-mono" aria-label={uso === undefined ? "uso sem dado" : `uso ${Math.round(uso)}%`}>
+                {uso === undefined ? "—" : `${Math.round(uso)}%`}
+              </span>
+            </button>
+            {!p.logado && props.onEntrar && (
+              <button
+                type="button"
+                className="rounded-md border border-accent bg-accent-bg px-2 py-0.5 text-xs text-accent"
+                aria-label={`Entrar na conta ${p.nome}`}
+                onClick={() => props.onEntrar!(p.id)}
+              >
+                Entrar
+              </button>
+            )}
           </div>
         );
       })}
+      {props.perfis.length === 0 && props.onContas && (
+        <button type="button" className="rounded-lg border-0 bg-transparent px-2 py-1 text-xs text-fg-2 underline" onClick={props.onContas}>
+          Contas
+        </button>
+      )}
 
       {props.botaoConversa}
       <button
