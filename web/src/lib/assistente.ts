@@ -27,6 +27,7 @@ export function useAssistente() {
   const conversaRef = useRef(false);
   const ultimoId = useRef(0);
   const descartarAte = useRef(0); // respostas interrompidas: o áudio que ainda chegar é jogado fora
+  const geracao = useRef(0); // cada ligar/desligar invalida a captura que ainda estava abrindo
 
   const enviar = useCallback((m: MensagemVozPainel) => {
     if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify(m));
@@ -39,6 +40,7 @@ export function useAssistente() {
   }, []);
 
   const desligarConversa = useCallback(() => {
+    geracao.current++;
     captura.current?.();
     captura.current = null;
     conversaRef.current = false;
@@ -49,10 +51,6 @@ export function useAssistente() {
   useEffect(() => aoTocar(setTocando), []);
 
   useEffect(() => {
-    fetch("/api/jarvis/estado")
-      .then((r) => r.json())
-      .then(setEstado)
-      .catch(() => {});
     let espera = 500;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let fechado = false;
@@ -62,6 +60,13 @@ export function useAssistente() {
       ws.current = s;
       s.onopen = () => {
         espera = 500;
+        // Os ids das respostas recomeçam em cada conexão (e a cada reinício do servidor).
+        ultimoId.current = 0;
+        descartarAte.current = 0;
+        fetch("/api/jarvis/estado")
+          .then((r) => r.json())
+          .then(setEstado)
+          .catch(() => {});
         if (conversaRef.current) s.send(JSON.stringify({ tipo: "conversa", ligada: true } satisfies MensagemVozPainel));
       };
       s.onmessage = (ev) => {
@@ -99,6 +104,7 @@ export function useAssistente() {
     conectar();
     return () => {
       fechado = true;
+      geracao.current++;
       clearTimeout(timer);
       ws.current?.close();
       captura.current?.();
@@ -114,18 +120,32 @@ export function useAssistente() {
       setErro(undefined);
       if (!modelosProntos || !transcricaoPronta) return setErro("Baixe os modelos do assistente para conversar por voz.");
       if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) return setErro("Este navegador não grava áudio.");
+      const g = ++geracao.current;
+      // Já conta como ligado enquanto o microfone abre: um segundo atalho desliga em vez de abrir outro microfone.
+      conversaRef.current = true;
+      setConversa(true);
+      let desligar: () => void;
       try {
-        captura.current = await iniciarCaptura((pedaco) => {
+        desligar = await iniciarCaptura((pedaco) => {
           if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(pedaco as Float32Array<ArrayBuffer>);
         });
       } catch {
+        if (g !== geracao.current) return;
+        conversaRef.current = false;
+        setConversa(false);
         return setErro("Sem acesso ao microfone.");
       }
-      conversaRef.current = true;
-      setConversa(true);
+      if (g !== geracao.current) return desligar(); // desligado enquanto abria
+      captura.current = desligar;
       enviar({ tipo: "conversa", ligada: true });
     },
     [modelosProntos, enviar],
+  );
+
+  // Lê o ref, não o estado: dois atalhos seguidos antes de renderizar ainda alternam certo.
+  const alternarConversa = useCallback(
+    (transcricaoPronta: boolean) => (conversaRef.current ? desligarConversa() : void ligarConversa(transcricaoPronta)),
+    [desligarConversa, ligarConversa],
   );
 
   const pararDeFalar = useCallback(() => {
@@ -164,7 +184,7 @@ export function useAssistente() {
     aberto,
     setAberto,
     modelosProntos,
-    ligarConversa,
+    alternarConversa,
     desligarConversa,
     pararDeFalar,
     enviarTexto,

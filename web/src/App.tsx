@@ -12,7 +12,7 @@ import { useVoz } from "@/lib/voz";
 import { useFilaAtencao, useResumoAoVoltar } from "@/lib/atencao";
 import { useAssistente } from "@/lib/assistente";
 import { pararAudio } from "@/lib/reprodutor";
-import { BotaoConversa, PainelAssistente } from "@/components/Assistente";
+import { BotaoConversa, CampoAssistente, PainelAssistente, pendencias } from "@/components/Assistente";
 
 const campoDeTexto = (el: Element | null) =>
   el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el as HTMLElement | null)?.isContentEditable;
@@ -54,8 +54,7 @@ export default function App() {
 
   // Modo conversa: botão do topo, Ctrl Shift Espaço e o atalho global do app.
   const alternarConversa = useRef(() => {});
-  alternarConversa.current = () =>
-    assistente.conversa ? assistente.desligarConversa() : void assistente.ligarConversa(gravador.modelo?.estado === "pronto");
+  alternarConversa.current = () => assistente.alternarConversa(gravador.modelo?.estado === "pronto");
   const tocandoRef = useRef(false);
   tocandoRef.current = assistente.tocando || assistente.fase === "pensando";
   const pararDeFalar = assistente.pararDeFalar;
@@ -77,6 +76,7 @@ export default function App() {
   }, [pararDeFalar]);
   if (estado) carregou.current = true;
 
+  const faixaAberta = assistente.aberto || assistente.conversa || assistente.fase !== "parado";
   const projetos = useMemo(() => ordenar(estado?.projetos ?? []), [estado]);
   const aberto = projetos.find((p) => p.id === selecionado) ?? projetos[0];
   const fila = useFilaAtencao(projetos, voz);
@@ -135,7 +135,8 @@ export default function App() {
       if (e.ctrlKey || e.altKey || e.metaKey) return;
       const foco = document.activeElement;
       // Enter em botão ou dentro de menu já tem ação própria.
-      if (campoDeTexto(foco) || foco?.closest("[role=menu]")) return;
+      // Tecla segurada não aprova nem nega um pedido atrás do outro.
+      if (e.repeat || campoDeTexto(foco) || foco?.closest("[role=menu]")) return;
       if (e.key === "Enter" && !(foco instanceof HTMLButtonElement)) {
         const alvo = aberto?.permissoes.length ? aberto : projetos.find((p) => p.permissoes.length);
         if (alvo) {
@@ -209,16 +210,26 @@ export default function App() {
             }
             botaoMic={<BotaoMicCampo voz={gravador} />}
             paraAssistente={assistente.enviarTexto}
+            acaoNaFaixa={faixaAberta && pendencias(assistente, gravador.modelo).alguma}
           />
-        ) : (
-          <main className="flex flex-1 items-center justify-center text-[13px] text-fg-3">
-            {estado ? "Escolha um projeto na lista." : "Carregando projetos."}
+        ) : estado ? (
+          // Sem projeto, a coluna direita é do assistente: conversa e modo conversa não dependem de projeto.
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <PainelAssistente a={assistente} transcricao={gravador.modelo} baixarTranscricao={gravador.baixar} cheio />
+            <FaixaVoz voz={gravador} />
+            <CampoAssistente
+              onEnviar={assistente.enviarTexto}
+              botaoMic={<BotaoMicCampo voz={gravador} />}
+              outraAcao={pendencias(assistente, gravador.modelo).alguma}
+            />
           </main>
+        ) : (
+          <main className="flex flex-1 items-center justify-center text-[13px] text-fg-3">Carregando projetos.</main>
         )}
       </div>
 
       <CommandDialog open={busca} onOpenChange={setBusca}>
-        <CommandInput placeholder="Buscar projeto" />
+        <CommandInput placeholder="Buscar projeto" aria-label="Buscar projeto" />
         <CommandList>
           <CommandEmpty>Nenhum projeto encontrado.</CommandEmpty>
           {projetos.map((p, i) => (

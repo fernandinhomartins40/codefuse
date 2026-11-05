@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { EstadoModeloVoz } from "../../../src/tipos";
 import type { VozPiper } from "../../../src/jarvis/contratos";
 import { Button } from "@/components/ui/button";
@@ -57,15 +57,27 @@ function Progresso({ nome, m }: { nome: string; m: EstadoModeloVoz }) {
   );
 }
 
-/** Faixa expansível acima do campo: estado, conversa com o assistente e preferências. */
+/** O que o assistente ainda pede antes de funcionar; cada pendência tem um botão sólido na faixa. */
+export function pendencias(a: Assistente, transcricao: EstadoModeloVoz | null) {
+  const semChave = !!a.estado?.cerebro && !a.estado.temChaveDeepSeek;
+  const faltaModelo = !a.modelosProntos || transcricao?.estado !== "pronto";
+  return { semChave, faltaModelo, alguma: semChave || faltaModelo };
+}
+
+/**
+ * Faixa expansível acima do campo: estado, conversa com o assistente e preferências.
+ * `cheio`: sem projeto aberto, ocupa a coluna direita inteira e fica sempre visível.
+ */
 export function PainelAssistente({
   a,
   transcricao,
   baixarTranscricao,
+  cheio = false,
 }: {
   a: Assistente;
   transcricao: EstadoModeloVoz | null;
   baixarTranscricao: () => void;
+  cheio?: boolean;
 }) {
   const [prefs, setPrefs] = useState(false);
   const [chave, setChave] = useState("");
@@ -75,15 +87,14 @@ export function PainelAssistente({
     if (l) l.scrollTop = l.scrollHeight;
   }, [a.falas.length]);
 
-  if (!a.aberto && !a.conversa && a.fase === "parado") return null;
+  if (!cheio && !a.aberto && !a.conversa && a.fase === "parado") return null;
   const e = a.estado;
-  const semChave = e?.cerebro && !e.temChaveDeepSeek;
-  const faltaModelo = !a.modelosProntos || transcricao?.estado !== "pronto";
+  const { semChave, faltaModelo } = pendencias(a, transcricao);
   const baixando = e?.modelos.fala.estado === "baixando" || e?.modelos.vad.estado === "baixando" || transcricao?.estado === "baixando";
 
   return (
-    <section className="assistente" aria-label="Assistente de voz">
-      <div className="flex flex-wrap items-center gap-2.5" role="status" aria-live="polite">
+    <section className={`assistente${cheio ? " min-h-0 flex-1 border-t-0 bg-transparent px-5 py-4" : ""}`} aria-label="Assistente de voz">
+      <div className="flex flex-wrap items-center gap-2.5">
         {a.fase !== "parado" && a.fase !== "pensando" ? (
           <span className="wave" aria-hidden="true">
             <i />
@@ -92,7 +103,9 @@ export function PainelAssistente({
             <i />
           </span>
         ) : null}
-        <span className="flex-1 font-medium text-accent">{ROTULO_FASE[a.fase]}</span>
+        <span className="flex-1 font-medium text-accent" role="status">
+          {ROTULO_FASE[a.fase]}
+        </span>
         <Button onClick={a.pararDeFalar} disabled={a.fase !== "falando" && a.fase !== "pensando"}>
           Parar de falar
         </Button>
@@ -100,14 +113,24 @@ export function PainelAssistente({
         <Button aria-expanded={prefs} onClick={() => setPrefs(!prefs)}>
           Preferências
         </Button>
-        {!a.conversa && (
-          <button type="button" className="border-0 bg-transparent text-xs underline" onClick={() => a.setAberto(false)}>
-            Fechar
+        {a.conversa ? (
+          <button type="button" className="border-0 bg-transparent text-xs underline" onClick={a.desligarConversa}>
+            Desligar
           </button>
+        ) : (
+          !cheio && (
+            <button type="button" className="border-0 bg-transparent text-xs underline" onClick={() => a.setAberto(false)}>
+              Fechar
+            </button>
+          )
         )}
       </div>
 
-      {a.erro && <p className="m-0 text-[13px] text-err">{a.erro}</p>}
+      {a.erro && (
+        <p className="m-0 text-[13px] text-err" role="alert">
+          {a.erro}
+        </p>
+      )}
 
       {faltaModelo && (
         <div className="flex flex-wrap items-center gap-3 text-[13px]">
@@ -117,7 +140,7 @@ export function PainelAssistente({
           {transcricao && <Progresso nome="Transcrição" m={transcricao} />}
           {!baixando && (
             <Button
-              variant="solido"
+              variant={semChave ? "contorno" : "solido"}
               onClick={() => {
                 void a.baixar();
                 if (transcricao?.estado !== "pronto") baixarTranscricao();
@@ -191,8 +214,16 @@ export function PainelAssistente({
         </div>
       )}
 
+      {cheio && a.falas.length === 0 && (
+        <p className="dica m-0 text-[13px]">Nenhum projeto aberto. Ligue o modo conversa com Ctrl Shift Espaço ou escreva para o assistente abaixo.</p>
+      )}
       {a.falas.length > 0 && (
-        <ol ref={lista} className="m-0 flex max-h-48 list-none flex-col gap-1 overflow-y-auto p-0 text-[13px]">
+        <ol
+          ref={lista}
+          aria-label="Conversa com o assistente"
+          aria-live="polite"
+          className={`m-0 flex list-none flex-col gap-1 overflow-y-auto p-0 text-[13px] ${cheio ? "min-h-0 flex-1 text-[14.5px]" : "max-h-48"}`}
+        >
           {a.falas.map((f, i) => (
             <li key={i} className={f.erro ? "text-err" : f.de === "voce" ? "text-fg-2" : "text-fg"}>
               <span className="font-medium">{f.de === "voce" ? "Você: " : "Assistente: "}</span>
@@ -202,5 +233,42 @@ export function PainelAssistente({
         </ol>
       )}
     </section>
+  );
+}
+
+/** Campo da coluna direita quando nenhum projeto está aberto: escreve só para o assistente. */
+export function CampoAssistente({
+  onEnviar,
+  botaoMic,
+  outraAcao,
+}: {
+  onEnviar: (texto: string) => void;
+  botaoMic?: ReactNode;
+  outraAcao: boolean; // um botão sólido por vez
+}) {
+  const [texto, setTexto] = useState("");
+  return (
+    <form
+      className="flex items-center gap-2 border-t border-line px-4 py-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!texto.trim()) return;
+        onEnviar(texto.trim());
+        setTexto("");
+      }}
+    >
+      <input
+        className="campo min-w-0 flex-1"
+        aria-label="Mensagem para o assistente"
+        placeholder="Mensagem para o assistente"
+        autoComplete="off"
+        value={texto}
+        onChange={(e) => setTexto(e.target.value)}
+      />
+      {botaoMic}
+      <Button type="submit" variant={outraAcao ? "contorno" : "solido"} disabled={!texto.trim()}>
+        Enviar
+      </Button>
+    </form>
   );
 }
