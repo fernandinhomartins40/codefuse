@@ -9,12 +9,19 @@ files:
   - web/dist/**
   - config/*.json
   - build/icon.ico
+  # O painel já vai compilado em web/dist: as dependências só dele ficam fora (nenhuma é usada pelo servidor).
+  - "!node_modules/{react,react-dom,scheduler,loose-envify,js-tokens,cmdk,clsx,class-variance-authority,tailwind-merge}/**"
+  - "!node_modules/{aria-hidden,react-remove-scroll,react-remove-scroll-bar,react-style-singleton,get-nonce,use-callback-ref,use-sidecar,detect-node-es,tslib,csstype}/**"
+  - "!node_modules/@{radix-ui,floating-ui,fontsource,types}/**"
+  - "!**/*.{map,d.ts,d.mts,d.cts}"
 # Binários nativos e o claude.exe do SDK precisam existir fora do asar para serem carregados ou executados.
 asarUnpack:
   - node_modules/@anthropic-ai/**
   - node_modules/sherpa-onnx-*/**
   - node_modules/@napi-rs/**
   - node_modules/uiohook-napi/**
+# Só as traduções do Chromium que o painel usa (as demais somam ~40 MB).
+electronLanguages: [pt-BR, en-US]
 # Todos são N-API: o mesmo binário serve ao Node e ao Electron.
 npmRebuild: false
 # Sem isto, um ELECTRON_RUN_AS_NODE herdado (o VS Code define) faria o exe rodar como Node puro.
