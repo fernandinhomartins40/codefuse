@@ -100,3 +100,44 @@ test("ambienteDoPerfil remove chaves e define CLAUDE_CONFIG_DIR", () => {
     delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
   }
 });
+
+test("modo api põe só a chave do cofre no ambiente; assinatura nunca", async () => {
+  process.env.ANTHROPIC_API_KEY = "do-sistema";
+  try {
+    const { query, chamadas } = queryFalsa([[], []]);
+    const lidas: string[] = [];
+    const lerChave = (id: string) => (lidas.push(id), "sk-ant-do-cofre");
+    const api = new Sessao({ ...projeto(), cobranca: "api" }, perfil, {}, { query, lerChave });
+    await api.enviar("oi");
+    assert.equal(chamadas[0].options?.env?.ANTHROPIC_API_KEY, "sk-ant-do-cofre");
+    assert.equal(chamadas[0].options?.env?.CLAUDE_CONFIG_DIR, perfil.pasta);
+    assert.deepEqual(lidas, ["loja"]);
+
+    const assinatura = new Sessao(projeto(), perfil, {}, { query, lerChave });
+    await assinatura.enviar("oi");
+    assert.equal(chamadas[1].options?.env?.ANTHROPIC_API_KEY, undefined);
+    assert.deepEqual(lidas, ["loja"], "nem lê o cofre em modo assinatura");
+    assert.equal(JSON.stringify(api.resumo()).includes("sk-ant"), false, "a chave não aparece no resumo");
+  } finally {
+    delete process.env.ANTHROPIC_API_KEY;
+  }
+});
+
+test("modo api sem chave dá erro claro e não roda", async () => {
+  const { query, chamadas } = queryFalsa([]);
+  const s = new Sessao({ ...projeto(), cobranca: "api" }, perfil, {}, { query, lerChave: () => undefined });
+  await s.enviar("oi");
+  assert.equal(chamadas.length, 0);
+  assert.equal(s.status, "erro");
+  assert.match(s.atividade, /sem chave/);
+  assert.equal(s.filaAtual.length, 1, "a mensagem fica na fila");
+});
+
+test("modo api não alimenta o uso da conta", async () => {
+  const { query } = queryFalsa([[limite({ status: "allowed", utilization: 0.9 })]]);
+  const s = new Sessao({ ...projeto(), cobranca: "api" }, perfil, {}, { query, lerChave: () => "sk-ant-x" });
+  let emitiu = false;
+  s.on("uso", () => (emitiu = true));
+  await s.enviar("oi");
+  assert.equal(emitiu, false);
+});

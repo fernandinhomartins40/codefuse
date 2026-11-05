@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { EntradaLog } from "./tipos.js";
+import type { Cobranca, EntradaLog } from "./tipos.js";
 
 export const RAIZ = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -18,6 +18,7 @@ export interface Projeto {
   pasta: string;
   perfil: string;
   prioridade: number;
+  cobranca?: Cobranca; // RF-16; padrão assinatura
 }
 
 /** O que sobrevive a reinícios do servidor, por projeto (RF-08). */
@@ -48,13 +49,13 @@ export function carregarProjetos(): Projeto[] {
     .sort((a, b) => a.prioridade - b.prioridade);
 }
 
-/** Salva o perfil escolhido para um projeto de volta no projetos.json (RF-10). */
-export function salvarPerfilDoProjeto(projetoId: string, perfilId: string): void {
+/** Grava a conta (RF-10) ou o modo de cobrança (RF-16) de um projeto de volta no projetos.json. */
+export function salvarNoProjeto(projetoId: string, mudanca: Partial<Pick<Projeto, "perfil" | "cobranca">>): void {
   const arquivo = join(RAIZ, "config", "projetos.json");
   const lista = JSON.parse(readFileSync(arquivo, "utf8")) as Projeto[];
   const projeto = lista.find((p) => p.id === projetoId);
   if (!projeto) return;
-  projeto.perfil = perfilId;
+  Object.assign(projeto, mudanca);
   writeFileSync(arquivo, JSON.stringify(lista, null, 2) + "\n");
 }
 

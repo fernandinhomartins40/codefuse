@@ -7,8 +7,9 @@ import type { Perfil } from "./config.js";
  * A opção env do SDK substitui o ambiente inteiro, então partimos de uma cópia de process.env.
  * - CLAUDE_CONFIG_DIR aponta para a pasta da conta (cada pasta tem seu próprio login OAuth).
  * - Variáveis de chave e token são removidas para a cobrança ficar na assinatura.
+ * - Só em modo api (RF-16) entra ANTHROPIC_API_KEY, com a chave do projeto lida do Gerenciador de Credenciais.
  */
-export function ambienteDoPerfil(perfil: Perfil): Record<string, string> {
+export function ambienteDoPerfil(perfil: Perfil, chaveApi?: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [chave, valor] of Object.entries(process.env)) {
     if (valor !== undefined) env[chave] = valor;
@@ -18,6 +19,7 @@ export function ambienteDoPerfil(perfil: Perfil): Record<string, string> {
   delete env.CLAUDE_CODE_OAUTH_TOKEN;
   env.CLAUDE_CONFIG_DIR = perfil.pasta;
   env.CLAUDE_AGENT_SDK_CLIENT_APP = "painel-claude/1.0";
+  if (chaveApi) env.ANTHROPIC_API_KEY = chaveApi;
   return env;
 }
 

@@ -6,7 +6,10 @@ export type Status =
   | "aguardando_permissao"
   | "pronto"
   | "pausado_limite"
+  | "em_espera" // RF-17: conta acima de 80% e projeto de prioridade menor; a fila espera
   | "erro";
+
+export type Cobranca = "assinatura" | "api"; // RF-16
 
 export interface EntradaLog {
   tipo: "voce" | "claude" | "ferramenta" | "sistema";
@@ -36,6 +39,9 @@ export interface ProjetoResumo {
   filaPendente: number;
   permissoes: PermissaoResumo[];
   log: EntradaLog[]; // últimas 30 entradas
+  cobranca: Cobranca;
+  temChave: boolean; // há chave de API no Gerenciador de Credenciais; a chave nunca sai do servidor
+  externa?: { evento: "Stop" | "Notification"; mensagem: string; quando: number }; // RF-15: sessão aberta no VS Code
 }
 
 export interface PerfilResumo {
@@ -50,12 +56,14 @@ export interface EstadoCompleto {
   projetos: ProjetoResumo[];
 }
 
+export type MotivoAtencao = "permissao" | "pronto" | "erro" | "espera" | "externa";
+
 /** Mensagens do servidor no WebSocket /ws. */
 export type EventoWs =
   | ({ tipo: "estado" } & EstadoCompleto) // enviado ao conectar
   | { tipo: "projeto"; projeto: ProjetoResumo }
   | { tipo: "perfis"; perfis: PerfilResumo[] }
-  | { tipo: "atencao"; projetoId: string; motivo: "permissao" | "pronto" | "erro"; texto: string };
+  | { tipo: "atencao"; projetoId: string; motivo: MotivoAtencao; texto: string };
 
 /**
  * API HTTP (corpo JSON; erro responde { erro: string } com 4xx):
@@ -65,4 +73,7 @@ export type EventoWs =
  * POST /api/projetos/:id/parar
  * POST /api/projetos/:id/perfil             { perfil }   (409 se trabalhando)
  * POST /api/projetos/:id/nova-conversa                   (409 se trabalhando)
+ * POST /api/projetos/:id/cobranca           { modo: Cobranca, chave?: string, esquecer?: boolean }  (409 se trabalhando)
+ * POST /api/projetos/:id/liberar                         "Rodar mesmo assim" (409 se não está em espera)
+ * POST /api/hooks                           JSON dos hooks Stop e Notification do Claude Code (sessões externas)
  */

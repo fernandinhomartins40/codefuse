@@ -12,6 +12,7 @@ import {
 import type { EstadoProjetoSalvo, Perfil, Projeto } from "./config.js";
 import type { EntradaLog, ProjetoResumo, Status } from "./tipos.js";
 import { ambienteDoPerfil, copiarHistoricoDaSessao } from "./perfis.js";
+import { lerChave as lerChaveDoCofre } from "./chaves.js";
 
 interface PermissaoPendente {
   id: string;
@@ -27,6 +28,7 @@ export type Agendar = (fn: () => void, ms: number) => () => void;
 export interface Dependencias {
   query?: typeof queryDoSdk;
   agendar?: Agendar;
+  lerChave?: (projetoId: string) => string | undefined; // RF-16; nos testes, sem tocar no cofre real
 }
 
 const agendarPadrao: Agendar = (fn, ms) => {
@@ -41,8 +43,8 @@ export const MENSAGEM_RETOMADA = "Continue de onde parou.";
  * Eventos:
  * - "mudou" ()                                  qualquer mudança visível no resumo
  * - "persistir" ()                              sessionId ou log mudaram (RF-08)
- * - "atencao" (motivo, texto)                   permissao | pronto | erro
- * - "uso" (perfilId, percentual)                uso da conta, só exibição
+ * - "atencao" (motivo, texto)                   MotivoAtencao
+ * - "uso" (perfilId, percentual, renovaEm?)     uso da conta em modo assinatura; exibição e espera do RF-17, nunca escolha de conta
  */
 export class Sessao extends EventEmitter {
   status: Status = "parado";
@@ -52,6 +54,9 @@ export class Sessao extends EventEmitter {
   atividade = "";
   atualizadoEm = Date.now();
   pausadoAte?: number;
+  temChave = false; // definido pelo servidor; a chave em si nunca fica aqui
+  externa?: ProjetoResumo["externa"];
+  private espera?: string; // RF-17: motivo da espera, definido pelo servidor
   private fila: string[] = [];
   private permissoes = new Map<string, PermissaoPendente>();
   private abort?: AbortController;
@@ -59,6 +64,7 @@ export class Sessao extends EventEmitter {
   private limiteAtingidoNesteTurno = false;
   private consultar: typeof queryDoSdk;
   private agendar: Agendar;
+  private lerChave: (projetoId: string) => string | undefined;
 
   constructor(public projeto: Projeto, public perfil: Perfil, salvo: EstadoProjetoSalvo = {}, deps: Dependencias = {}) {
     super();
@@ -67,10 +73,15 @@ export class Sessao extends EventEmitter {
     this.ultimoResumo = [...this.log].reverse().find((e) => e.tipo === "claude")?.texto.slice(0, 600) ?? "";
     this.consultar = deps.query ?? queryDoSdk;
     this.agendar = deps.agendar ?? agendarPadrao;
+    this.lerChave = deps.lerChave ?? lerChaveDoCofre;
   }
 
   get filaAtual(): readonly string[] {
     return this.fila;
+  }
+
+  get cobranca() {
+    return this.projeto.cobranca === "api" ? "api" : "assinatura";
   }
 
   get ocupado(): boolean {
@@ -98,6 +109,9 @@ export class Sessao extends EventEmitter {
         podeSempre: (suggestions?.length ?? 0) > 0,
       })),
       log: this.log.slice(-30),
+      cobranca: this.cobranca,
+      temChave: this.temChave,
+      externa: this.externa,
     };
   }
 
@@ -105,8 +119,8 @@ export class Sessao extends EventEmitter {
   enviar(texto: string): Promise<void> {
     this.fila.push(texto);
     this.registrar("voce", texto);
-    // Pausado por limite: a mensagem espera a retomada na mesma conta.
-    if (this.ocupado || this.status === "pausado_limite") return Promise.resolve();
+    // Pausado por limite: a mensagem espera a retomada na mesma conta. Em espera (RF-17): espera a liberação.
+    if (this.ocupado || this.status === "pausado_limite" || this.status === "em_espera") return Promise.resolve();
     return this.processarFila();
   }
 
@@ -128,7 +142,7 @@ export class Sessao extends EventEmitter {
     this.abort?.abort();
     for (const p of this.permissoes.values()) p.resolver({ behavior: "deny", message: "Sessão interrompida.", interrupt: true });
     this.permissoes.clear();
-    if (this.status === "pausado_limite") {
+    if (this.status === "pausado_limite" || this.status === "em_espera") {
       this.cancelarRetomada();
       this.definirStatus("parado", "Interrompido.");
     } else this.mudou();
@@ -163,9 +177,34 @@ export class Sessao extends EventEmitter {
     else this.mudou();
   }
 
+  /**
+   * RF-17: com motivo, a próxima mensagem não começa (o turno em andamento segue).
+   * Sem motivo, sai da espera e continua a fila. Nunca muda a conta.
+   */
+  definirEspera(motivo?: string): void {
+    if (motivo === this.espera) return;
+    this.espera = motivo;
+    if (this.status !== "em_espera") return;
+    if (motivo) return this.definirStatus("em_espera", motivo);
+    this.registrar("sistema", "Fim da espera. Seguindo com a fila.");
+    this.definirStatus("parado", "");
+    void this.processarFila();
+  }
+
+  /** RF-15: hook de uma sessão deste projeto aberta fora do painel (VS Code). */
+  marcarExterna(evento: "Stop" | "Notification", mensagem: string): void {
+    this.externa = { evento, mensagem: mensagem.slice(0, 600), quando: Date.now() };
+    this.emit("atencao", "externa", evento === "Stop" ? `${this.projeto.nome} terminou no VS Code` : mensagem.slice(0, 200));
+    this.mudou();
+  }
+
   private async processarFila(): Promise<void> {
-    const texto = this.fila.shift();
-    if (texto === undefined) return;
+    if (this.fila.length === 0) return;
+    if (this.espera) {
+      if (this.status !== "em_espera") this.registrar("sistema", `${this.espera}. A fila continua quando o uso cair ou a conta renovar.`);
+      return this.definirStatus("em_espera", this.espera);
+    }
+    const texto = this.fila.shift()!;
     this.limiteAtingidoNesteTurno = false;
     this.definirStatus("trabalhando", "Pensando");
     const abort = (this.abort = new AbortController());
@@ -178,13 +217,25 @@ export class Sessao extends EventEmitter {
       return;
     }
 
+    let chaveApi: string | undefined;
+    if (this.cobranca === "api") {
+      chaveApi = this.lerChave(this.projeto.id);
+      if (!chaveApi) {
+        this.fila.unshift(texto);
+        const erro = "Modo API sem chave. Cadastre a chave em Cobrança, no menu do projeto.";
+        this.registrar("sistema", erro);
+        this.definirStatus("erro", erro);
+        return;
+      }
+    }
+
     try {
       const conversa = this.consultar({
         prompt: texto,
         options: {
           cwd: this.projeto.pasta,
           resume: this.sessionId,
-          env: ambienteDoPerfil(this.perfil),
+          env: ambienteDoPerfil(this.perfil, chaveApi),
           abortController: abort,
           permissionMode: "acceptEdits", // sem isto o SDK usa 'auto' (RF-09)
           settingSources: ["user", "project", "local"],
@@ -245,9 +296,11 @@ export class Sessao extends EventEmitter {
 
   /** RF-11: uso em % para exibição; pausa só quando a conta recusa e não há créditos extras liberados. */
   private tratarLimite(info: SDKRateLimitInfo): void {
-    if (typeof info.utilization === "number") {
+    // Em modo api o evento fala do limite da chave, não da conta: fica fora do indicador e do RF-17.
+    if (typeof info.utilization === "number" && this.cobranca === "assinatura") {
       const percentual = Math.round(info.utilization <= 1 ? info.utilization * 100 : info.utilization);
-      this.emit("uso", this.perfil.id, percentual);
+      const renovaEm = info.resetsAt ? (info.resetsAt < 1e12 ? info.resetsAt * 1000 : info.resetsAt) : undefined;
+      this.emit("uso", this.perfil.id, percentual, renovaEm);
     }
     const creditosExtras = info.overageStatus === "allowed" || info.overageStatus === "allowed_warning";
     if (info.status === "rejected" && !creditosExtras) this.pausarPorLimite(info.resetsAt);
@@ -328,6 +381,7 @@ export class Sessao extends EventEmitter {
       this.atualizadoEm = Date.now();
       if (s === "pronto") this.emit("atencao", "pronto", `${this.projeto.nome} terminou`);
       if (s === "erro") this.emit("atencao", "erro", `${this.projeto.nome} encontrou um erro`);
+      if (s === "em_espera") this.emit("atencao", "espera", `${this.projeto.nome} em espera. ${atividade.replace(/^Em espera: c/, "C")}`);
     }
     this.mudou();
   }
