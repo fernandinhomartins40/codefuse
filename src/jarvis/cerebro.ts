@@ -1,0 +1,354 @@
+// Cérebro do assistente de voz: API do DeepSeek (compatível com OpenAI) com streaming e ferramentas do painel.
+// Não usa a assinatura do Claude, então conversar não gasta o limite das contas dos projetos.
+import type { Cerebro, EventosResposta, FerramentasPainel, MensagemSalva, OpcoesCerebro } from "./contratos.js";
+import { criarDivisor } from "./frases.js";
+import { PERSONA } from "./persona.js";
+
+export const MODELO_PADRAO = "deepseek-flash"; // modelo de chat atual da DeepSeek (nov/2026)
+export const URL_PADRAO = "https://api.deepseek.com";
+const MAX_TURNOS = 30;
+const MAX_RODADAS = 8; // chamadas de ferramenta seguidas numa mesma fala
+
+export const SEM_CHAVE = "Configure a chave do DeepSeek no painel.";
+
+interface ChamadaFerramenta {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
+type Mensagem =
+  | { role: "system" | "user"; content: string }
+  | { role: "assistant"; content: string | null; tool_calls?: ChamadaFerramenta[] }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+interface Ferramenta {
+  nome: string;
+  descricao: string;
+  parametros: Record<string, { type: string; description: string }>;
+  executar(args: Record<string, unknown>, f: FerramentasPainel): string;
+}
+
+const texto = (v: unknown) => (typeof v === "string" ? v : "");
+const curto = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : t);
+
+function acharProjeto(f: FerramentasPainel, id: unknown) {
+  const p = f.projetos().find((x) => x.id === id);
+  if (!p) throw new Error(`Projeto "${texto(id)}" não existe. Ids válidos: ${f.projetos().map((x) => x.id).join(", ") || "nenhum"}.`);
+  return p;
+}
+
+/** Ferramentas do painel. Nenhuma troca ou escolhe conta: isso é sempre manual. */
+export const FERRAMENTAS: Ferramenta[] = [
+  {
+    nome: "listar_projetos",
+    descricao: "Lista os projetos do painel com id, nome, estado, atividade, conta, prioridade e pendências.",
+    parametros: {},
+    executar(_a, f) {
+      const perfis = new Map(f.perfis().map((p) => [p.id, p.nome]));
+      const linhas = f.projetos().map(
+        (p) =>
+          `id=${p.id} | nome=${p.nome} | estado=${p.status} | atividade=${curto(p.atividade || "-", 120)} | conta=${perfis.get(p.perfil) ?? p.perfil} | prioridade=${p.prioridade} | permissões pendentes=${p.permissoes.length} | mensagens na fila=${p.filaPendente}`,
+      );
+      return linhas.join("\n") || "Nenhum projeto cadastrado.";
+    },
+  },
+  {
+    nome: "ver_projeto",
+    descricao: "Detalhes de um projeto: estado, último resumo, últimas entradas do log e pedidos de permissão (com id e comando).",
+    parametros: { id: { type: "string", description: "id do projeto" } },
+    executar(a, f) {
+      const p = acharProjeto(f, a.id);
+      const log = p.log.slice(-15).map((e) => `[${e.tipo}] ${curto(e.texto.replace(/\s+/g, " "), 200)}`);
+      const perms = p.permissoes.map((x) => `id=${x.id} | ferramenta=${x.ferramenta} | ${curto(x.resumo, 200)}`);
+      return [
+        `nome=${p.nome} | estado=${p.status} | atividade=${p.atividade || "-"}`,
+        p.pausadoAte ? `pausado por limite até ${new Date(p.pausadoAte).toLocaleTimeString("pt-BR")}; retoma sozinho na mesma conta` : "",
+        `último resumo: ${curto(p.ultimoResumo || "-", 600)}`,
+        `permissões pendentes: ${perms.length ? `\n${perms.join("\n")}` : "nenhuma"}`,
+        `log recente:\n${log.join("\n") || "vazio"}`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+    },
+  },
+  {
+    nome: "enviar_mensagem",
+    descricao: "Envia uma instrução para o Claude de um projeto. Reescreva o pedido falado como instrução clara.",
+    parametros: { projetoId: { type: "string", description: "id do projeto" }, texto: { type: "string", description: "instrução completa" } },
+    executar(a, f) {
+      const p = acharProjeto(f, a.projetoId);
+      if (!texto(a.texto).trim()) throw new Error("Texto vazio.");
+      f.enviarMensagem(p.id, texto(a.texto).trim());
+      return `Enviado para ${p.nome}.`;
+    },
+  },
+  {
+    nome: "responder_permissao",
+    descricao: "Aprova ou nega um pedido de permissão de um projeto. Só use quando o usuário pedir claramente.",
+    parametros: {
+      projetoId: { type: "string", description: "id do projeto" },
+      permissaoId: { type: "string", description: "id da permissão, visto em ver_projeto" },
+      permitir: { type: "boolean", description: "true aprova, false nega" },
+    },
+    executar(a, f) {
+      const p = acharProjeto(f, a.projetoId);
+      if (!p.permissoes.some((x) => x.id === a.permissaoId)) throw new Error("Essa permissão não está pendente. Consulte ver_projeto.");
+      if (typeof a.permitir !== "boolean") throw new Error("permitir deve ser true ou false.");
+      f.responderPermissao(p.id, texto(a.permissaoId), a.permitir);
+      return a.permitir ? "Permitido." : "Negado.";
+    },
+  },
+  {
+    nome: "parar",
+    descricao: "Interrompe o que um projeto está fazendo. Só use quando o usuário pedir claramente.",
+    parametros: { projetoId: { type: "string", description: "id do projeto" } },
+    executar(a, f) {
+      const p = acharProjeto(f, a.projetoId);
+      f.parar(p.id);
+      return `${p.nome} parado.`;
+    },
+  },
+  {
+    nome: "liberar",
+    descricao: "\"Rodar mesmo assim\": libera um projeto que está em espera na fila de prioridade. Só use quando o usuário pedir.",
+    parametros: { projetoId: { type: "string", description: "id do projeto" } },
+    executar(a, f) {
+      const p = acharProjeto(f, a.projetoId);
+      f.liberar(p.id);
+      return `${p.nome} liberado.`;
+    },
+  },
+  {
+    nome: "uso_das_contas",
+    descricao: "Mostra as contas do Claude: nome, se está logada e o uso em porcentagem. Só informação.",
+    parametros: {},
+    executar(_a, f) {
+      const linhas = f.perfis().map((p) => `${p.nome} | logada=${p.logado ? "sim" : "não"} | uso=${p.usoPercentual ?? "?"}%`);
+      return linhas.join("\n") || "Nenhuma conta cadastrada.";
+    },
+  },
+];
+
+const DEFINICOES = FERRAMENTAS.map((t) => ({
+  type: "function" as const,
+  function: {
+    name: t.nome,
+    description: t.descricao,
+    parameters: { type: "object", properties: t.parametros, required: Object.keys(t.parametros) },
+  },
+}));
+
+/** Executa uma ferramenta pelo nome e devolve o texto para o modelo (erros viram texto, nunca exceção). */
+export function executarFerramenta(nome: string, argumentos: string, f: FerramentasPainel): string {
+  const t = FERRAMENTAS.find((x) => x.nome === nome);
+  if (!t) return `Erro: ferramenta ${nome} não existe.`;
+  let args: Record<string, unknown>;
+  try {
+    args = argumentos.trim() ? JSON.parse(argumentos) : {};
+  } catch {
+    return "Erro: argumentos inválidos (JSON).";
+  }
+  try {
+    return t.executar(args ?? {}, f);
+  } catch (e) {
+    return `Erro: ${(e as Error)?.message ?? String(e)}`;
+  }
+}
+
+export function mensagemHttp(status: number): string {
+  if (status === 401 || status === 403) return SEM_CHAVE;
+  if (status === 402) return "O saldo do DeepSeek acabou. Recarregue a conta no site da DeepSeek.";
+  if (status === 429) return "O DeepSeek está limitando as chamadas. Tente de novo em instantes.";
+  return "O DeepSeek falhou agora. Tente de novo.";
+}
+
+class ErroFalado extends Error {}
+
+/** Lê um corpo SSE e entrega cada JSON de `data:`. */
+async function* lerSse(corpo: ReadableStream<Uint8Array>): AsyncGenerator<any> {
+  const decoder = new TextDecoder();
+  let resto = "";
+  for await (const pedaco of corpo as unknown as AsyncIterable<Uint8Array>) {
+    resto += decoder.decode(pedaco, { stream: true });
+    const linhas = resto.split("\n");
+    resto = linhas.pop() ?? "";
+    for (const l of linhas) {
+      const dado = l.trim();
+      if (!dado.startsWith("data:")) continue; // comentários ": keep-alive" e linhas vazias
+      const json = dado.slice(5).trim();
+      if (json === "[DONE]") return;
+      try {
+        yield JSON.parse(json);
+      } catch {
+        // linha quebrada: ignora
+      }
+    }
+  }
+}
+
+export function criarCerebro(opcoes: OpcoesCerebro): Cerebro {
+  const buscar = opcoes.fetch ?? fetch;
+  const url = `${(opcoes.urlBase ?? URL_PADRAO).replace(/\/+$/, "")}/chat/completions`;
+  const modelo = opcoes.modelo ?? MODELO_PADRAO;
+
+  let salvas: MensagemSalva[] = (opcoes.historicoSalvo ?? []).slice(-MAX_TURNOS * 2);
+  let historico: Mensagem[] = salvas.map((m) => ({ role: m.papel, content: m.texto }));
+  let atual: { abort: AbortController; feito: Promise<void> } | undefined;
+
+  /** Mantém só os últimos MAX_TURNOS turnos, cortando sempre numa fala do usuário (tool_calls ficam com seus resultados). */
+  function aparar() {
+    const inicios = historico.flatMap((m, i) => (m.role === "user" ? [i] : []));
+    if (inicios.length > MAX_TURNOS) historico = historico.slice(inicios[inicios.length - MAX_TURNOS]);
+    salvas = salvas.slice(-MAX_TURNOS * 2);
+  }
+
+  async function rodada(h: Mensagem[], chave: string, signal: AbortSignal, aoTexto: (t: string) => void) {
+    let resposta: Response;
+    try {
+      resposta = await buscar(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${chave}` },
+        body: JSON.stringify({
+          model: modelo,
+          messages: [{ role: "system", content: PERSONA }, ...h],
+          tools: DEFINICOES,
+          stream: true,
+          thinking: { type: "disabled" }, // pensamento ligado por padrão atrasa a primeira frase
+          max_tokens: 1024,
+        }),
+        signal,
+      });
+    } catch (e) {
+      if (signal.aborted) throw e;
+      throw new ErroFalado("Sem conexão com o DeepSeek. Verifique a internet.");
+    }
+    if (!resposta.ok || !resposta.body) throw new ErroFalado(mensagemHttp(resposta.status));
+
+    let conteudo = "";
+    const chamadas: ChamadaFerramenta[] = [];
+    try {
+      for await (const evento of lerSse(resposta.body)) {
+        const delta = evento?.choices?.[0]?.delta;
+        if (!delta) continue;
+        if (typeof delta.content === "string" && delta.content) {
+          conteudo += delta.content;
+          aoTexto(delta.content);
+        }
+        for (const tc of delta.tool_calls ?? []) {
+          const c = (chamadas[tc.index ?? 0] ??= { id: "", type: "function", function: { name: "", arguments: "" } });
+          if (tc.id) c.id = tc.id;
+          if (tc.function?.name) c.function.name += tc.function.name;
+          if (tc.function?.arguments) c.function.arguments += tc.function.arguments;
+        }
+      }
+    } catch (e) {
+      if (signal.aborted) throw e;
+      throw new ErroFalado("A conexão com o DeepSeek caiu no meio da resposta.");
+    }
+    return { conteudo, chamadas: chamadas.filter(Boolean) };
+  }
+
+  async function turno(fala: string, eventos: EventosResposta, abort: AbortController) {
+    const chave = opcoes.chave()?.trim();
+    if (!chave) {
+      eventos.erro(SEM_CHAVE);
+      eventos.fim();
+      return;
+    }
+    const divisor = criarDivisor();
+    const falar = (frases: string[]) => {
+      if (!abort.signal.aborted) for (const f of frases) eventos.frase(f);
+    };
+    const h = historico; // esquecer() troca o array: um turno antigo não suja a conversa nova
+    const inicio = h.length;
+    h.push({ role: "user", content: fala });
+    let dito = ""; // texto da resposta inteira, para o histórico salvo
+    let parcial = "";
+    try {
+      for (let i = 0; i < MAX_RODADAS; i++) {
+        parcial = "";
+        const { conteudo, chamadas } = await rodada(h, chave, abort.signal, (t) => {
+          parcial += t;
+          falar(divisor.adicionar(t));
+        });
+        falar(divisor.finalizar()); // "Vou ver." antes da ferramenta já pode ser falado
+        dito += (dito && conteudo.trim() ? " " : "") + conteudo.trim();
+        if (!chamadas.length) {
+          h.push({ role: "assistant", content: conteudo });
+          break;
+        }
+        // tool_calls e seus resultados entram juntos: a API recusa tool_calls sem resposta.
+        h.push({ role: "assistant", content: conteudo || null, tool_calls: chamadas });
+        for (const c of chamadas) {
+          h.push({ role: "tool", tool_call_id: c.id, content: executarFerramenta(c.function.name, c.function.arguments, opcoes.ferramentas) });
+        }
+        if (abort.signal.aborted) break;
+      }
+    } catch (e) {
+      if (abort.signal.aborted) {
+        // Interrompido: o histórico guarda o que já tinha saído.
+        if (parcial.trim()) {
+          h.push({ role: "assistant", content: parcial });
+          dito += (dito ? " " : "") + parcial.trim();
+        }
+      } else {
+        // Se alguma ferramenta já rodou, o modelo precisa lembrar disso (evita mandar a mesma tarefa duas vezes).
+        if (h.length > inicio + 1) h.push({ role: "assistant", content: "(resposta cortada por um erro)" });
+        else h.splice(inicio);
+        eventos.erro(e instanceof ErroFalado ? e.message : "O assistente falhou agora. Tente de novo.");
+        eventos.fim();
+        return;
+      }
+    }
+    if (h.at(-1)?.role === "user") h.push({ role: "assistant", content: "(interrompido)" });
+    if (h === historico) {
+      const agora = Date.now();
+      salvas.push({ papel: "user", texto: fala, quando: agora });
+      if (dito) salvas.push({ papel: "assistant", texto: dito, quando: agora });
+      aparar();
+      opcoes.aoSalvarHistorico?.(salvas.slice());
+    }
+    eventos.fim();
+  }
+
+  function interromper() {
+    atual?.abort.abort();
+  }
+
+  return {
+    async conversar(fala, eventos) {
+      // Fala nova por cima de uma resposta: interrompe e espera a anterior fechar o histórico.
+      while (atual) {
+        const anterior = atual;
+        anterior.abort.abort();
+        await anterior.feito;
+        if (atual === anterior) atual = undefined;
+      }
+      if (!fala.trim()) {
+        eventos.fim();
+        return;
+      }
+      const abort = new AbortController();
+      const vez = { abort, feito: Promise.resolve() };
+      vez.feito = turno(fala.trim(), eventos, abort)
+        .catch(() => {})
+        .finally(() => {
+          if (atual === vez) atual = undefined;
+        });
+      atual = vez;
+      return vez.feito;
+    },
+    interromper,
+    esquecer() {
+      interromper();
+      historico = [];
+      salvas = [];
+      opcoes.aoSalvarHistorico?.([]);
+    },
+    async encerrar() {
+      interromper();
+      await atual?.feito;
+    },
+  };
+}
