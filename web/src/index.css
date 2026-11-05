@@ -8,7 +8,7 @@
 /* Tokens do PRD (seção Interface). Escuro é o padrão; claro via [data-theme="light"]. */
 :root {
   --bg: #0e1013; --panel: #15181d; --raised: #1b1f25; --line: #262b33; --line-strong: #353b45;
-  --fg: #e8eaed; --fg-2: #a3a9b3; --fg-3: #6e7581;
+  --fg: #e8eaed; --fg-2: #a3a9b3; --fg-3: #838a95; /* proposta: #6e7581, clareado para AA (4.5:1) sobre --raised */
   --accent: #8ea2ff; --accent-bg: rgba(142, 162, 255, 0.12);
   --need: #f2b04b; --need-bg: rgba(242, 176, 75, 0.12);
   --work: #8ea2ff; --done: #5fcb8f; --done-bg: rgba(95, 203, 143, 0.12);
@@ -17,7 +17,7 @@
 }
 :root[data-theme="light"] {
   --bg: #f5f6f8; --panel: #ffffff; --raised: #f0f2f5; --line: #e3e6eb; --line-strong: #cdd2da;
-  --fg: #15181d; --fg-2: #555c68; --fg-3: #7a818c;
+  --fg: #15181d; --fg-2: #555c68; --fg-3: #646b76; /* proposta: #7a818c, escurecido para AA (4.5:1) sobre --raised */
   --accent: #3f55d9; --accent-bg: rgba(63, 85, 217, 0.09);
   --need: #9a5b00; --need-bg: rgba(214, 138, 22, 0.13);
   --work: #3f55d9; --done: #1e7a47; --done-bg: rgba(30, 122, 71, 0.1);
@@ -104,7 +104,6 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: 0.55; }
   @keyframes onda { 0%, 100% { height: 5px; } 50% { height: 16px; } }
 }
 .campo { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; font-size: 14px; }
-}
-
-/* Assistente de voz: faixa expansível acima do campo, no tom da .listening. */
+/* Assistente de voz: faixa expansível acima do campo, no tom da .listening. Na camada para os utilitários poderem sobrescrever. */
 .assistente { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); background: var(--raised); }
+}

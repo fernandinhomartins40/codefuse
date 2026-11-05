@@ -37,14 +37,16 @@ export function BarraSuperior(props: {
       <button
         type="button"
         onClick={props.onBusca}
-        className="flex max-w-[360px] min-w-[140px] flex-1 items-center gap-2 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-left text-[13px] text-fg-3"
+        aria-label="Buscar projeto"
+        title="Buscar projeto (Ctrl K)"
+        className="flex max-w-[360px] min-w-[140px] flex-1 max-sm:max-w-[34px] max-sm:min-w-[34px] max-sm:justify-center max-sm:px-0 items-center gap-2 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-left text-[13px] text-fg-3"
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
           <circle cx="11" cy="11" r="7" />
           <path d="m20 20-3.5-3.5" />
         </svg>
-        <span className="flex-1 truncate">Buscar projeto</span>
-        <span className="kbd">Ctrl K</span>
+        <span className="flex-1 truncate max-sm:hidden">Buscar projeto</span>
+        <span className="kbd max-sm:hidden">Ctrl K</span>
       </button>
 
       {!props.conectado && (
@@ -63,8 +65,9 @@ export function BarraSuperior(props: {
             className="flex items-center gap-2 rounded-lg px-2 py-1 text-xs text-fg-2"
             title={`Uso da conta ${p.nome} na janela atual${p.logado ? "" : " · sem login"}`}
           >
-            <span className="max-sm:hidden">{p.nome}</span>
-            {!p.logado && <span className="text-[11px] text-fg-3">sem login</span>}
+            <span>{p.nome}</span>
+            {/* Na tela estreita o "sem login" fica no title para o topo caber numa linha. */}
+            {!p.logado && <span className="text-[11px] text-fg-3 max-sm:hidden">sem login</span>}
             <span className={`meter${uso !== undefined && uso > 80 ? " hot" : ""}`} aria-hidden="true">
               <i style={{ width: `${Math.min(100, uso ?? 0)}%` }} />
             </span>
