@@ -57,7 +57,7 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: 0.55; }
 
 }
 
-/* Peças da proposta visual (design/proposta-visual.html). */
+/* Peças da proposta visual (docs/design/proposta-visual.html). */
 @layer components {
 .kbd { font: 500 11px var(--font-mono); white-space: nowrap; border: 1px solid var(--line-strong); border-radius: 4px; padding: 0 5px; color: var(--fg-3); }
 .rotulo { font: 500 11px var(--font-mono); color: var(--fg-3); letter-spacing: 0.06em; text-transform: uppercase; }

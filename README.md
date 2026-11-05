@@ -2,7 +2,7 @@
 
 Painel local para Windows que controla vários projetos do Claude Code numa tela só. Cada projeto roda como uma sessão do Claude Agent SDK, com a conta (perfil) que você escolher.
 
-Especificação em `PRD.md`, decisões em `CONTEXTO-CONVERSA.md`, referência visual em `design/proposta-visual.html`. O protótipo antigo está em `prototipo-referencia/` só como referência.
+Especificação em `docs/PRD.md`, decisões em `docs/CONTEXTO-CONVERSA.md`, referência visual em `docs/design/proposta-visual.html`. O protótipo antigo está em `docs/referencia/prototipo/` só como referência.
 
 ## Requisitos
 

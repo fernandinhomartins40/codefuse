@@ -1,6 +1,6 @@
 # Painel Claude
 
-Painel local para Windows que controla vários projetos do Claude Code ao mesmo tempo. Especificação em `PRD.md`; contexto e decisões em `CONTEXTO-CONVERSA.md`; referência visual em `design/proposta-visual.html`.
+Painel local para Windows que controla vários projetos do Claude Code ao mesmo tempo. Especificação em `docs/PRD.md`; contexto e decisões em `docs/CONTEXTO-CONVERSA.md`; referência visual em `docs/design/proposta-visual.html`.
 
 ## Stack
 

@@ -166,7 +166,7 @@ A interface aprovada é familiar e sóbria: duas colunas, como um app de e-mail.
 ## Estrutura de pastas e configuração
 
 ```
-painel-claude/
+codefuse/  (raiz do repositório)
   config/
     perfis.json        contas: uma pasta CLAUDE_CONFIG_DIR por conta
     projetos.json      projetos: pasta, conta e prioridade de cada um
@@ -181,14 +181,17 @@ painel-claude/
       components/      ListaProjetos, ProjetoAberto, PedidoPermissao, BarraSuperior...
       lib/socket.ts    conexão WebSocket com reconexão
     index.html
-  design/              proposta-visual.html (referência) e pranchas do Claude Design
   scripts/
     login-perfis.ps1   login OAuth em cada perfil, -Status, -Perfil
     vscode-com-perfil.ps1  abre o VS Code com um perfil
   data/estado.json     ID da conversa por projeto (gerado)
   iniciar.cmd          instala dependências, sobe o servidor e abre o navegador
-  PRD.md               este documento
   CLAUDE.md            regras do projeto para o Claude Code
+  docs/
+    PRD.md             este documento
+    CONTEXTO-CONVERSA.md, PROMPT-CLAUDE-CODE.md
+    design/            proposta-visual.html (referência) e pranchas do Claude Design
+    referencia/prototipo/  protótipo da fase 1, só referência de lógica
 ```
 
 Exemplo de `config/perfis.json`:
@@ -272,4 +275,4 @@ Cada fase só começa quando todos os critérios da anterior estão marcados.
 
 ## Prompt para implementar no Claude Code
 
-O prompt está em `PROMPT-CLAUDE-CODE.md`, na raiz do pacote.
+O prompt está em `PROMPT-CLAUDE-CODE.md`, nesta mesma pasta `docs/`.

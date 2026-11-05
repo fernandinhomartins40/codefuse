@@ -1,4 +1,4 @@
-> Protótipo de referência criado durante a conversa e testado com uma sessão real. A versão definitiva segue o `PRD.md` da raiz, com o painel em React. Use este código como referência de lógica.
+> Protótipo de referência criado durante a conversa e testado com uma sessão real. A versão definitiva segue o `docs/PRD.md` do repositório, com o painel em React. Use este código como referência de lógica.
 
 # Painel Claude
 

@@ -84,7 +84,7 @@ CLAUDE_CONFIG_DIR=~/.claude-conta2 claude
 
 **Luiz aceitou** a troca manual, com todas as contas logadas ao mesmo tempo.
 
-**O Claude implementou e testou um protótipo da fase 1** (está em `prototipo-referencia/`):
+**O Claude implementou e testou um protótipo da fase 1** (está em `referencia/prototipo/`):
 - Servidor Node/TypeScript com Express e WebSocket na porta 4777, só em `127.0.0.1`.
 - `config/perfis.json` e `config/projetos.json`; `data/estado.json` com o ID da conversa de cada projeto.
 - Classe `Sessao` com fila, permissões via `canUseTool`, leitura de `rate_limit_event`, pausa e retomada na mesma conta, troca manual de perfil copiando o histórico `<perfil>/projects/<pasta>/<sessionId>.jsonl` para o novo perfil.

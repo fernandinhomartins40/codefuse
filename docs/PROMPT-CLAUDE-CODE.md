@@ -1,14 +1,14 @@
 # Prompt para o Claude Code
 
-Como usar: descompacte o pacote, abra a pasta `painel-claude-kit` no VS Code e cole o texto abaixo no Claude Code. Para as fases seguintes, use o mesmo prompt trocando "FASE 1" pela fase desejada e o intervalo de requisitos.
+Como usar: descompacte o pacote, abra a raiz do repositório no VS Code e cole o texto abaixo no Claude Code. Para as fases seguintes, use o mesmo prompt trocando "FASE 1" pela fase desejada e o intervalo de requisitos.
 
 ```text
 Você vai implementar o Painel Claude nesta pasta. Antes de qualquer código, leia nesta ordem:
-1. CONTEXTO-CONVERSA.md — o histórico completo da conversa que originou o projeto, com as decisões e o que foi recusado.
-2. PRD.md — a especificação (requisitos RF, interface, estrutura, fases e critérios de aceite).
+1. docs/CONTEXTO-CONVERSA.md — o histórico completo da conversa que originou o projeto, com as decisões e o que foi recusado.
+2. docs/PRD.md — a especificação (requisitos RF, interface, estrutura, fases e critérios de aceite).
 3. CLAUDE.md — stack, comandos e regras inegociáveis.
-4. design/proposta-visual.html — a referência visual clicável da interface. Leia o código para extrair layout, cores, tipografia e comportamentos.
-5. prototipo-referencia/ — um protótipo da fase 1 já testado (servidor + painel HTML simples). Use como referência de lógica (sessões, perfis, limite, troca de conta), não como base para copiar: o painel novo é em React.
+4. docs/design/proposta-visual.html — a referência visual clicável da interface. Leia o código para extrair layout, cores, tipografia e comportamentos.
+5. docs/referencia/prototipo/ — um protótipo da fase 1 já testado (servidor + painel HTML simples). Use como referência de lógica (sessões, perfis, limite, troca de conta), não como base para copiar: o painel novo é em React.
 
 Escopo agora: somente a FASE 1 (RF-01 a RF-14). Não implemente nada das fases 2, 3 ou 4.
 
