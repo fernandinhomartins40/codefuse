@@ -243,3 +243,12 @@ servidorHttp.listen(PORTA, "127.0.0.1", () => {
   console.log(`Painel em http://localhost:${PORTA}${DEV ? " (dev)" : ""}`);
   for (const p of perfis) console.log(`  perfil ${p.nome}: ${perfilLogado(p) ? "logado" : "sem login"} (${p.pasta})`);
 });
+
+/** "Sair" do app do Windows (RF-20): interrompe os turnos em andamento e fecha o servidor. */
+export async function encerrar(): Promise<void> {
+  for (const s of sessoes.values()) if (s.ocupado) s.parar();
+  for (const cliente of wss.clients) cliente.terminate();
+  const fechado = new Promise((resolve) => servidorHttp.close(resolve));
+  servidorHttp.closeAllConnections();
+  await fechado;
+}
