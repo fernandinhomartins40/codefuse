@@ -1,5 +1,18 @@
 // RF-14: aviso falado em pt-BR e notificação do Windows quando a aba está escondida.
+import { lerQuadro, tocar } from "./reprodutor";
+
+/** Fala com a voz Piper do servidor quando ela está pronta; senão, com a voz do navegador. */
 export function falar(texto: string) {
+  fetch("/api/jarvis/falar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texto }) })
+    .then(async (r) => {
+      if (!r.ok) throw new Error(String(r.status));
+      const q = lerQuadro(await r.arrayBuffer());
+      tocar(q.amostras, q.taxa);
+    })
+    .catch(() => falarNoNavegador(texto));
+}
+
+export function falarNoNavegador(texto: string) {
   if (!("speechSynthesis" in window)) return;
   const vozes = speechSynthesis.getVoices();
   const voz =
