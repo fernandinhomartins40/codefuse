@@ -18,6 +18,7 @@ import { lerHook, sessaoDoHook } from "./hooks.js";
 import { reavaliarEspera } from "./prioridade.js";
 import { rotasDeVoz } from "./voz/rotas.js";
 import { montarJarvis } from "./jarvis/montagem.js";
+import { hostLocal, origemLocal, pedidoLocal } from "./origem.js";
 import type { EstadoCompleto, EventoWs, MotivoAtencao, PerfilResumo } from "./tipos.js";
 
 const PORTA = Number(process.env.PORTA ?? 4777);
@@ -81,6 +82,12 @@ function estadoCompleto(): EstadoCompleto {
 }
 
 const app = express();
+// Host local em tudo (DNS rebinding); Origin do painel em tudo que age (CSRF). curl e hooks não mandam Origin.
+app.use((req, res, next) => {
+  const leitura = req.method === "GET" || req.method === "HEAD";
+  if (hostLocal(req.headers.host, PORTA) && (leitura || origemLocal(req.headers.origin, PORTA))) return next();
+  res.status(403).json({ erro: "Pedido recusado: só o próprio painel pode agir aqui." });
+});
 app.use("/api", express.json());
 
 app.get("/api/estado", (_req, res) => {
@@ -238,23 +245,12 @@ const wss = new WebSocketServer({ noServer: true });
 const wssVoz = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 });
 servidorHttp.on("upgrade", (req, socket, cabeca) => {
   const caminho = new URL(req.url ?? "/", "http://localhost").pathname;
+  if (caminho !== "/ws" && caminho !== "/ws-voz") return;
+  // O /ws mostra os projetos e o /ws-voz age neles: só a página do próprio painel conecta (sites abertos no navegador não).
+  if (!pedidoLocal(req.headers, PORTA)) return void socket.destroy();
   if (caminho === "/ws") wss.handleUpgrade(req, socket, cabeca, (ws) => wss.emit("connection", ws, req));
-  // O assistente age nos projetos: só a página do próprio painel conecta (sites abertos no navegador não).
-  else if (caminho === "/ws-voz") {
-    if (origemLocal(req.headers.origin)) wssVoz.handleUpgrade(req, socket, cabeca, (ws) => jarvis.conectar(ws));
-    else socket.destroy();
-  }
+  else wssVoz.handleUpgrade(req, socket, cabeca, (ws) => jarvis.conectar(ws));
 });
-
-function origemLocal(origem: string | undefined): boolean {
-  if (!origem) return true; // clientes fora do navegador não mandam Origin
-  try {
-    const u = new URL(origem);
-    return (u.hostname === "localhost" || u.hostname === "127.0.0.1") && Number(u.port) === PORTA;
-  } catch {
-    return false;
-  }
-}
 
 function transmitir(evento: EventoWs): void {
   const dados = JSON.stringify(evento);
