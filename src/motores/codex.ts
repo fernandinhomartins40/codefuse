@@ -1,0 +1,284 @@
+// Motor Codex: fala com o `codex app-server` (JSON-RPC por stdio) para o cliente aprovar comandos e alterações.
+// Política: approvalPolicy "untrusted" + sandbox "workspace-write". O Codex só roda sozinho comandos de leitura
+// conhecidos; o resto vira pedido de aprovação no painel. Pedidos de alteração de arquivo com todos os arquivos
+// dentro da pasta do projeto são aprovados aqui mesmo (equivalente ao acceptEdits do Claude); fora dela, ou pedindo
+// escrita numa raiz nova (grantRoot), vão para o painel. No Windows sem o sandbox do Codex configurado o
+// workspace-write cai para read-only, e então toda alteração chega como pedido; a regra acima continua valendo.
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import { createInterface } from "node:readline";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { ContaMotor, InfoLimite, Motor, OpcoesTurno, PedidoPermissao, ResultadoTurno } from "./contrato.js";
+import type * as P from "./codex-protocolo.js";
+
+export const SEM_LOGIN = "Conta ChatGPT sem login. Clique em Entrar na conta.";
+export const CHAVE_RECUSADA = "Chave de API recusada pela OpenAI.";
+export const LIMITE = "Limite de uso da conta ChatGPT atingido.";
+export const INTERROMPIDO = "Interrompido.";
+
+// Cada conta guarda o próprio login em <CODEX_HOME>\auth.json (e não no cofre do Windows).
+const ARGS_CONTA = ["-c", "cli_auth_credentials_store=file"];
+// Modo api: provedor próprio que lê a chave do ambiente, sem gravar a chave no auth.json da conta.
+const ARGS_API = [
+  "-c",
+  'model_providers.codefuse-api={name="OpenAI",base_url="https://api.openai.com/v1",env_key="OPENAI_API_KEY",wire_api="responses"}',
+  "-c",
+  'model_provider="codefuse-api"',
+];
+const POLITICA = { approvalPolicy: "untrusted", sandbox: "workspace-write" } as const;
+
+/** Caminho do codex.exe: CODEX_EXECUTAVEL, ou o binário do pacote @openai/codex-win32-x64 (fora do app.asar). */
+export function executavelCodex(): string {
+  if (process.env.CODEX_EXECUTAVEL) return process.env.CODEX_EXECUTAVEL;
+  try {
+    const pkg = createRequire(import.meta.url).resolve("@openai/codex-win32-x64/package.json");
+    const exe = path.join(path.dirname(pkg), "vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe");
+    return exe.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
+  } catch {
+    return "codex.exe";
+  }
+}
+
+/** process.env sem as chaves da OpenAI (cobra na assinatura ChatGPT), com CODEX_HOME = pasta da conta. */
+export function ambienteCodex(conta: ContaMotor, chaveApi?: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    const K = k.toUpperCase();
+    if (v !== undefined && K !== "OPENAI_API_KEY" && K !== "CODEX_API_KEY" && K !== "CODEX_HOME") env[k] = v;
+  }
+  env.CODEX_HOME = conta.pasta;
+  if (chaveApi) env.OPENAI_API_KEY = chaveApi;
+  return env;
+}
+
+function curto(texto: string): string {
+  const t = texto.replace(/\s+/g, " ").trim();
+  return t.length > 200 ? `${t.slice(0, 197)}...` : t;
+}
+
+function status401(info: P.CodexErrorInfo | null | undefined): boolean {
+  if (info === "unauthorized") return true;
+  if (!info || typeof info !== "object") return false;
+  return Object.values(info).some((v) => (v as { httpStatusCode?: number } | null)?.httpStatusCode === 401);
+}
+
+function infoLimite(s: P.RateLimitSnapshot): InfoLimite {
+  const maior = [s.primary, s.secondary]
+    .filter((j): j is P.RateLimitWindow => !!j)
+    .sort((a, b) => b.usedPercent - a.usedPercent)[0];
+  return { recusado: false, usoPercentual: maior?.usedPercent, renovaEm: maior?.resetsAt ? maior.resetsAt * 1000 : undefined };
+}
+
+function dentro(pasta: string, arquivo: string): boolean {
+  const rel = path.relative(pasta, path.resolve(pasta, arquivo));
+  return !!rel && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+/** <CODEX_HOME>\sessions\AAAA\MM\DD\rollout-<data>-<threadId>.jsonl */
+function acharConversa(pasta: string, id: string): string | undefined {
+  const raiz = path.join(pasta, "sessions");
+  try {
+    const rel = fs.readdirSync(raiz, { recursive: true, encoding: "utf8" }).find((f) => f.endsWith(`-${id}.jsonl`));
+    return rel && path.join(raiz, rel);
+  } catch {
+    return undefined;
+  }
+}
+
+// shortcut: um processo app-server por turno (custa ~1 s de partida); manter um vivo por (conta, pasta) se pesar.
+async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
+  if (op.sinal.aborted) return { ok: false, erro: INTERROMPIDO };
+  fs.mkdirSync(op.conta.pasta, { recursive: true });
+  const exe = executavelCodex();
+  const args = ["app-server", ...ARGS_CONTA, ...(op.chaveApi ? ARGS_API : [])];
+  const opcoes = { cwd: op.pasta, env: ambienteCodex(op.conta, op.chaveApi), windowsHide: true };
+  // .mjs/.js = app-server falso dos testes
+  const proc = /\.m?js$/.test(exe) ? spawn(process.execPath, [exe, ...args], opcoes) : spawn(exe, args, opcoes);
+
+  let fim!: (r: ResultadoTurno) => void;
+  const resultado = new Promise<ResultadoTurno>((r) => (fim = r));
+  const pendentes = new Map<number, { ok: (v: any) => void; falha: (e: Error) => void }>();
+  let seq = 0;
+  const escrever = (m: object) => {
+    if (proc.stdin.writable) proc.stdin.write(`${JSON.stringify(m)}\n`);
+  };
+  const pedir = <T>(method: string, params?: unknown) =>
+    new Promise<T>((ok, falha) => {
+      const id = ++seq;
+      pendentes.set(id, { ok, falha });
+      escrever({ id, method, params });
+    });
+
+  let threadId: string | undefined;
+  let turnId: string | undefined;
+  let resumo = "";
+  let ultimoErro: P.TurnError | undefined;
+  let ultimoLimite: InfoLimite | undefined;
+  const arquivos = new Map<string, string[]>();
+  const comandos = new Map<string, string>();
+
+  proc.stderr.on("data", () => {}); // só drena: o Codex escreve log no stderr
+  proc.on("error", (e: NodeJS.ErrnoException) =>
+    fim({ ok: false, erro: e.code === "ENOENT" ? "Codex não encontrado. Reinstale o codefuse." : `Codex: ${curto(e.message)}` }),
+  );
+  proc.on("close", () => {
+    for (const p of pendentes.values()) p.falha(new Error("o Codex fechou"));
+    fim({ ok: false, erro: "O Codex fechou antes de terminar o turno." });
+  });
+
+  const permissao = async (p: PedidoPermissao): Promise<P.ApprovalDecision> => {
+    const r = await op.eventos.pedirPermissao(p, op.sinal);
+    return r.permitir ? (r.sempre ? "acceptForSession" : "accept") : "decline";
+  };
+
+  async function aoPedido(method: string, params: any): Promise<unknown> {
+    if (method === "item/commandExecution/requestApproval") {
+      const q = params as P.CommandExecutionRequestApprovalParams;
+      const resumo = q.command ?? comandos.get(q.itemId) ?? "comando";
+      return { decision: await permissao({ ferramenta: "shell", resumo, podeSempre: true }) };
+    }
+    if (method === "item/fileChange/requestApproval") {
+      const q = params as P.FileChangeRequestApprovalParams;
+      const lista = arquivos.get(q.itemId) ?? [];
+      if (!q.grantRoot && lista.length && lista.every((a) => dentro(op.pasta, a))) return { decision: "accept" };
+      const resumo = q.grantRoot ? `Escrever em ${q.grantRoot}` : lista.join("\n") || "Alterar arquivos";
+      return { decision: await permissao({ ferramenta: "apply_patch", resumo, podeSempre: true }) };
+    }
+    throw new Error(`pedido não suportado: ${method}`);
+  }
+
+  async function concluir(turn: P.Turn): Promise<ResultadoTurno> {
+    if (turn.status === "completed") return { ok: true, resumo };
+    if (turn.status === "interrupted") return { ok: false, erro: INTERROMPIDO };
+    const e = turn.error ?? ultimoErro;
+    if (e?.codexErrorInfo === "usageLimitExceeded") {
+      const lido = await Promise.race([
+        pedir<P.GetAccountRateLimitsResponse>("account/rateLimits/read").then((r) => infoLimite(r.rateLimits), () => undefined),
+        new Promise<undefined>((r) => void setTimeout(() => r(undefined), 3000).unref()),
+      ]);
+      op.eventos.limite({ ...(lido ?? ultimoLimite), recusado: true });
+      return { ok: false, limiteAtingido: true, erro: LIMITE };
+    }
+    if (status401(e?.codexErrorInfo)) return { ok: false, erro: op.chaveApi ? CHAVE_RECUSADA : SEM_LOGIN };
+    return { ok: false, erro: `Codex: ${curto(e?.message ?? "o turno falhou.")}` };
+  }
+
+  function aoNotificar(method: string, params: any) {
+    if (params?.threadId && params.threadId !== threadId) return; // subagentes e outras conversas
+    if (params?.turnId) turnId ??= params.turnId;
+    if (method === "item/started") {
+      const it = (params as P.ItemNotification).item as any;
+      if (it.type === "commandExecution") {
+        comandos.set(it.id, it.command);
+        op.eventos.ferramenta("shell", { comando: it.command, pasta: it.cwd });
+      } else if (it.type === "fileChange") {
+        const lista = (it.changes as P.FileUpdateChange[]).map((c) => c.path);
+        arquivos.set(it.id, lista);
+        op.eventos.ferramenta("apply_patch", { arquivos: lista });
+      } else if (it.type === "mcpToolCall") op.eventos.ferramenta(`${it.server}.${it.tool}`, it.arguments);
+      else if (it.type === "webSearch") op.eventos.ferramenta("web_search", { consulta: it.query });
+    } else if (method === "item/completed") {
+      const it = (params as P.ItemNotification).item as any;
+      if (it.type === "agentMessage" && it.text) {
+        resumo = it.text;
+        op.eventos.texto(it.text);
+      }
+    } else if (method === "account/rateLimits/updated") {
+      ultimoLimite = infoLimite((params as P.AccountRateLimitsUpdatedNotification).rateLimits);
+      op.eventos.limite(ultimoLimite);
+    } else if (method === "error") {
+      const n = params as P.ErrorNotification;
+      if (!n.willRetry) ultimoErro = n.error;
+    } else if (method === "turn/completed") {
+      concluir((params as P.TurnCompletedNotification).turn).then(fim, (e) => fim({ ok: false, erro: `Codex: ${curto(String(e))}` }));
+    }
+  }
+
+  createInterface({ input: proc.stdout }).on("line", (linha) => {
+    let m: any;
+    try {
+      m = JSON.parse(linha);
+    } catch {
+      return;
+    }
+    try {
+      if (m.method && m.id != null) {
+        aoPedido(m.method, m.params).then(
+          (result) => escrever({ id: m.id, result }),
+          (e) => escrever({ id: m.id, error: { code: -32601, message: String(e?.message ?? e) } }),
+        );
+      } else if (m.method) aoNotificar(m.method, m.params);
+      else if (m.id != null) {
+        const p = pendentes.get(m.id);
+        pendentes.delete(m.id);
+        if (m.error) p?.falha(new Error(m.error.message ?? "erro do Codex"));
+        else p?.ok(m.result);
+      }
+    } catch (e) {
+      fim({ ok: false, erro: `Codex: ${curto(String((e as Error)?.message ?? e))}` });
+    }
+  });
+
+  const parar = () => {
+    if (!threadId) return fim({ ok: false, erro: INTERROMPIDO });
+    if (!turnId) return; // turn/start ainda não respondeu: para logo depois
+    escrever({ id: ++seq, method: "turn/interrupt", params: { threadId, turnId } satisfies P.TurnInterruptParams });
+    setTimeout(() => fim({ ok: false, erro: INTERROMPIDO }), 5000).unref();
+  };
+  op.sinal.addEventListener("abort", parar, { once: true });
+
+  (async () => {
+    await pedir("initialize", { clientInfo: { name: "codefuse", title: "codefuse", version: "1.0.0" }, capabilities: null } satisfies P.InitializeParams);
+    escrever({ method: "initialized" });
+    if (!op.chaveApi) {
+      const conta = await pedir<P.GetAccountResponse>("account/read", { refreshToken: false });
+      if (!conta.account && conta.requiresOpenaiAuth) return fim({ ok: false, erro: SEM_LOGIN });
+      pedir<P.GetAccountRateLimitsResponse>("account/rateLimits/read").then(
+        (r) => !ultimoLimite && op.eventos.limite((ultimoLimite = infoLimite(r.rateLimits))),
+        () => {},
+      );
+    }
+    const base: P.ThreadStartParams = { cwd: op.pasta, ...POLITICA };
+    let t: P.ThreadStartResponse | undefined;
+    // conversa não achada nesta conta: começa outra (mesmo combinado de copiarConversa = false)
+    if (op.sessaoId) t = await pedir<P.ThreadStartResponse>("thread/resume", { threadId: op.sessaoId, ...base }).catch(() => undefined);
+    t ??= await pedir<P.ThreadStartResponse>("thread/start", base);
+    threadId = t.thread.id;
+    op.eventos.sessao(threadId);
+    const input: P.UserInputText[] = [{ type: "text", text: op.texto, text_elements: [] }];
+    const r = await pedir<P.TurnStartResponse>("turn/start", { threadId, input } satisfies P.TurnStartParams);
+    turnId = r.turn.id;
+    if (op.sinal.aborted) parar();
+  })().catch((e) => fim({ ok: false, erro: `Codex: ${curto(String(e?.message ?? e))}` }));
+
+  const final = await resultado;
+  op.sinal.removeEventListener("abort", parar);
+  proc.stdin.end(); // o app-server sai ao fechar o stdin; se não sair, mata
+  if (proc.exitCode === null) setTimeout(() => proc.exitCode === null && proc.kill(), 2000).unref();
+  return final;
+}
+
+export const motorCodex: Motor = {
+  provedor: "codex",
+  executarTurno: (op) => turno(op).catch((e) => ({ ok: false, erro: `Codex: ${curto(String(e?.message ?? e))}` })),
+  arquivoLogin: (conta) => path.join(conta.pasta, "auth.json"),
+  comandoLogin(conta) {
+    fs.mkdirSync(conta.pasta, { recursive: true });
+    return { exe: executavelCodex(), args: ["login", ...ARGS_CONTA], env: ambienteCodex(conta) };
+  },
+  copiarConversa(sessaoId, de, para) {
+    const origem = acharConversa(de.pasta, sessaoId);
+    if (!origem) return false;
+    try {
+      const destino = path.join(para.pasta, path.relative(de.pasta, origem));
+      fs.mkdirSync(path.dirname(destino), { recursive: true });
+      fs.copyFileSync(origem, destino);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  pastaPadrao: (id) => path.join(os.homedir(), `.codex-${id}`),
+};
