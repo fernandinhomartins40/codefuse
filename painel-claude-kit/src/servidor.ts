@@ -9,11 +9,14 @@ import {
   carregarProjetos,
   lerEstadoSalvo,
   salvarEstado,
-  salvarPerfilDoProjeto,
+  salvarNoProjeto,
 } from "./config.js";
 import { perfilLogado } from "./perfis.js";
 import { Sessao } from "./sessoes.js";
-import type { EstadoCompleto, EventoWs, PerfilResumo } from "./tipos.js";
+import { apagarChave, chaveValida, gravarChave, lerChave } from "./chaves.js";
+import { lerHook, sessaoDoHook } from "./hooks.js";
+import { reavaliarEspera } from "./prioridade.js";
+import type { EstadoCompleto, EventoWs, MotivoAtencao, PerfilResumo } from "./tipos.js";
 
 const PORTA = Number(process.env.PORTA ?? 4777);
 const DEV = process.argv.includes("--dev");
@@ -27,6 +30,10 @@ if (perfis.length === 0) throw new Error("Nenhum perfil em config/perfis.json.")
 const estadoSalvo = lerEstadoSalvo();
 const sessoes = new Map<string, Sessao>();
 const usoPorPerfil = new Map<string, number>();
+const cancelarRenovacao = new Map<string, () => void>();
+const liberados = new Set<string>(); // RF-17: "Rodar mesmo assim"
+
+const reavaliar = () => reavaliarEspera([...sessoes.values()], usoPorPerfil, liberados);
 
 function persistir(s: Sessao): void {
   estadoSalvo[s.projeto.id] = { sessionId: s.sessionId, log: s.log.slice(-30) };
@@ -36,15 +43,29 @@ function persistir(s: Sessao): void {
 for (const projeto of carregarProjetos()) {
   const perfil = perfis.find((p) => p.id === projeto.perfil) ?? perfis[0];
   const sessao = new Sessao(projeto, perfil, estadoSalvo[projeto.id]);
+  sessao.temChave = lerChave(projeto.id) !== undefined;
   sessao.on("mudou", () => transmitir({ tipo: "projeto", projeto: sessao.resumo() }));
   sessao.on("persistir", () => persistir(sessao));
-  sessao.on("atencao", (motivo: "permissao" | "pronto" | "erro", texto: string) =>
+  sessao.on("atencao", (motivo: MotivoAtencao, texto: string) =>
     transmitir({ tipo: "atencao", projetoId: projeto.id, motivo, texto }),
   );
-  // Só exibição: o uso nunca decide a conta de um projeto.
-  sessao.on("uso", (perfilId: string, percentual: number) => {
+  // O uso nunca decide a conta de um projeto: só exibe e segura a fila na mesma conta (RF-17).
+  sessao.on("uso", (perfilId: string, percentual: number, renovaEm?: number) => {
     usoPorPerfil.set(perfilId, percentual);
+    cancelarRenovacao.get(perfilId)?.();
+    cancelarRenovacao.delete(perfilId);
+    if (renovaEm && renovaEm > Date.now()) {
+      // Sem turnos rodando ninguém traz um evento novo; na renovação o uso volta a "sem dado" e a espera acaba.
+      const t = setTimeout(() => {
+        cancelarRenovacao.delete(perfilId);
+        usoPorPerfil.delete(perfilId);
+        transmitir({ tipo: "perfis", perfis: resumoPerfis() });
+        reavaliar();
+      }, Math.min(renovaEm - Date.now() + 5_000, 2 ** 31 - 1));
+      cancelarRenovacao.set(perfilId, () => clearTimeout(t));
+    }
     transmitir({ tipo: "perfis", perfis: resumoPerfis() });
+    reavaliar();
   });
   sessoes.set(projeto.id, sessao);
 }
@@ -106,8 +127,9 @@ app.post("/api/projetos/:id/perfil", (req, res) => {
   if (!perfil) return void res.status(400).json({ erro: "Perfil desconhecido." });
   if (s.ocupado) return void res.status(409).json({ erro: "Pare o projeto antes de trocar a conta." });
   s.trocarPerfil(perfil);
-  salvarPerfilDoProjeto(s.projeto.id, perfil.id);
+  salvarNoProjeto(s.projeto.id, { perfil: perfil.id });
   persistir(s);
+  reavaliar();
   res.json({ ok: true });
 });
 
@@ -118,6 +140,51 @@ app.post("/api/projetos/:id/nova-conversa", (req, res) => {
   s.novaConversa();
   persistir(s);
   res.json({ ok: true });
+});
+
+// RF-16. A chave vai direto para o Gerenciador de Credenciais; nunca é logada nem devolvida.
+app.post("/api/projetos/:id/cobranca", (req, res) => {
+  const s = obterSessao(req.params.id, res);
+  if (!s) return;
+  const { modo, chave, esquecer } = req.body ?? {};
+  if (modo !== "assinatura" && modo !== "api") return void res.status(400).json({ erro: "Modo inválido. Use assinatura ou api." });
+  if (esquecer !== undefined && typeof esquecer !== "boolean") return void res.status(400).json({ erro: "esquecer deve ser verdadeiro ou falso." });
+  if (chave !== undefined && !chaveValida(chave)) return void res.status(400).json({ erro: "Chave em formato inválido. Ela começa com sk-ant-." });
+  if (esquecer && (modo === "api" || chave !== undefined)) return void res.status(400).json({ erro: "Para esquecer a chave, use o modo assinatura." });
+  if (modo === "api" && chave === undefined && !s.temChave) return void res.status(400).json({ erro: "Informe a chave de API." });
+  if (s.ocupado) return void res.status(409).json({ erro: "Pare o projeto antes de mudar a cobrança." });
+  try {
+    if (chave !== undefined) gravarChave(s.projeto.id, chave);
+    if (esquecer) apagarChave(s.projeto.id);
+  } catch {
+    return void res.status(500).json({ erro: "Falha no Gerenciador de Credenciais do Windows." });
+  }
+  if (chave !== undefined) s.temChave = true;
+  if (esquecer) s.temChave = false;
+  s.projeto.cobranca = modo;
+  salvarNoProjeto(s.projeto.id, { cobranca: modo });
+  reavaliar();
+  s.emit("mudou");
+  res.json({ ok: true });
+});
+
+// RF-17: "Rodar mesmo assim". Vale até o uso da conta cair abaixo de 80%.
+app.post("/api/projetos/:id/liberar", (req, res) => {
+  const s = obterSessao(req.params.id, res);
+  if (!s) return;
+  if (s.status !== "em_espera") return void res.status(409).json({ erro: "O projeto não está em espera." });
+  liberados.add(s.projeto.id);
+  reavaliar();
+  res.json({ ok: true });
+});
+
+// RF-15: hooks Stop e Notification de sessões abertas fora do painel. cwd sem projeto é ignorado.
+app.post("/api/hooks", (req, res) => {
+  const hook = lerHook(req.body);
+  if (typeof hook === "string") return void res.status(400).json({ erro: hook });
+  const s = sessaoDoHook(hook, sessoes.values());
+  if (s) s.marcarExterna(hook.hook_event_name, hook.mensagem);
+  res.json({ ok: true, projeto: s?.projeto.id ?? null });
 });
 
 app.use("/api", (_req, res) => {
