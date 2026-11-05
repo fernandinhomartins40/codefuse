@@ -82,7 +82,7 @@ export function salvarEstado(estado: Record<string, EstadoProjetoSalvo>): void {
  * Sem arquivo, o primeiro perfil logado. Nunca escolhido pelo limite restante.
  */
 export function perfilDoRoteador(perfis: Perfil[], logado: (p: Perfil) => boolean): Perfil | undefined {
-  const arquivo = join(RAIZ, "config", "voz.json");
+  const arquivo = join(DADOS, "config", "voz.json");
   let id: unknown;
   try {
     if (existsSync(arquivo)) id = JSON.parse(readFileSync(arquivo, "utf8"))?.perfilRoteador;

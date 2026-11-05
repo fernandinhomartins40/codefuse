@@ -3,3 +3,4 @@ data/
 dist/
 web/dist/
 release/
+.claude/worktrees/
