@@ -1,0 +1,104 @@
+// Login OAuth de uma conta pela tela: abre uma janela do PowerShell rodando `claude auth login` com o
+// CLAUDE_CONFIG_DIR da conta e avisa quando .credentials.json aparece. Nunca lê o arquivo.
+import { spawn, execFile } from "node:child_process";
+import { existsSync, mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { delimiter, dirname, join } from "node:path";
+import type { Perfil } from "./config.js";
+import { ambienteDoPerfil, perfilLogado } from "./perfis.js";
+
+const PACOTE_EXE = "@anthropic-ai/claude-agent-sdk-win32-x64/package.json";
+
+/** CLAUDE_EXECUTAVEL (app empacotado), senão `claude` no PATH, senão o claude.exe que vem com o SDK. */
+export function acharClaude(env: NodeJS.ProcessEnv = process.env, pacote = PACOTE_EXE): string | undefined {
+  if (env.CLAUDE_EXECUTAVEL && existsSync(env.CLAUDE_EXECUTAVEL)) return env.CLAUDE_EXECUTAVEL;
+  for (const dir of (env.PATH ?? env.Path ?? "").split(delimiter)) {
+    if (!dir) continue;
+    for (const nome of ["claude.exe", "claude.cmd"]) {
+      const arquivo = join(dir.replace(/"/g, ""), nome);
+      if (existsSync(arquivo)) return arquivo;
+    }
+  }
+  try {
+    const exe = join(dirname(createRequire(import.meta.url).resolve(pacote)), "claude.exe");
+    if (existsSync(exe)) return exe;
+  } catch {
+    // pacote ausente (outro sistema ou instalação incompleta)
+  }
+  return undefined;
+}
+
+const aspas = (t: string) => `'${t.replace(/'/g, "''")}'`;
+
+/** Script do PowerShell da janela de login. Textos explícitos: o usuário precisa saber qual conta está entrando. */
+export function scriptLogin(nomeConta: string, exe: string): string {
+  const aviso = `codefuse: entrar na conta ${nomeConta}. O navegador vai abrir; entre com a conta Claude que deve ficar em ${nomeConta}. Esta janela fecha sozinha quando terminar.`;
+  return [
+    `$Host.UI.RawUI.WindowTitle = ${aspas(`codefuse: entrar na conta ${nomeConta}`)}`,
+    `Write-Host ${aspas(aviso)} -ForegroundColor Cyan`,
+    `Write-Host 'Se o navegador já estiver em outra conta Claude, saia dela antes ou copie o link para uma janela anônima.' -ForegroundColor Yellow`,
+    `& ${aspas(exe)} auth login --claudeai`,
+    `if ($LASTEXITCODE -eq 0) { Write-Host 'Pronto, pode fechar. A janela fecha em 5 segundos.' -ForegroundColor Green; Start-Sleep -Seconds 5; exit 0 }`,
+    `Write-Host 'O login não terminou. Feche esta janela e tente de novo pelo codefuse.' -ForegroundColor Red`,
+  ].join("\n");
+}
+
+export interface ComandoLogin {
+  arquivo: string;
+  linha: string; // argumentos do cmd.exe, já montados (windowsVerbatimArguments)
+  script: string;
+  env: Record<string, string>; // sem chaves nem tokens, com CLAUDE_CONFIG_DIR da conta
+}
+
+/**
+ * `start /wait` abre uma janela nova e deixa o cmd vivo até ela fechar: o fim do cmd é o fim do login,
+ * e `taskkill /t` no cmd fecha a janela junto. O script vai em -EncodedCommand para nenhum nome quebrar as aspas.
+ */
+export function comandoLogin(perfil: Perfil, exe: string): ComandoLogin {
+  const script = scriptLogin(perfil.nome, exe);
+  const codificado = Buffer.from(script, "utf16le").toString("base64");
+  return {
+    arquivo: "cmd.exe",
+    linha: `/d /c start "codefuse" /wait powershell.exe -NoProfile -NoExit -EncodedCommand ${codificado}`,
+    script,
+    env: ambienteDoPerfil(perfil),
+  };
+}
+
+const INTERVALO = 2_000;
+const LIMITE = 10 * 60_000;
+
+/** Abre a janela e observa o login. Devolve a função que cancela (fecha a janela e para de observar). */
+export function abrirLogin(perfil: Perfil, c: ComandoLogin, aoLogar: () => void, aoTerminar: () => void): () => void {
+  mkdirSync(perfil.pasta, { recursive: true });
+  const filho = spawn(c.arquivo, [c.linha], { env: c.env, windowsVerbatimArguments: true, windowsHide: true, stdio: "ignore" });
+  let ativo = true;
+  const jaLogado = perfilLogado(perfil); // novo login numa conta já logada: só o fim da janela conclui
+  const parar = () => {
+    if (!ativo) return;
+    ativo = false;
+    clearInterval(timer);
+    clearTimeout(prazo);
+    aoTerminar();
+  };
+  const conferir = (fim = false) => {
+    if (ativo && (fim || !jaLogado) && perfilLogado(perfil)) {
+      aoLogar();
+      parar();
+    }
+  };
+  const timer = setInterval(() => conferir(), INTERVALO).unref();
+  const prazo = setTimeout(parar, LIMITE).unref();
+  filho.on("error", (e) => {
+    console.error(`Falha ao abrir o login de ${perfil.nome}: ${e.message}`);
+    parar();
+  });
+  filho.on("exit", () => {
+    conferir(true);
+    parar();
+  });
+  return () => {
+    if (ativo && filho.pid) execFile("taskkill", ["/pid", String(filho.pid), "/t", "/f"], () => {});
+    parar();
+  };
+}

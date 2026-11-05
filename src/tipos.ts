@@ -158,7 +158,9 @@ export type MensagemVozServidor =
  * PATCH  /api/perfis/:id                    { nome }
  * DELETE /api/perfis/:id                    remove do painel (409 se algum projeto usa); não apaga a pasta
  * POST   /api/perfis/:id/login              abre o login OAuth da conta (claude auth login com CLAUDE_CONFIG_DIR); o status
- *                                           muda sozinho no evento "perfis" quando .credentials.json aparecer
+ *                                           muda sozinho no evento "perfis" quando .credentials.json aparecer.
+ *                                           ?simular=1 só devolve { exe, comando } sem abrir a janela
+ * POST   /api/perfis/:id/login/cancelar     fecha a janela de login aberta e para de observar -> { ok, cancelado }
  */
 
 export interface NovoProjeto {

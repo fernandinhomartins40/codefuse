@@ -10,6 +10,8 @@ import {
   lerEstadoSalvo,
   salvarEstado,
   salvarNoProjeto,
+  type Perfil,
+  type Projeto,
 } from "./config.js";
 import { perfilLogado } from "./perfis.js";
 import { Sessao } from "./sessoes.js";
@@ -18,6 +20,7 @@ import { lerHook, sessaoDoHook } from "./hooks.js";
 import { reavaliarEspera } from "./prioridade.js";
 import { rotasDeVoz } from "./voz/rotas.js";
 import { montarJarvis } from "./jarvis/montagem.js";
+import { ErroGestao, criarGestao, registrarGestao } from "./gestao.js";
 import { hostLocal, origemLocal, pedidoLocal } from "./origem.js";
 import type { EstadoCompleto, EventoWs, MotivoAtencao, PerfilResumo } from "./tipos.js";
 
@@ -28,8 +31,7 @@ const DEV = process.argv.includes("--dev");
 process.on("unhandledRejection", (erro) => console.error("Erro não tratado:", erro));
 process.on("uncaughtException", (erro) => console.error("Exceção não tratada:", erro));
 
-const perfis = carregarPerfis();
-if (perfis.length === 0) throw new Error("Nenhum perfil em config/perfis.json.");
+const perfis = carregarPerfis(); // pode estar vazio no primeiro uso: as contas são criadas pela tela
 const estadoSalvo = lerEstadoSalvo();
 const sessoes = new Map<string, Sessao>();
 const usoPorPerfil = new Map<string, number>();
@@ -43,8 +45,7 @@ function persistir(s: Sessao): void {
   salvarEstado(estadoSalvo);
 }
 
-for (const projeto of carregarProjetos()) {
-  const perfil = perfis.find((p) => p.id === projeto.perfil) ?? perfis[0];
+function abrirSessao(projeto: Projeto, perfil: Perfil): Sessao {
   const sessao = new Sessao(projeto, perfil, estadoSalvo[projeto.id]);
   sessao.temChave = lerChave(projeto.id) !== undefined;
   // Uma ação dispara vários "mudou" no mesmo ciclo (log + status): manda um resumo só, com o estado final.
@@ -80,6 +81,13 @@ for (const projeto of carregarProjetos()) {
     reavaliar();
   });
   sessoes.set(projeto.id, sessao);
+  return sessao;
+}
+
+for (const projeto of carregarProjetos()) {
+  const perfil = perfis.find((p) => p.id === projeto.perfil) ?? perfis[0];
+  if (!perfil) console.error(`Projeto ${projeto.nome} ignorado: não há conta cadastrada.`);
+  else abrirSessao(projeto, perfil);
 }
 
 function resumoPerfis(): PerfilResumo[] {
@@ -102,6 +110,33 @@ app.use("/api", express.json());
 app.get("/api/estado", (_req, res) => {
   res.json(estadoCompleto());
 });
+
+const gestao = criarGestao({ perfis, sessoes, abrirSessao, resumoPerfis, transmitir: (e) => transmitir(e), reavaliar });
+registrarGestao(gestao);
+
+/** Rota da gestão: ErroGestao vira { erro } com o status dele. */
+function gerir(acao: (req: express.Request) => unknown) {
+  return (req: express.Request, res: express.Response) => {
+    try {
+      res.json(acao(req) ?? { ok: true });
+    } catch (e) {
+      if (e instanceof ErroGestao) return void res.status(e.status).json({ erro: e.message });
+      throw e;
+    }
+  };
+}
+const texto = (v: unknown) => (typeof v === "string" ? v : "");
+
+app.post("/api/projetos", gerir((req) => gestao.criarProjeto(req.body ?? {})));
+app.patch("/api/projetos/:id", gerir((req) => gestao.editarProjeto(texto(req.params.id), req.body ?? {})));
+app.delete("/api/projetos/:id", gerir((req) => gestao.removerProjeto(texto(req.params.id))));
+app.get("/api/pastas", gerir((req) => gestao.listarPastas(texto(req.query.caminho))));
+app.post("/api/perfis", gerir((req) => gestao.criarPerfil(req.body ?? {})));
+app.patch("/api/perfis/:id", gerir((req) => gestao.editarPerfil(texto(req.params.id), req.body ?? {})));
+app.delete("/api/perfis/:id", gerir((req) => gestao.removerPerfil(texto(req.params.id))));
+// ?simular=1 devolve o comando sem abrir a janela (teste e diagnóstico).
+app.post("/api/perfis/:id/login", gerir((req) => gestao.login(texto(req.params.id), req.query.simular === "1")));
+app.post("/api/perfis/:id/login/cancelar", gerir((req) => ({ ok: true, cancelado: gestao.cancelarLogin(texto(req.params.id)) })));
 
 function obterSessao(id: string, res: express.Response): Sessao | undefined {
   const s = sessoes.get(id);
