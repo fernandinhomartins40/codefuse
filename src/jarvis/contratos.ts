@@ -17,7 +17,7 @@ export const VOZES_PIPER: VozPiper[] = ["faber-medium", "cadu-medium", "jeff-med
 
 export interface OpcoesFala {
   pastaModelos?: string; // padrão: PAINEL_MODELOS ou data/modelos
-  voz?: VozPiper; // padrão: "faber-medium"
+  voz?: VozPiper; // padrão: "miro-high" (a única transcrita de volta sem erro)
 }
 
 export interface Fala {

@@ -45,7 +45,7 @@ type Carregado = { w: Worker; taxa: number };
 
 export function criarFala(opcoes: OpcoesFala = {}): Fala {
   const pastaModelos = opcoes.pastaModelos ?? pastaModelosPadrao();
-  let voz: VozPiper = opcoes.voz ?? "faber-medium";
+  let voz: VozPiper = opcoes.voz ?? "miro-high";
   // Estado de download por voz: trocarVoz pode baixar uma enquanto outra ainda baixa.
   const downloads = new Map<VozPiper, Promise<void>>();
   const progresso = new Map<VozPiper, number>();
