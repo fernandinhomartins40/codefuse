@@ -1,0 +1,353 @@
+<title>Painel Claude</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: proposta em rolagem; no topo a tela real do app (lista à esquerda, projeto aberto à direita), depois estados, momentos-chave e tokens. Escuro primeiro. */
+:root{
+  --bg:#0E1013; --panel:#15181D; --raised:#1B1F25; --line:#262B33; --line-strong:#353B45;
+  --fg:#E8EAED; --fg-2:#A3A9B3; --fg-3:#6E7581;
+  --accent:#8EA2FF; --accent-bg:rgba(142,162,255,.12);
+  --need:#F2B04B; --need-bg:rgba(242,176,75,.12);
+  --work:#8EA2FF; --done:#5FCB8F; --done-bg:rgba(95,203,143,.12);
+  --err:#F07A72; --err-bg:rgba(240,122,114,.12); --paused:#7D8490;
+  --font-ui:"Geist",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-mono:"Geist Mono",ui-monospace,"Cascadia Code",Consolas,monospace;
+  --r:10px; color-scheme:dark;
+}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){
+  --bg:#F5F6F8; --panel:#FFFFFF; --raised:#F0F2F5; --line:#E3E6EB; --line-strong:#CDD2DA;
+  --fg:#15181D; --fg-2:#555C68; --fg-3:#7A818C;
+  --accent:#3F55D9; --accent-bg:rgba(63,85,217,.09);
+  --need:#9A5B00; --need-bg:rgba(214,138,22,.13);
+  --work:#3F55D9; --done:#1E7A47; --done-bg:rgba(30,122,71,.10);
+  --err:#B3352D; --err-bg:rgba(179,53,45,.09); --paused:#6E7581; color-scheme:light}}
+:root[data-theme="light"]{
+  --bg:#F5F6F8; --panel:#FFFFFF; --raised:#F0F2F5; --line:#E3E6EB; --line-strong:#CDD2DA;
+  --fg:#15181D; --fg-2:#555C68; --fg-3:#7A818C;
+  --accent:#3F55D9; --accent-bg:rgba(63,85,217,.09);
+  --need:#9A5B00; --need-bg:rgba(214,138,22,.13);
+  --work:#3F55D9; --done:#1E7A47; --done-bg:rgba(30,122,71,.10);
+  --err:#B3352D; --err-bg:rgba(179,53,45,.09); --paused:#6E7581; color-scheme:light}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:15px/1.6 var(--font-ui);margin:0}
+.wrap{max-width:1180px;margin:0 auto;padding-block:40px 72px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:64px}
+h1,h2,h3{margin:0;text-wrap:balance;letter-spacing:-.02em}
+h1{font-size:clamp(30px,5vw,46px);font-weight:600;line-height:1.1}
+h2{font-size:24px;font-weight:600}
+h3{font-size:15px;font-weight:600}
+p{margin:0}
+.eyebrow{font:500 12px var(--font-mono);color:var(--fg-3);letter-spacing:.06em;text-transform:uppercase}
+.lead{color:var(--fg-2);max-width:62ch;font-size:16px}
+.sec{display:flex;flex-direction:column;gap:20px}
+.sec-head{display:flex;flex-direction:column;gap:6px}
+.mono{font-family:var(--font-mono)}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tag{font:500 11px var(--font-mono);padding:2px 7px;border-radius:6px;border:1px solid var(--line-strong);color:var(--fg-2)}
+
+/* app frame */
+.app{border:1px solid var(--line);border-radius:14px;background:var(--panel);overflow:hidden;display:flex;flex-direction:column;min-height:620px}
+.bar{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.brand{font-weight:600;letter-spacing:-.01em;display:flex;align-items:center;gap:8px}
+.brand-mark{width:18px;height:18px;border-radius:5px;border:1.5px solid var(--fg);position:relative}
+.brand-mark::after{content:"";position:absolute;inset:4px;border-radius:2px;background:var(--accent)}
+.search{flex:1;min-width:140px;max-width:360px;display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;color:var(--fg-3);font-size:13px;background:var(--bg)}
+.kbd{font:500 11px var(--font-mono);border:1px solid var(--line-strong);border-radius:4px;padding:0 5px;color:var(--fg-3)}
+.spacer{flex:1}
+.acct{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg-2);padding:4px 8px;border-radius:8px}
+.meter{width:46px;height:4px;border-radius:2px;background:var(--line-strong);overflow:hidden}
+.meter i{display:block;height:100%;background:var(--fg-2)}
+.meter.hot i{background:var(--need)}
+.iconbtn{width:34px;height:34px;display:grid;place-items:center;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--fg-2)}
+.iconbtn[aria-pressed="true"]{color:var(--accent);border-color:var(--accent);background:var(--accent-bg)}
+.body{display:flex;flex-wrap:wrap;flex:1}
+.list{flex:1 1 280px;max-width:100%;border-right:1px solid var(--line);display:flex;flex-direction:column}
+.group{font:500 11px var(--font-mono);color:var(--fg-3);letter-spacing:.06em;text-transform:uppercase;padding:14px 16px 6px;display:flex;justify-content:space-between}
+.row{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:10px;align-items:start;padding:10px 16px;border:0;border-left:2px solid transparent;background:transparent;text-align:left;width:100%}
+.row:hover{background:var(--raised)}
+.row[aria-current="true"]{background:var(--raised);border-left-color:var(--fg)}
+.dot{width:8px;height:8px;border-radius:50%;margin-top:7px}
+.row-name{font-weight:600;font-size:14px;letter-spacing:-.01em}
+.row-sub{font-size:12.5px;color:var(--fg-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row-time{font:12px var(--font-mono);color:var(--fg-3);margin-top:2px}
+.need .row-sub{color:var(--need)}
+.err .row-sub{color:var(--err)}
+.s-need{background:var(--need)} .s-work{background:var(--work)} .s-done{background:var(--done)} .s-err{background:var(--err)} .s-paused{background:transparent;border:1.5px solid var(--paused)}
+@media (prefers-reduced-motion:no-preference){.s-work{animation:breathe 1.6s ease-in-out infinite}@keyframes breathe{0%,100%{opacity:.35}50%{opacity:1}}}
+.detail{flex:999 1 420px;min-width:0;display:flex;flex-direction:column}
+.dhead{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.dtitle{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.dtitle h3{font-size:18px}
+.path{font:12px var(--font-mono);color:var(--fg-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.select{display:flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:13px}
+.select select{background:transparent;border:0;color:var(--fg);font:inherit}
+.btn{padding:6px 12px;border:1px solid var(--line-strong);border-radius:8px;background:transparent;font-size:13px}
+.btn:hover{background:var(--raised)}
+.btn-primary{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.btn-primary:hover{background:var(--fg);opacity:.88}
+.convo{flex:1;padding:18px 20px;display:flex;flex-direction:column;gap:14px;overflow-y:auto;max-height:440px}
+.msg{max-width:68ch;font-size:14.5px}
+.msg.you{align-self:flex-end;background:var(--raised);padding:8px 12px;border-radius:12px 12px 4px 12px;max-width:min(52ch,88%)}
+.msg.sys{font-size:13px;color:var(--fg-3);font-family:var(--font-mono)}
+.tools{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--fg-3);border:0;background:transparent;padding:0}
+.tools-list{display:flex;flex-direction:column;gap:4px;font:12px var(--font-mono);color:var(--fg-3);padding-left:20px}
+.perm{border:1px solid var(--need);background:var(--need-bg);border-radius:var(--r);padding:12px 14px;display:flex;flex-direction:column;gap:10px;max-width:560px}
+.perm-head{font-size:13px;color:var(--need);font-weight:500}
+.cmd{font:13px var(--font-mono);background:var(--bg);border:1px solid var(--line);padding:7px 10px;border-radius:6px;overflow-x:auto;white-space:pre}
+.perm-acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.hint{font-size:12px;color:var(--fg-3)}
+.composer{border-top:1px solid var(--line);padding:12px 16px;display:flex;gap:8px;align-items:center}
+.composer input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 12px;color:var(--fg);font:inherit;font-size:14px}
+.listening{display:flex;align-items:center;gap:10px;padding:8px 16px;border-top:1px solid var(--line);background:var(--accent-bg);font-size:13px;color:var(--accent)}
+.wave{display:flex;gap:3px;align-items:center;height:16px}
+.wave i{width:3px;border-radius:2px;background:var(--accent);height:6px}
+@media (prefers-reduced-motion:no-preference){.wave i{animation:w 1s ease-in-out infinite}.wave i:nth-child(2){animation-delay:.15s}.wave i:nth-child(3){animation-delay:.3s}.wave i:nth-child(4){animation-delay:.45s}@keyframes w{0%,100%{height:5px}50%{height:16px}}}
+.toast{display:flex;gap:10px;align-items:flex-start;font-size:13px}
+
+/* states */
+.states{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.state{background:var(--panel);padding:16px;display:flex;flex-direction:column;gap:6px}
+.state-top{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
+.state p{font-size:13px;color:var(--fg-2)}
+.state .when{font:12px var(--font-mono);color:var(--fg-3)}
+
+/* moments */
+.moments{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.moment{border:1px solid var(--line);border-radius:12px;background:var(--panel);display:flex;flex-direction:column}
+.moment-demo{padding:16px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:10px;min-height:150px;justify-content:center}
+.moment-text{padding:14px 16px;display:flex;flex-direction:column;gap:4px}
+.moment-text p{font-size:13.5px;color:var(--fg-2)}
+
+/* tokens */
+.tokens{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+.card{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:16px;display:flex;flex-direction:column;gap:12px}
+.swatches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.sw{display:flex;align-items:center;gap:8px;font-size:12.5px}
+.sw b{width:22px;height:22px;border-radius:6px;border:1px solid var(--line-strong);flex-shrink:0}
+.sw span{display:flex;flex-direction:column;line-height:1.3}
+.sw small{font:11px var(--font-mono);color:var(--fg-3)}
+.typerow{display:flex;justify-content:space-between;align-items:baseline;gap:12px;border-bottom:1px solid var(--line);padding-bottom:8px}
+.typerow:last-child{border-bottom:0}
+.typerow small{font:11px var(--font-mono);color:var(--fg-3);white-space:nowrap}
+.keys{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 14px;font-size:13.5px;align-items:center}
+.keys span:nth-child(odd){display:flex;gap:4px}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:20px}
+.rule{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line-strong);padding-top:12px}
+.rule p{font-size:13.5px;color:var(--fg-2)}
+.note{font-size:12.5px;color:var(--fg-3)}
+@media (max-width:640px){.list{border-right:0;border-bottom:1px solid var(--line)}.acct .lbl{display:none}}
+</style>
+
+<div class="wrap">
+  <header class="sec-head" style="gap:14px">
+    <span class="eyebrow">Proposta de design · v1</span>
+    <h1>Painel Claude</h1>
+    <p class="lead">Uma tela para tocar vários projetos do Claude Code ao mesmo tempo. Estrutura familiar de duas colunas, com o que precisa de você sempre no topo, voz embutida e um visual sóbrio, escuro por padrão. A tela abaixo é clicável e usa dados de exemplo.</p>
+  </header>
+
+  <section class="sec" aria-labelledby="t-app">
+    <div class="sec-head"><span class="eyebrow">Tela principal</span><h2 id="t-app">Lista à esquerda, projeto aberto à direita</h2></div>
+
+    <div class="app" id="app">
+      <div class="bar">
+        <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Painel</div>
+        <div class="search" role="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Buscar projeto ou comando</span><span class="spacer"></span><span class="kbd">Ctrl K</span></div>
+        <span class="spacer"></span>
+        <div class="acct" title="Uso da conta Pessoal na janela atual"><span class="lbl">Pessoal</span><span class="meter hot"><i style="width:82%"></i></span><span class="mono">82%</span></div>
+        <div class="acct" title="Uso da conta Empresa na janela atual"><span class="lbl">Empresa</span><span class="meter"><i style="width:31%"></i></span><span class="mono">31%</span></div>
+        <button class="iconbtn" id="mic" aria-pressed="false" aria-label="Falar com o painel"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      </div>
+
+      <div class="body">
+        <nav class="list" id="list" aria-label="Projetos"></nav>
+        <div class="detail" id="detail"></div>
+      </div>
+      <div class="listening" id="listening" hidden>
+        <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span>Ouvindo… "no Blog, corrige o erro e roda o build de novo"</span>
+      </div>
+    </div>
+    <p class="note">Clique nos projetos, aprove ou negue o comando, troque a conta e teste o microfone.</p>
+  </section>
+
+  <section class="sec" aria-labelledby="t-states">
+    <div class="sec-head"><span class="eyebrow">Estados</span><h2 id="t-states">Cinco estados, uma cor cada</h2><p class="lead">A cor só aparece para dizer o estado. A lista se ordena por eles: o que precisa de você sobe, o que está pausado desce.</p></div>
+    <div class="states">
+      <div class="state"><div class="state-top"><span class="dot s-need" style="margin:0"></span>Precisa de você</div><p>Pediu permissão ou fez uma pergunta. Sempre no topo da lista e falado em voz alta.</p><span class="when">Enter aprova o primeiro</span></div>
+      <div class="state"><div class="state-top"><span class="dot s-err" style="margin:0"></span>Erro</div><p>O turno parou com erro. Mostra a última linha do erro na própria lista.</p><span class="when">sobe junto com os pedidos</span></div>
+      <div class="state"><div class="state-top"><span class="dot s-work" style="margin:0"></span>Trabalhando</div><p>Ponto pulsando devagar e a ação atual em uma linha: "editando checkout.ts".</p><span class="when">sem som</span></div>
+      <div class="state"><div class="state-top"><span class="dot s-done" style="margin:0"></span>Pronto</div><p>Terminou o pedido. Mostra há quanto tempo e um resumo de uma linha.</p><span class="when">aviso falado curto</span></div>
+      <div class="state"><div class="state-top"><span class="dot s-paused" style="margin:0"></span>Pausado</div><p>Limite da conta atingido. Mostra a hora da retomada automática, na mesma conta.</p><span class="when">vai para o fim da lista</span></div>
+    </div>
+  </section>
+
+  <section class="sec" aria-labelledby="t-moments">
+    <div class="sec-head"><span class="eyebrow">Momentos-chave</span><h2 id="t-moments">Como cada situação aparece</h2></div>
+    <div class="moments">
+      <article class="moment">
+        <div class="moment-demo">
+          <div class="perm" style="max-width:none">
+            <div class="perm-head">Quer rodar um comando</div>
+            <div class="cmd">npx prisma migrate dev</div>
+            <div class="perm-acts"><button class="btn btn-primary" type="button">Permitir</button><button class="btn" type="button">Negar</button><button class="btn" type="button">Sempre neste projeto</button></div>
+          </div>
+        </div>
+        <div class="moment-text"><h3>Pedido de permissão</h3><p>Aparece dentro da conversa, no ponto em que aconteceu, e também em "Precisa de você". O comando vem inteiro em fonte mono, para você ler antes de aprovar.</p></div>
+      </article>
+      <article class="moment">
+        <div class="moment-demo">
+          <div class="row" style="padding:0;border:0"><span class="dot s-paused"></span><div style="min-width:0"><div class="row-name">Site cliente</div><div class="row-sub">Limite da conta Pessoal atingido</div></div><span class="row-time">18:10</span></div>
+          <div class="hint">Retoma sozinho às 18:10 com "Continue de onde parou". Para seguir antes, ative créditos extras na conta ou use uma chave de API neste projeto.</div>
+        </div>
+        <div class="moment-text"><h3>Limite atingido</h3><p>O projeto não some nem dá erro: fica pausado com a hora da volta. A retomada acontece na mesma conta.</p></div>
+      </article>
+      <article class="moment">
+        <div class="moment-demo">
+          <div class="select" style="align-self:flex-start"><span class="hint">Conta</span><strong style="font-weight:500">Empresa</strong></div>
+          <div class="hint" style="border:1px solid var(--line);border-radius:8px;padding:10px 12px;color:var(--fg-2)">Trocar Financeiro para a conta Pessoal? A conversa continua de onde parou.<div class="perm-acts" style="margin-top:8px"><button class="btn btn-primary" type="button">Trocar</button><button class="btn" type="button">Cancelar</button></div></div>
+        </div>
+        <div class="moment-text"><h3>Troca de conta</h3><p>Sempre manual, no cabeçalho do projeto aberto, e só com o projeto parado. Uma confirmação curta evita trocar por engano.</p></div>
+      </article>
+      <article class="moment">
+        <div class="moment-demo">
+          <div class="toast"><span class="dot s-done" style="margin-top:6px"></span><div><strong style="font-weight:600">Enquanto você estava fora</strong><div class="hint" style="font-size:13px;color:var(--fg-2)">Fitness e Loja terminaram. Blog deu erro no build. Financeiro espera sua permissão.</div></div></div>
+          <div class="perm-acts"><button class="btn" type="button">Ver Financeiro</button><button class="btn" type="button">Dispensar</button></div>
+        </div>
+        <div class="moment-text"><h3>Resumo ao voltar</h3><p>Depois de 20 minutos sem uso, o painel mostra e fala um resumo de duas frases. Dá para desligar a voz no microfone do topo.</p></div>
+      </article>
+    </div>
+  </section>
+
+  <section class="sec" aria-labelledby="t-system">
+    <div class="sec-head"><span class="eyebrow">Sistema visual</span><h2 id="t-system">Cores, tipografia e atalhos</h2></div>
+    <div class="tokens">
+      <div class="card">
+        <h3>Cores</h3>
+        <div class="swatches">
+          <div class="sw"><b style="background:var(--bg)"></b><span>Fundo<small>--bg</small></span></div>
+          <div class="sw"><b style="background:var(--panel)"></b><span>Painel<small>--panel</small></span></div>
+          <div class="sw"><b style="background:var(--fg)"></b><span>Texto<small>--fg</small></span></div>
+          <div class="sw"><b style="background:var(--accent)"></b><span>Destaque<small>--accent</small></span></div>
+          <div class="sw"><b style="background:var(--need)"></b><span>Precisa de você<small>--need</small></span></div>
+          <div class="sw"><b style="background:var(--done)"></b><span>Pronto<small>--done</small></span></div>
+          <div class="sw"><b style="background:var(--err)"></b><span>Erro<small>--err</small></span></div>
+          <div class="sw"><b style="background:var(--paused)"></b><span>Pausado<small>--paused</small></span></div>
+        </div>
+        <p class="note">Cinzas levemente azulados para combinar com o destaque. O tema claro usa as mesmas funções com tons mais escuros.</p>
+      </div>
+      <div class="card">
+        <h3>Tipografia</h3>
+        <div class="typerow"><span style="font-size:24px;font-weight:600;letter-spacing:-.02em">Financeiro</span><small>Geist 600 · 24</small></div>
+        <div class="typerow"><span style="font-size:14px;font-weight:600">Nome na lista</span><small>Geist 600 · 14</small></div>
+        <div class="typerow"><span style="font-size:14.5px">Texto da conversa</span><small>Geist 400 · 14.5</small></div>
+        <div class="typerow"><span class="mono" style="font-size:13px">npm test</span><small>Geist Mono · 13</small></div>
+        <p class="note">Uma família só, com a versão mono para comandos, caminhos, horários e porcentagens.</p>
+      </div>
+      <div class="card">
+        <h3>Atalhos</h3>
+        <div class="keys">
+          <span><span class="kbd">Ctrl</span><span class="kbd">1–9</span></span><span>Abre o projeto da posição</span>
+          <span><span class="kbd">Ctrl</span><span class="kbd">K</span></span><span>Busca projeto ou comando</span>
+          <span><span class="kbd">Enter</span></span><span>Aprova o primeiro pedido</span>
+          <span><span class="kbd">Esc</span></span><span>Nega o pedido em foco</span>
+          <span><span class="kbd">Ctrl</span><span class="kbd">Espaço</span></span><span>Segura para falar</span>
+          <span><span class="kbd">Ctrl</span><span class="kbd">.</span></span><span>Para o projeto aberto</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" aria-labelledby="t-rules">
+    <div class="sec-head"><span class="eyebrow">Regras de design</span><h2 id="t-rules">O que mantém a tela limpa</h2></div>
+    <div class="rules">
+      <div class="rule"><h3>Linhas, não cards</h3><p>A lista é feita de linhas com divisórias finas. Bordas e fundos destacados ficam só para o que pede ação, como o pedido de permissão.</p></div>
+      <div class="rule"><h3>Detalhe sob demanda</h3><p>Ferramentas usadas viram uma linha que abre ao clicar. A conversa completa só aparece no projeto aberto.</p></div>
+      <div class="rule"><h3>Um botão forte por vez</h3><p>Só a ação principal tem fundo sólido (Permitir, Trocar). O resto é contorno.</p></div>
+      <div class="rule"><h3>A voz ajuda, não manda</h3><p>Microfone no topo e atalho global. Tudo que se faz por voz também se faz com teclado e clique.</p></div>
+    </div>
+  </section>
+</div>
+
+<script>
+const projects=[
+  {id:"fin",name:"Financeiro",state:"need",sub:"Quer rodar npm test",time:"agora",path:"C:\\dev\\financeiro",acct:"Empresa",
+   convo:[["you","Adiciona validação no formulário de despesas: valor maior que zero e data obrigatória."],["claude","Adicionei a validação no schema e no formulário. Agora vou rodar os testes para garantir que nada quebrou."]],
+   tools:["Read src/schemas/despesa.ts","Edit src/schemas/despesa.ts","Edit src/components/FormDespesa.tsx"],perm:"npm test"},
+  {id:"blog",name:"Blog",state:"err",sub:"TypeError em src/posts.ts:42",time:"3 min",path:"C:\\dev\\blog",acct:"Pessoal",
+   convo:[["you","Gera a página de tags a partir dos posts."],["claude","Criei a rota de tags, mas o build falhou: posts sem o campo tags quebram o map."],["sys","build terminou com erro · exit 1"]],tools:["Write src/pages/tags.tsx","Bash npm run build"]},
+  {id:"loja",name:"Loja",state:"work",sub:"Editando checkout.ts",time:"",path:"C:\\dev\\loja",acct:"Pessoal",
+   convo:[["you","Integra o Pix no checkout usando o SDK do gateway."],["claude","Instalei o SDK e estou adaptando o checkout para gerar o QR code e acompanhar o pagamento."]],tools:["Bash npm i gateway-sdk","Edit src/checkout.ts"]},
+  {id:"fit",name:"App fitness",state:"done",sub:"Tela de treinos pronta",time:"4 min",path:"C:\\dev\\fitness",acct:"Pessoal",
+   convo:[["you","Cria a tela de treinos da semana com o progresso de cada dia."],["claude","Pronto. Criei a tela com a grade da semana e o progresso por dia. Alterei 5 arquivos; vale revisar o hook useTreinos no VS Code."]],tools:["Write src/screens/Treinos.tsx","Write src/hooks/useTreinos.ts","Edit src/navigation.tsx"]},
+  {id:"cli",name:"Site cliente",state:"paused",sub:"Retoma às 18:10",time:"18:10",path:"C:\\dev\\site-cliente",acct:"Pessoal",
+   convo:[["you","Ajusta o layout da home para mobile."],["claude","Comecei pelo cabeçalho e pelo menu."],["sys","limite da conta Pessoal atingido · retoma às 18:10 na mesma conta"]],tools:["Edit src/Header.tsx"]}
+];
+const order={need:0,err:0,work:1,done:2,paused:3};
+let current="fin", toolsOpen=false, pendingAcct=null;
+const $=s=>document.querySelector(s);
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function renderList(){
+  const sorted=[...projects].sort((a,b)=>order[a.state]-order[b.state]);
+  const groups=[["Precisa de você",p=>order[p.state]===0],["Em andamento",p=>order[p.state]===1],["Concluídos e pausados",p=>order[p.state]>=2]];
+  let html="";
+  groups.forEach(([label,f])=>{
+    const items=sorted.filter(f); if(!items.length) return;
+    html+=`<div class="group"><span>${label}</span><span>${items.length}</span></div>`;
+    items.forEach(p=>{
+      html+=`<button class="row ${p.state}" data-id="${p.id}" aria-current="${p.id===current}"><span class="dot s-${p.state}" aria-hidden="true"></span><span style="min-width:0"><span class="row-name" style="display:block">${esc(p.name)}</span><span class="row-sub" style="display:block">${esc(p.sub)}</span></span><span class="row-time">${esc(p.time)}</span></button>`;
+    });
+  });
+  $("#list").innerHTML=html;
+}
+function renderDetail(){
+  const p=projects.find(x=>x.id===current);
+  const locked=p.state==="work"||p.state==="need";
+  let convo="";
+  p.convo.forEach(([who,t],i)=>{
+    convo+=`<div class="msg ${who}">${esc(t)}</div>`;
+    if(i===0&&p.tools.length){
+      convo+=`<button class="tools" id="tg" aria-expanded="${toolsOpen}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="transform:rotate(${toolsOpen?90:0}deg)"><path d="m9 6 6 6-6 6"/></svg>${p.tools.length} ferramentas usadas</button>`;
+      if(toolsOpen) convo+=`<div class="tools-list">${p.tools.map(t=>`<span>${esc(t)}</span>`).join("")}</div>`;
+    }
+  });
+  if(p.perm) convo+=`<div class="perm"><div class="perm-head">Quer rodar um comando</div><div class="cmd">${esc(p.perm)}</div><div class="perm-acts"><button class="btn btn-primary" data-act="allow">Permitir</button><button class="btn" data-act="deny">Negar</button><span class="hint">Enter permite · Esc nega</span></div></div>`;
+  if(p.state==="err") convo+=`<div class="perm-acts"><button class="btn btn-primary" data-act="fix">Pedir para corrigir</button><button class="btn" data-act="log">Ver log completo</button></div>`;
+  const acctOpts=["Pessoal","Empresa"].map(a=>`<option ${a===p.acct?"selected":""}>${a}</option>`).join("");
+  const confirm=pendingAcct?`<div class="hint" style="flex-basis:100%;border:1px solid var(--line);border-radius:8px;padding:10px 12px;color:var(--fg-2)">Trocar ${esc(p.name)} para a conta ${esc(pendingAcct)}? A conversa continua de onde parou.<div class="perm-acts" style="margin-top:8px"><button class="btn btn-primary" data-act="acct-ok">Trocar</button><button class="btn" data-act="acct-no">Cancelar</button></div></div>`:"";
+  $("#detail").innerHTML=`
+    <div class="dhead">
+      <div class="dtitle"><h3>${esc(p.name)}</h3><span class="path">${esc(p.path)}</span></div>
+      <label class="select" title="${locked?"Pare o projeto para trocar a conta":"Conta usada por este projeto"}"><span class="hint">Conta</span><select id="acct" ${locked?"disabled":""}>${acctOpts}</select></label>
+      <button class="btn" data-act="stop" ${p.state==="work"?"":"hidden"}>Parar</button>
+      ${confirm}
+    </div>
+    <div class="convo" id="convo">${convo}</div>
+    <form class="composer" id="composer"><label for="msg" style="position:absolute;left:-9999px">Mensagem</label><input id="msg" placeholder="Mensagem para ${esc(p.name)}" autocomplete="off"><button class="iconbtn" type="button" aria-label="Falar" data-act="mic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button><button class="btn btn-primary" type="submit">Enviar</button></form>`;
+  const c=$("#convo"); c.scrollTop=c.scrollHeight;
+}
+function render(){renderList();renderDetail();}
+function setMic(on){$("#mic").setAttribute("aria-pressed",on);$("#listening").hidden=!on;}
+
+$("#list").addEventListener("click",e=>{const r=e.target.closest(".row");if(!r)return;current=r.dataset.id;toolsOpen=false;pendingAcct=null;render();});
+$("#detail").addEventListener("click",e=>{
+  if(e.target.closest("#tg")){toolsOpen=!toolsOpen;renderDetail();return;}
+  const b=e.target.closest("[data-act]"); if(!b) return;
+  const p=projects.find(x=>x.id===current), a=b.dataset.act;
+  if(a==="allow"){p.convo.push(["sys","npm test · 42 testes passaram"],["claude","Todos os testes passaram. A validação está pronta para revisar."]);delete p.perm;p.state="done";p.sub="Validação pronta";p.time="agora";}
+  if(a==="deny"){p.convo.push(["sys","comando negado"],["claude","Entendido, não rodei os testes. Quer que eu faça outra coisa?"]);delete p.perm;p.state="done";p.sub="Aguardando próximo pedido";p.time="agora";}
+  if(a==="fix"){p.convo.push(["you","Corrige o erro e roda o build de novo."]);p.state="work";p.sub="Corrigindo src/posts.ts";p.time="";}
+  if(a==="log"){p.convo.push(["sys","TypeError: Cannot read properties of undefined (reading 'map') at src/posts.ts:42"]);}
+  if(a==="stop"){p.convo.push(["sys","interrompido por você"]);p.state="done";p.sub="Interrompido";p.time="agora";}
+  if(a==="acct-ok"){p.convo.push(["sys",`conta alterada: ${p.acct} → ${pendingAcct}`]);p.acct=pendingAcct;pendingAcct=null;}
+  if(a==="acct-no"){pendingAcct=null;}
+  if(a==="mic"){setMic($("#mic").getAttribute("aria-pressed")!=="true");return;}
+  render();
+});
+$("#detail").addEventListener("change",e=>{if(e.target.id!=="acct")return;const p=projects.find(x=>x.id===current);pendingAcct=e.target.value===p.acct?null:e.target.value;renderDetail();});
+$("#detail").addEventListener("submit",e=>{e.preventDefault();const i=$("#msg");const t=i.value.trim();if(!t)return;const p=projects.find(x=>x.id===current);p.convo.push(["you",t]);if(p.state!=="paused"){p.state="work";p.sub="Trabalhando no pedido";p.time="";}render();});
+$("#mic").addEventListener("click",()=>setMic($("#mic").getAttribute("aria-pressed")!=="true"));
+render();
+</script>

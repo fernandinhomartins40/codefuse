@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Sistema visual</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#0E1013}
+a{color:#8EA2FF}a:hover{color:#B6C3FF}
+</style>
+</helmet>
+<div style="width: 880px; height: 900px; box-sizing: border-box; background: #0E1013; color: #E8EAED; font-family: Geist, system-ui, 'Segoe UI', sans-serif; padding: 56px; display: flex; flex-direction: column; gap: 32px">
+
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: #6E7581">Sistema visual</span>
+<span style="font-size: 28px; font-weight: 600; letter-spacing: -0.02em">Cores, tipografia e atalhos</span>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 14px">
+<span style="font-size: 15px; font-weight: 600">Cores</span>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+<div style="display: flex; flex-direction: column; gap: 6px"><span style="height: 56px; border-radius: 8px; background: #0E1013; border: 1px solid #353B45"></span><span style="font-size: 13px">Fundo</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #6E7581">#0E1013</span></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><span style="height: 56px; border-radius: 8px; background: #15181D; border: 1px solid #353B45"></span><span style="font-size: 13px">Painel</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #6E7581">#15181D</span></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><span style="height: 56px; border-radius: 8px; background: #E8EAED"></span><span style="font-size: 13px">Texto</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #6E7581">#E8EAED</span></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><span style="height: 56px; border-radius: 8px; background: #8EA2FF"></span><span style="font-size: 13px">Destaque e trabalhando</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #6E7581">#8EA2FF</span></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><span style="height: 56px; border-radius: 8px; background: #F2B04B"></span><span style="font-size: 13px">Precisa de você</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #6E7581">#F2B04B</span></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><span style="height: 56px; border-radius: 8px; background: #5FCB8F"></span><span style="font-size: 13px">Pronto</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #6E7581">#5FCB8F</span></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><span style="height: 56px; border-radius: 8px; background: #F07A72"></span><span style="font-size: 13px">Erro</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #6E7581">#F07A72</span></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><span style="height: 56px; border-radius: 8px; background: #7D8490"></span><span style="font-size: 13px">Pausado</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #6E7581">#7D8490</span></div>
+</div>
+<span style="font-size: 12.5px; color: #6E7581">Cinzas levemente azulados para combinar com o destaque. O tema claro usa as mesmas funções com tons mais escuros.</span>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px">
+<div style="display: flex; flex-direction: column; gap: 12px">
+<span style="font-size: 15px; font-weight: 600">Tipografia</span>
+<div style="display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid #262B33; padding-bottom: 10px"><span style="font-size: 24px; font-weight: 600; letter-spacing: -0.02em">Financeiro</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #6E7581">Geist 600 · 24</span></div>
+<div style="display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid #262B33; padding-bottom: 10px"><span style="font-size: 14px; font-weight: 600">Nome na lista</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #6E7581">Geist 600 · 14</span></div>
+<div style="display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid #262B33; padding-bottom: 10px"><span style="font-size: 14.5px">Texto da conversa</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #6E7581">Geist 400 · 14.5</span></div>
+<div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-family: 'Geist Mono', monospace; font-size: 13px">npm test</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #6E7581">Geist Mono · 13</span></div>
+<span style="font-size: 12.5px; color: #6E7581">Uma família só, com a versão mono para comandos, caminhos, horários e porcentagens.</span>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 12px">
+<span style="font-size: 15px; font-weight: 600">Atalhos</span>
+<div style="display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 14px; font-size: 13.5px; align-items: center">
+<span style="display: flex; gap: 4px"><span style="font-family: 'Geist Mono', monospace; font-size: 11px; border: 1px solid #353B45; border-radius: 4px; padding: 1px 6px; color: #A3A9B3">Ctrl</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; border: 1px solid #353B45; border-radius: 4px; padding: 1px 6px; color: #A3A9B3">1–9</span></span><span>Abre o projeto da posição</span>
+<span style="display: flex; gap: 4px"><span style="font-family: 'Geist Mono', monospace; font-size: 11px; border: 1px solid #353B45; border-radius: 4px; padding: 1px 6px; color: #A3A9B3">Ctrl</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; border: 1px solid #353B45; border-radius: 4px; padding: 1px 6px; color: #A3A9B3">K</span></span><span>Busca projeto ou comando</span>
+<span style="display: flex; gap: 4px"><span style="font-family: 'Geist Mono', monospace; font-size: 11px; border: 1px solid #353B45; border-radius: 4px; padding: 1px 6px; color: #A3A9B3">Enter</span></span><span>Aprova o primeiro pedido</span>
+<span style="display: flex; gap: 4px"><span style="font-family: 'Geist Mono', monospace; font-size: 11px; border: 1px solid #353B45; border-radius: 4px; padding: 1px 6px; color: #A3A9B3">Esc</span></span><span>Nega o pedido em foco</span>
+<span style="display: flex; gap: 4px"><span style="font-family: 'Geist Mono', monospace; font-size: 11px; border: 1px solid #353B45; border-radius: 4px; padding: 1px 6px; color: #A3A9B3">Ctrl</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; border: 1px solid #353B45; border-radius: 4px; padding: 1px 6px; color: #A3A9B3">Espaço</span></span><span>Segura para falar</span>
+<span style="display: flex; gap: 4px"><span style="font-family: 'Geist Mono', monospace; font-size: 11px; border: 1px solid #353B45; border-radius: 4px; padding: 1px 6px; color: #A3A9B3">Ctrl</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; border: 1px solid #353B45; border-radius: 4px; padding: 1px 6px; color: #A3A9B3">.</span></span><span>Para o projeto aberto</span>
+</div>
+</div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 32px">
+<div style="border-top: 1px solid #353B45; padding-top: 12px; display: flex; flex-direction: column; gap: 4px"><span style="font-size: 14px; font-weight: 600">Linhas, não cards</span><span style="font-size: 13px; color: #A3A9B3; line-height: 1.5">Bordas e fundos destacados só para o que pede ação.</span></div>
+<div style="border-top: 1px solid #353B45; padding-top: 12px; display: flex; flex-direction: column; gap: 4px"><span style="font-size: 14px; font-weight: 600">Detalhe sob demanda</span><span style="font-size: 13px; color: #A3A9B3; line-height: 1.5">Ferramentas usadas viram uma linha que abre ao clicar.</span></div>
+<div style="border-top: 1px solid #353B45; padding-top: 12px; display: flex; flex-direction: column; gap: 4px"><span style="font-size: 14px; font-weight: 600">Um botão forte por vez</span><span style="font-size: 13px; color: #A3A9B3; line-height: 1.5">Só a ação principal tem fundo sólido. O resto é contorno.</span></div>
+<div style="border-top: 1px solid #353B45; padding-top: 12px; display: flex; flex-direction: column; gap: 4px"><span style="font-size: 14px; font-weight: 600">A voz ajuda, não manda</span><span style="font-size: 13px; color: #A3A9B3; line-height: 1.5">Tudo que se faz por voz também se faz com teclado e clique.</span></div>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

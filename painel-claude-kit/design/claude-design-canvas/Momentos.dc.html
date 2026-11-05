@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Estados e momentos-chave</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#0E1013}
+a{color:#8EA2FF}a:hover{color:#B6C3FF}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 1440px; height: 760px; box-sizing: border-box; background: #0E1013; color: #E8EAED; font-family: Geist, system-ui, 'Segoe UI', sans-serif; padding: 56px 64px; display: flex; flex-direction: column; gap: 40px">
+
+<div style="display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; align-items: baseline; gap: 16px">
+<span style="font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: #6E7581">Estados</span>
+<span style="font-size: 22px; font-weight: 600; letter-spacing: -0.02em">Cinco estados, uma cor cada</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; background: #262B33; border: 1px solid #262B33; border-radius: 12px; overflow: hidden">
+<div style="background: #15181D; padding: 18px; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px"><span style="width: 8px; height: 8px; border-radius: 50%; background: #F2B04B"></span>Precisa de você</div>
+<span style="font-size: 13px; color: #A3A9B3; line-height: 1.5">Pediu permissão ou fez uma pergunta. Sempre no topo e falado em voz alta.</span>
+<span style="font-family: 'Geist Mono', monospace; font-size: 12px; color: #6E7581">Enter aprova o primeiro</span>
+</div>
+<div style="background: #15181D; padding: 18px; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px"><span style="width: 8px; height: 8px; border-radius: 50%; background: #F07A72"></span>Erro</div>
+<span style="font-size: 13px; color: #A3A9B3; line-height: 1.5">O turno parou com erro. A última linha do erro aparece na própria lista.</span>
+<span style="font-family: 'Geist Mono', monospace; font-size: 12px; color: #6E7581">sobe com os pedidos</span>
+</div>
+<div style="background: #15181D; padding: 18px; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px"><span style="width: 8px; height: 8px; border-radius: 50%; background: #8EA2FF"></span>Trabalhando</div>
+<span style="font-size: 13px; color: #A3A9B3; line-height: 1.5">Ponto pulsando devagar e a ação atual em uma linha.</span>
+<span style="font-family: 'Geist Mono', monospace; font-size: 12px; color: #6E7581">sem som</span>
+</div>
+<div style="background: #15181D; padding: 18px; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px"><span style="width: 8px; height: 8px; border-radius: 50%; background: #5FCB8F"></span>Pronto</div>
+<span style="font-size: 13px; color: #A3A9B3; line-height: 1.5">Terminou o pedido. Mostra há quanto tempo e um resumo curto.</span>
+<span style="font-family: 'Geist Mono', monospace; font-size: 12px; color: #6E7581">aviso falado curto</span>
+</div>
+<div style="background: #15181D; padding: 18px; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px"><span style="width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid #7D8490; box-sizing: border-box"></span>Pausado</div>
+<span style="font-size: 13px; color: #A3A9B3; line-height: 1.5">Limite da conta atingido. Mostra a hora da retomada, na mesma conta.</span>
+<span style="font-family: 'Geist Mono', monospace; font-size: 12px; color: #6E7581">fim da lista</span>
+</div>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; align-items: baseline; gap: 16px">
+<span style="font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: #6E7581">Momentos-chave</span>
+<span style="font-size: 22px; font-weight: 600; letter-spacing: -0.02em">Como cada situação aparece</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px">
+
+<div style="border: 1px solid #262B33; border-radius: 12px; background: #15181D; display: flex; flex-direction: column">
+<div style="padding: 16px; border-bottom: 1px solid #262B33; height: 190px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center">
+<div style="border: 1px solid #F2B04B; background: rgba(242,176,75,0.10); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">
+<span style="font-size: 13px; font-weight: 500; color: #F2B04B">Quer rodar um comando</span>
+<span style="font-family: 'Geist Mono', monospace; font-size: 12.5px; background: #0E1013; border: 1px solid #262B33; border-radius: 6px; padding: 7px 10px">npx prisma migrate dev</span>
+<div style="display: flex; gap: 6px; flex-wrap: wrap">
+<button type="button" style="padding: 6px 12px; border-radius: 8px; border: 1px solid #E8EAED; background: #E8EAED; color: #0E1013; font-size: 12.5px; font-weight: 500">Permitir</button>
+<button type="button" style="padding: 6px 12px; border-radius: 8px; border: 1px solid #353B45; background: transparent; font-size: 12.5px">Negar</button>
+<button type="button" style="padding: 6px 12px; border-radius: 8px; border: 1px solid #353B45; background: transparent; font-size: 12.5px">Sempre aqui</button>
+</div>
+</div>
+</div>
+<div style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px">
+<span style="font-weight: 600; font-size: 15px">Pedido de permissão</span>
+<span style="font-size: 13px; color: #A3A9B3; line-height: 1.5">Dentro da conversa, no ponto em que aconteceu, e também em "Precisa de você". O comando vem inteiro, em fonte mono.</span>
+</div>
+</div>
+
+<div style="border: 1px solid #262B33; border-radius: 12px; background: #15181D; display: flex; flex-direction: column">
+<div style="padding: 16px; border-bottom: 1px solid #262B33; height: 190px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 12px">
+<div style="display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 10px; align-items: start">
+<span style="width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; border: 1.5px solid #7D8490; box-sizing: border-box"></span>
+<span style="display: flex; flex-direction: column"><span style="font-weight: 600; font-size: 14px">Site cliente</span><span style="font-size: 12.5px; color: #A3A9B3">Limite da conta Pessoal atingido</span></span>
+<span style="font-family: 'Geist Mono', monospace; font-size: 12px; color: #6E7581">18:10</span>
+</div>
+<span style="font-size: 12.5px; color: #6E7581; line-height: 1.5">Retoma sozinho às 18:10 com "Continue de onde parou". Para seguir antes: créditos extras na conta ou chave de API no projeto.</span>
+</div>
+<div style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px">
+<span style="font-weight: 600; font-size: 15px">Limite atingido</span>
+<span style="font-size: 13px; color: #A3A9B3; line-height: 1.5">O projeto não some nem dá erro: fica pausado com a hora da volta, na mesma conta.</span>
+</div>
+</div>
+
+<div style="border: 1px solid #262B33; border-radius: 12px; background: #15181D; display: flex; flex-direction: column">
+<div style="padding: 16px; border-bottom: 1px solid #262B33; height: 190px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 10px">
+<div style="align-self: flex-start; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid #262B33; border-radius: 8px; font-size: 13px"><span style="color: #6E7581">Conta</span><span style="font-weight: 500">Empresa</span></div>
+<div style="border: 1px solid #262B33; border-radius: 8px; padding: 10px 12px; font-size: 12.5px; color: #A3A9B3; display: flex; flex-direction: column; gap: 8px">
+<span>Trocar Financeiro para a conta Pessoal? A conversa continua de onde parou.</span>
+<div style="display: flex; gap: 6px"><button type="button" style="padding: 6px 12px; border-radius: 8px; border: 1px solid #E8EAED; background: #E8EAED; color: #0E1013; font-size: 12.5px; font-weight: 500">Trocar</button><button type="button" style="padding: 6px 12px; border-radius: 8px; border: 1px solid #353B45; background: transparent; font-size: 12.5px">Cancelar</button></div>
+</div>
+</div>
+<div style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px">
+<span style="font-weight: 600; font-size: 15px">Troca de conta</span>
+<span style="font-size: 13px; color: #A3A9B3; line-height: 1.5">Sempre manual, no cabeçalho do projeto aberto e só com ele parado, com uma confirmação curta.</span>
+</div>
+</div>
+
+<div style="border: 1px solid #262B33; border-radius: 12px; background: #15181D; display: flex; flex-direction: column">
+<div style="padding: 16px; border-bottom: 1px solid #262B33; height: 190px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 12px">
+<div style="display: flex; gap: 10px; align-items: flex-start">
+<span style="width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; background: #5FCB8F; flex-shrink: 0"></span>
+<span style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600; font-size: 14px">Enquanto você estava fora</span><span style="font-size: 12.5px; color: #A3A9B3; line-height: 1.5">Fitness e Loja terminaram. Blog deu erro no build. Financeiro espera sua permissão.</span></span>
+</div>
+<div style="display: flex; gap: 6px"><button type="button" style="padding: 6px 12px; border-radius: 8px; border: 1px solid #353B45; background: transparent; font-size: 12.5px">Ver Financeiro</button><button type="button" style="padding: 6px 12px; border-radius: 8px; border: 1px solid #353B45; background: transparent; font-size: 12.5px">Dispensar</button></div>
+</div>
+<div style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px">
+<span style="font-weight: 600; font-size: 15px">Resumo ao voltar</span>
+<span style="font-size: 13px; color: #A3A9B3; line-height: 1.5">Depois de 20 minutos sem uso, mostra e fala um resumo de duas frases. A voz desliga no microfone do topo.</span>
+</div>
+</div>
+
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":760}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

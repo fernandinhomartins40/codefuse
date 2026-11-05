@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Painel Claude, tela principal</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#0E1013}
+a{color:#8EA2FF}a:hover{color:#B6C3FF}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height: 900px; background: #0E1013; color: #E8EAED; font-family: Geist, system-ui, 'Segoe UI', sans-serif; font-size: 15px; line-height: 1.55; display: flex; flex-direction: column">
+
+<div style="display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-bottom: 1px solid #262B33; flex-wrap: wrap; background: #15181D">
+<div style="display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -0.01em">
+<span style="width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid #E8EAED; display: flex; align-items: center; justify-content: center"><span style="width: 8px; height: 8px; border-radius: 2px; background: {{accent}}"></span></span>
+<span>Painel</span>
+</div>
+<div style="flex: 1; min-width: 160px; max-width: 420px; display: flex; align-items: center; gap: 8px; padding: 7px 12px; border: 1px solid #262B33; border-radius: 8px; background: #0E1013; color: #6E7581; font-size: 13px">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+<span style="flex: 1">Buscar projeto ou comando</span>
+<span style="font-family: 'Geist Mono', monospace; font-size: 11px; border: 1px solid #353B45; border-radius: 4px; padding: 0 5px">Ctrl K</span>
+</div>
+<div style="flex: 1"></div>
+<div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #A3A9B3">
+<span>Pessoal</span>
+<span style="width: 52px; height: 4px; border-radius: 2px; background: #353B45; display: flex"><span style="width: 82%; height: 4px; border-radius: 2px; background: #F2B04B"></span></span>
+<span style="font-family: 'Geist Mono', monospace">82%</span>
+</div>
+<div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #A3A9B3">
+<span>Empresa</span>
+<span style="width: 52px; height: 4px; border-radius: 2px; background: #353B45; display: flex"><span style="width: 31%; height: 4px; border-radius: 2px; background: #A3A9B3"></span></span>
+<span style="font-family: 'Geist Mono', monospace">31%</span>
+</div>
+<button type="button" aria-label="Falar com o painel" onClick="{{ toggleMic }}" style="{{ micStyle }}">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg>
+</button>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; flex: 1">
+
+<nav aria-label="Projetos" style="flex: 1 1 300px; max-width: 360px; border-right: 1px solid #262B33; background: #15181D; padding-bottom: 16px">
+<sc-for list="{{ groups }}" as="g" hint-placeholder-count="3">
+<div style="display: flex; justify-content: space-between; padding: 16px 18px 6px; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: #6E7581">
+<span>{{ g.label }}</span><span>{{ g.count }}</span>
+</div>
+<sc-for list="{{ g.items }}" as="item" hint-placeholder-count="2">
+<button type="button" onClick="{{ item.pick }}" style="{{ item.rowStyle }}">
+<span style="{{ item.dotStyle }}"></span>
+<span style="min-width: 0; display: flex; flex-direction: column">
+<span style="font-weight: 600; font-size: 14px; letter-spacing: -0.01em">{{ item.name }}</span>
+<span style="{{ item.subStyle }}">{{ item.sub }}</span>
+</span>
+<span style="font-family: 'Geist Mono', monospace; font-size: 12px; color: #6E7581; margin-top: 2px">{{ item.time }}</span>
+</button>
+</sc-for>
+</sc-for>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+<div style="padding: 16px 24px; border-bottom: 1px solid #262B33; display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center">
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 22px; font-weight: 600; letter-spacing: -0.02em">{{ cur.name }}</span>
+<span style="font-family: 'Geist Mono', monospace; font-size: 12px; color: #6E7581">{{ cur.path }}</span>
+</div>
+<div style="display: flex; align-items: center; gap: 8px; padding: 7px 12px; border: 1px solid #262B33; border-radius: 8px; font-size: 13px">
+<span style="color: #6E7581">Conta</span>
+<span style="font-weight: 500">{{ cur.acct }}</span>
+<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#6E7581" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+</div>
+<sc-if value="{{ cur.working }}" hint-placeholder-val="{{ false }}">
+<button type="button" onClick="{{ stop }}" style="padding: 7px 14px; border: 1px solid #353B45; border-radius: 8px; background: transparent; font-size: 13px">Parar</button>
+</sc-if>
+</div>
+
+<div style="flex: 1; padding: 22px 24px; display: flex; flex-direction: column; gap: 14px">
+<sc-for list="{{ cur.msgs }}" as="m" hint-placeholder-count="3">
+<div style="{{ m.style }}">{{ m.text }}</div>
+</sc-for>
+
+<sc-if value="{{ cur.hasTools }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #6E7581">
+<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg>
+<span>{{ cur.toolsLabel }}</span>
+</div>
+</sc-if>
+
+<sc-if value="{{ cur.hasPerm }}" hint-placeholder-val="{{ true }}">
+<div style="border: 1px solid #F2B04B; background: rgba(242,176,75,0.10); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; max-width: 580px">
+<span style="font-size: 13px; font-weight: 500; color: #F2B04B">Quer rodar um comando</span>
+<span style="font-family: 'Geist Mono', monospace; font-size: 13px; background: #0E1013; border: 1px solid #262B33; border-radius: 6px; padding: 8px 10px">{{ cur.perm }}</span>
+<div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+<button type="button" onClick="{{ allow }}" style="padding: 8px 16px; border-radius: 8px; border: 1px solid #E8EAED; background: #E8EAED; color: #0E1013; font-size: 13px; font-weight: 500">Permitir</button>
+<button type="button" onClick="{{ deny }}" style="padding: 8px 16px; border-radius: 8px; border: 1px solid #353B45; background: transparent; font-size: 13px">Negar</button>
+<span style="font-size: 12px; color: #6E7581">Enter permite · Esc nega</span>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ cur.isErr }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; gap: 8px; flex-wrap: wrap">
+<button type="button" onClick="{{ fix }}" style="padding: 8px 16px; border-radius: 8px; border: 1px solid #E8EAED; background: #E8EAED; color: #0E1013; font-size: 13px; font-weight: 500">Pedir para corrigir</button>
+<button type="button" style="padding: 8px 16px; border-radius: 8px; border: 1px solid #353B45; background: transparent; font-size: 13px">Ver log completo</button>
+</div>
+</sc-if>
+</div>
+
+<sc-if value="{{ micOn }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; align-items: center; gap: 10px; padding: 10px 24px; border-top: 1px solid #262B33; background: rgba(142,162,255,0.10); color: #8EA2FF; font-size: 13px">
+<span style="display: flex; gap: 3px; align-items: center; height: 16px"><span style="width: 3px; height: 8px; border-radius: 2px; background: #8EA2FF"></span><span style="width: 3px; height: 15px; border-radius: 2px; background: #8EA2FF"></span><span style="width: 3px; height: 10px; border-radius: 2px; background: #8EA2FF"></span><span style="width: 3px; height: 5px; border-radius: 2px; background: #8EA2FF"></span></span>
+<span>Ouvindo… "no Blog, corrige o erro e roda o build de novo"</span>
+</div>
+</sc-if>
+
+<div style="border-top: 1px solid #262B33; padding: 14px 20px; display: flex; gap: 8px; align-items: center">
+<label for="msg" style="position: absolute; left: -9999px">Mensagem</label>
+<input id="msg" placeholder="Mensagem para o projeto aberto" style="flex: 1; min-width: 0; background: #15181D; border: 1px solid #262B33; border-radius: 8px; padding: 10px 12px; color: #E8EAED; font: inherit; font-size: 14px">
+<button type="button" aria-label="Falar" onClick="{{ toggleMic }}" style="width: 40px; height: 40px; border: 1px solid #262B33; border-radius: 8px; background: transparent; color: #A3A9B3; display: flex; align-items: center; justify-content: center">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg>
+</button>
+<button type="button" style="padding: 10px 18px; border-radius: 8px; border: 1px solid #E8EAED; background: #E8EAED; color: #0E1013; font-size: 14px; font-weight: 500">Enviar</button>
+</div>
+</main>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#8EA2FF","options":["#8EA2FF","#5FCB8F","#F2B04B","#E8EAED"]},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      current: 'fin',
+      mic: false,
+      projects: [
+        { id: 'fin', name: 'Financeiro', state: 'need', sub: 'Quer rodar npm test', time: 'agora', path: 'C:\\dev\\financeiro', acct: 'Empresa', perm: 'npm test',
+          tools: 3, msgs: [['you', 'Adiciona validação no formulário de despesas: valor maior que zero e data obrigatória.'], ['claude', 'Adicionei a validação no schema e no formulário. Agora vou rodar os testes para garantir que nada quebrou.']] },
+        { id: 'blog', name: 'Blog', state: 'err', sub: 'TypeError em src/posts.ts:42', time: '3 min', path: 'C:\\dev\\blog', acct: 'Pessoal',
+          tools: 2, msgs: [['you', 'Gera a página de tags a partir dos posts.'], ['claude', 'Criei a rota de tags, mas o build falhou: posts sem o campo tags quebram o map.'], ['sys', 'build terminou com erro · exit 1']] },
+        { id: 'loja', name: 'Loja', state: 'work', sub: 'Editando checkout.ts', time: '', path: 'C:\\dev\\loja', acct: 'Pessoal',
+          tools: 2, msgs: [['you', 'Integra o Pix no checkout usando o SDK do gateway.'], ['claude', 'Instalei o SDK e estou adaptando o checkout para gerar o QR code e acompanhar o pagamento.']] },
+        { id: 'fit', name: 'App fitness', state: 'done', sub: 'Tela de treinos pronta', time: '4 min', path: 'C:\\dev\\fitness', acct: 'Pessoal',
+          tools: 3, msgs: [['you', 'Cria a tela de treinos da semana com o progresso de cada dia.'], ['claude', 'Pronto. Criei a tela com a grade da semana e o progresso por dia. Alterei 5 arquivos; vale revisar o hook useTreinos no VS Code.']] },
+        { id: 'cli', name: 'Site cliente', state: 'paused', sub: 'Retoma às 18:10', time: '18:10', path: 'C:\\dev\\site-cliente', acct: 'Pessoal',
+          tools: 1, msgs: [['you', 'Ajusta o layout da home para mobile.'], ['claude', 'Comecei pelo cabeçalho e pelo menu.'], ['sys', 'limite da conta Pessoal atingido · retoma às 18:10 na mesma conta']] }
+      ]
+    };
+  }
+  update(id, fn) {
+    this.setState({ projects: this.state.projects.map((p) => (p.id === id ? fn({ ...p, msgs: p.msgs.slice() }) : p)) });
+  }
+  renderVals() {
+    const accent = this.props.accent ?? '#8EA2FF';
+    const dotColor = { need: '#F2B04B', err: '#F07A72', work: '#8EA2FF', done: '#5FCB8F' };
+    const order = { need: 0, err: 0, work: 1, done: 2, paused: 3 };
+    const sorted = this.state.projects.slice().sort((a, b) => order[a.state] - order[b.state]);
+    const toItem = (p) => {
+      const sel = p.id === this.state.current;
+      return {
+        name: p.name, sub: p.sub, time: p.time,
+        pick: () => this.setState({ current: p.id }),
+        rowStyle: 'display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 12px; align-items: start; width: 100%; text-align: left; padding: 11px 18px; border: 0; border-left: 2px solid ' + (sel ? '#E8EAED' : 'transparent') + '; background: ' + (sel ? '#1B1F25' : 'transparent'),
+        dotStyle: p.state === 'paused'
+          ? 'width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; border: 1.5px solid #7D8490; box-sizing: border-box'
+          : 'width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; background: ' + dotColor[p.state],
+        subStyle: 'font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: ' + (p.state === 'need' ? '#F2B04B' : p.state === 'err' ? '#F07A72' : '#A3A9B3')
+      };
+    };
+    const defs = [['Precisa de você', (p) => order[p.state] === 0], ['Em andamento', (p) => order[p.state] === 1], ['Concluídos e pausados', (p) => order[p.state] >= 2]];
+    const groups = defs.map(([label, f]) => {
+      const items = sorted.filter(f).map(toItem);
+      return { label, count: String(items.length), items };
+    }).filter((g) => g.items.length > 0);
+    const p = this.state.projects.find((x) => x.id === this.state.current);
+    const msgStyle = {
+      you: 'align-self: flex-end; max-width: min(52ch, 88%); background: #1B1F25; padding: 9px 13px; border-radius: 12px 12px 4px 12px; font-size: 14.5px',
+      claude: 'max-width: 68ch; font-size: 14.5px',
+      sys: 'font-family: Geist Mono, monospace; font-size: 12.5px; color: #6E7581'
+    };
+    const cur = {
+      name: p.name, path: p.path, acct: p.acct,
+      msgs: p.msgs.map(([who, text]) => ({ text, style: msgStyle[who] })),
+      hasTools: p.tools > 0, toolsLabel: p.tools + ' ferramentas usadas',
+      hasPerm: Boolean(p.perm), perm: p.perm || '',
+      isErr: p.state === 'err', working: p.state === 'work'
+    };
+    const id = p.id;
+    return {
+      accent, groups, cur,
+      micOn: this.state.mic,
+      micStyle: 'width: 36px; height: 36px; border-radius: 8px; display: flex; align-items: center; justify-content: center; background: ' + (this.state.mic ? 'rgba(142,162,255,0.12)' : 'transparent') + '; border: 1px solid ' + (this.state.mic ? accent : '#262B33') + '; color: ' + (this.state.mic ? accent : '#A3A9B3'),
+      toggleMic: () => this.setState({ mic: !this.state.mic }),
+      allow: () => this.update(id, (q) => { q.msgs.push(['sys', 'npm test · 42 testes passaram'], ['claude', 'Todos os testes passaram. A validação está pronta para revisar.']); q.perm = ''; q.state = 'done'; q.sub = 'Validação pronta'; q.time = 'agora'; return q; }),
+      deny: () => this.update(id, (q) => { q.msgs.push(['sys', 'comando negado'], ['claude', 'Entendido, não rodei os testes. Quer que eu faça outra coisa?']); q.perm = ''; q.state = 'done'; q.sub = 'Aguardando próximo pedido'; q.time = 'agora'; return q; }),
+      fix: () => this.update(id, (q) => { q.msgs.push(['you', 'Corrige o erro e roda o build de novo.']); q.state = 'work'; q.sub = 'Corrigindo src/posts.ts'; q.time = ''; return q; }),
+      stop: () => this.update(id, (q) => { q.msgs.push(['sys', 'interrompido por você']); q.state = 'done'; q.sub = 'Interrompido'; q.time = 'agora'; return q; })
+    };
+  }
+}
+</script>
+</body>
+</html>
