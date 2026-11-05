@@ -11,6 +11,8 @@ export async function iniciarGravacao(): Promise<() => Promise<Float32Array>> {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
   const ctx = new AudioContext();
   try {
+    // Criado depois do pedido de permissão, o contexto pode nascer suspenso e não gravar nada.
+    await ctx.resume();
     const url = URL.createObjectURL(new Blob([PROCESSADOR], { type: "text/javascript" }));
     await ctx.audioWorklet.addModule(url);
     URL.revokeObjectURL(url);

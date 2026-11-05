@@ -48,7 +48,13 @@ export function useVoz(opcoes: { aberto?: string; onResposta: (r: RespostaVoz) =
     } catch {
       return; // a falha ao iniciar já foi mostrada
     }
-    if (amostras.length < TAXA * 0.3) return setEstado((e) => ({ ...e, fase: "parado" }));
+    // Nunca fechar em silêncio: o usuário precisa saber por que nada aconteceu.
+    if (amostras.length < TAXA * 0.3) {
+      return setEstado((e) => ({ ...e, fase: "erro", erro: "Não ouvi nada. Clique no microfone, fale e clique de novo, ou segure Ctrl Espaço enquanto fala." }));
+    }
+    if (amostras.every((v) => Math.abs(v) < 0.01)) {
+      return setEstado((e) => ({ ...e, fase: "erro", erro: "O microfone não captou som. Confira o microfone padrão nas configurações de som do Windows." }));
+    }
     setEstado((e) => ({ ...e, fase: "transcrevendo" }));
     const t0 = performance.now();
     try {
