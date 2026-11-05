@@ -51,28 +51,38 @@ export function gravarAtomico(arquivo: string, texto: string): void {
   }
 }
 
-function lerJson<T>(...partes: string[]): T {
-  return JSON.parse(readFileSync(join(DADOS, ...partes), "utf8")) as T;
+export type ArquivoConfig = "perfis.json" | "projetos.json";
+
+/** Lista crua do arquivo (caminhos sem expandir). Arquivo ausente é lista vazia: o primeiro uso começa sem nada. */
+export function lerConfig<T>(nome: ArquivoConfig): T[] {
+  const arquivo = join(DADOS, "config", nome);
+  if (!existsSync(arquivo)) return [];
+  const lista = JSON.parse(readFileSync(arquivo, "utf8"));
+  if (!Array.isArray(lista)) throw new Error(`config/${nome} deve ser uma lista.`);
+  return lista as T[];
+}
+
+export function gravarConfig(nome: ArquivoConfig, lista: unknown[]): void {
+  gravarAtomico(join(DADOS, "config", nome), JSON.stringify(lista, null, 2) + "\n");
 }
 
 export function carregarPerfis(): Perfil[] {
-  return lerJson<Perfil[]>("config", "perfis.json").map((p) => ({ ...p, pasta: expandirCaminho(p.pasta) }));
+  return lerConfig<Perfil>("perfis.json").map((p) => ({ ...p, pasta: expandirCaminho(p.pasta) }));
 }
 
 export function carregarProjetos(): Projeto[] {
-  return lerJson<Projeto[]>("config", "projetos.json")
+  return lerConfig<Projeto>("projetos.json")
     .map((p) => ({ ...p, pasta: expandirCaminho(p.pasta) }))
     .sort((a, b) => a.prioridade - b.prioridade);
 }
 
 /** Grava a conta (RF-10) ou o modo de cobrança (RF-16) de um projeto de volta no projetos.json. */
-export function salvarNoProjeto(projetoId: string, mudanca: Partial<Pick<Projeto, "perfil" | "cobranca">>): void {
-  const arquivo = join(DADOS, "config", "projetos.json");
-  const lista = JSON.parse(readFileSync(arquivo, "utf8")) as Projeto[];
+export function salvarNoProjeto(projetoId: string, mudanca: Partial<Omit<Projeto, "id">>): void {
+  const lista = lerConfig<Projeto>("projetos.json");
   const projeto = lista.find((p) => p.id === projetoId);
   if (!projeto) return;
   Object.assign(projeto, mudanca);
-  gravarAtomico(arquivo, JSON.stringify(lista, null, 2) + "\n");
+  gravarConfig("projetos.json", lista);
 }
 
 const ARQUIVO_ESTADO = join(DADOS, "data", "estado.json");

@@ -3,10 +3,5 @@
     "id": "pessoal",
     "nome": "Pessoal",
     "pasta": "%USERPROFILE%\\.claude-pessoal"
-  },
-  {
-    "id": "empresa",
-    "nome": "Empresa",
-    "pasta": "%USERPROFILE%\\.claude-empresa"
   }
 ]

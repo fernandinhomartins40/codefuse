@@ -224,7 +224,7 @@ export class Sessao extends EventEmitter {
 
     if (!existsSync(this.projeto.pasta)) {
       this.fila.unshift(texto);
-      const erro = `A pasta do projeto não existe: ${this.projeto.pasta}. Corrija em config/projetos.json.`;
+      const erro = `A pasta do projeto não existe: ${this.projeto.pasta}. Corrija a pasta no projeto.`;
       this.registrar("sistema", erro);
       this.definirStatus("erro", erro);
       return;
