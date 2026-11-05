@@ -47,7 +47,16 @@ for (const projeto of carregarProjetos()) {
   const perfil = perfis.find((p) => p.id === projeto.perfil) ?? perfis[0];
   const sessao = new Sessao(projeto, perfil, estadoSalvo[projeto.id]);
   sessao.temChave = lerChave(projeto.id) !== undefined;
-  sessao.on("mudou", () => transmitir({ tipo: "projeto", projeto: sessao.resumo() }));
+  // Uma ação dispara vários "mudou" no mesmo ciclo (log + status): manda um resumo só, com o estado final.
+  let agendado = false;
+  sessao.on("mudou", () => {
+    if (agendado) return;
+    agendado = true;
+    setImmediate(() => {
+      agendado = false;
+      transmitir({ tipo: "projeto", projeto: sessao.resumo() });
+    });
+  });
   sessao.on("persistir", () => persistir(sessao));
   sessao.on("atencao", (motivo: MotivoAtencao, texto: string) =>
     transmitir({ tipo: "atencao", projetoId: projeto.id, motivo, texto }),
@@ -253,6 +262,7 @@ servidorHttp.on("upgrade", (req, socket, cabeca) => {
 });
 
 function transmitir(evento: EventoWs): void {
+  if (wss.clients.size === 0) return;
   const dados = JSON.stringify(evento);
   for (const cliente of wss.clients) {
     if (cliente.readyState === WebSocket.OPEN) cliente.send(dados);
