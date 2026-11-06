@@ -34,6 +34,7 @@ function montar() {
   const sessoes = new Map<string, InstanceType<typeof ProjetoSessoes>>();
   const eventos: EventoWs[] = [];
   const logins: string[] = [];
+  const terminar: (() => void)[] = []; // o aoTerminar de cada janela aberta
   const g = criarGestao({
     perfis,
     sessoes,
@@ -47,9 +48,9 @@ function montar() {
     resumoPerfis: () => perfis.map((p) => ({ id: p.id, nome: p.nome, provedor: p.provedor, pasta: p.pasta, logado: false })),
     transmitir: (e) => void eventos.push(e),
     reavaliar: () => {},
-    abrirLogin: (p) => (logins.push(`abrir:${p.id}`), () => void logins.push(`cancelar:${p.id}`)),
+    abrirLogin: (p, _c, _aoLogar, aoTerminar) => (logins.push(`abrir:${p.id}`), terminar.push(aoTerminar), () => void logins.push(`cancelar:${p.id}`)),
   });
-  return { g, perfis, sessoes, eventos, logins };
+  return { g, perfis, sessoes, eventos, logins, terminar };
 }
 
 const status = (fn: () => unknown) => {
@@ -254,4 +255,26 @@ test("projetos.json e perfis.json antigos são lidos no formato novo", async () 
   assert.deepEqual(lerConfig("projetos.json"), [
     { id: "antigo", nome: "Antigo", pasta: "C:\\y", prioridade: 1, agentes: [{ provedor: "claude", perfil: "velha", cobranca: "api" }] },
   ]);
+});
+
+test("fim do login: avisa quando a janela fecha, não ao cancelar nem ao reabrir", () => {
+  const { g, eventos, terminar } = montar();
+  g.criarPerfil({ nome: "Janela", pasta: join(DADOS, "contas", "janela") });
+  const fins = () => eventos.filter((e) => e.tipo === "login");
+
+  g.login("janela");
+  terminar.at(-1)!();
+  assert.deepEqual(fins(), [{ tipo: "login", perfil: "janela", fim: true }]);
+  assert.equal(g.cancelarLogin("janela"), false, "a janela já fechou");
+
+  g.login("janela");
+  const primeira = terminar.at(-1)!;
+  g.login("janela"); // reabrir cancela a anterior
+  primeira();
+  assert.equal(fins().length, 1);
+
+  const atual = terminar.at(-1)!;
+  g.cancelarLogin("janela");
+  atual();
+  assert.equal(fins().length, 1);
 });

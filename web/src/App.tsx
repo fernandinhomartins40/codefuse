@@ -56,6 +56,7 @@ export default function App() {
     },
     (ev) => gravador.aoEventoModelo(ev.modelo),
     (ev) => assistente.aoEventoEstado(ev.estado),
+    (ev) => login.aoFim(ev.perfil),
   );
 
   // Microfone sempre ouvindo a palavra de ativação; o indicador do topo, Ctrl Shift Espaço e o atalho global pausam e retomam.

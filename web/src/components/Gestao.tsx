@@ -33,32 +33,26 @@ export function useLogin(perfis: PerfilResumo[], recarregar: () => Promise<void>
   const [aguardando, setAguardando] = useState<string | null>(null);
   const [conectada, setConectada] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-  const anteriores = useRef<PerfilResumo[] | null>(null);
-  const abriuEm = useRef(0);
+  const [fim, setFim] = useState<string | null>(null); // conta cuja janela de login terminou (evento "login")
 
   useEffect(() => {
     if (!aguardando) return;
     const conta = perfis.find((p) => p.id === aguardando);
-    // Sem arquivo de login (Antigravity) o único sinal é o fim da janela: um evento "perfis" sem nenhuma mudança.
-    // shortcut: nos primeiros 3 s um evento igual ainda pode ser o da criação da conta; trocar por um evento próprio de fim de login no servidor.
-    const janelaFechou =
-      conta?.logado === null &&
-      Date.now() - abriuEm.current > 3000 &&
-      anteriores.current &&
-      anteriores.current !== perfis &&
-      JSON.stringify(anteriores.current) === JSON.stringify(perfis);
-    anteriores.current = perfis;
-    if (conta?.logado || janelaFechou) {
+    if (conta?.logado) {
       setConectada(aguardando);
       setAguardando(null);
+    } else if (fim === aguardando) {
+      // Sem arquivo de login (Antigravity) o fim da janela é tudo o que se sabe.
+      if (conta?.logado === null) setConectada(aguardando);
+      else setErro(`O login de ${conta?.nome ?? aguardando} não terminou. Tente de novo.`);
+      setAguardando(null);
     }
-  }, [aguardando, perfis]);
+  }, [aguardando, fim, perfis]);
 
   async function entrar(id: string) {
     setErro(null);
     setConectada(null);
-    anteriores.current = null;
-    abriuEm.current = Date.now();
+    setFim(null);
     const r = await api("POST", `/perfis/${id}/login`, {});
     if (r.ok) setAguardando(id);
     else setErro(r.erro);
@@ -85,7 +79,7 @@ export function useLogin(perfis: PerfilResumo[], recarregar: () => Promise<void>
     setAguardando(null);
   }
 
-  return { aguardando, conectada, erro, entrar, entrarNaIa, criarEEntrar, cancelar };
+  return { aguardando, conectada, erro, entrar, entrarNaIa, criarEEntrar, cancelar, aoFim: setFim };
 }
 export type Login = ReturnType<typeof useLogin>;
 

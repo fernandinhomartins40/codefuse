@@ -4,6 +4,7 @@ import type { EstadoCompleto, EventoWs } from "../../../src/tipos";
 type Atencao = Extract<EventoWs, { tipo: "atencao" }>;
 type Voz = Extract<EventoWs, { tipo: "voz" }>;
 type Assistente = Extract<EventoWs, { tipo: "assistente" }>;
+type FimLogin = Extract<EventoWs, { tipo: "login" }>;
 
 export function aplicarEvento(estado: EstadoCompleto | null, ev: EventoWs): EstadoCompleto | null {
   if (ev.tipo === "estado") return { perfis: ev.perfis, projetos: ev.projetos };
@@ -20,7 +21,7 @@ export function aplicarEvento(estado: EstadoCompleto | null, ev: EventoWs): Esta
 }
 
 /** Estado vivo do servidor via WebSocket, com reconexão (backoff até 5 s). */
-export function useEstado(onAtencao: (ev: Atencao) => void, onVoz?: (ev: Voz) => void, onAssistente?: (ev: Assistente) => void) {
+export function useEstado(onAtencao: (ev: Atencao) => void, onVoz?: (ev: Voz) => void, onAssistente?: (ev: Assistente) => void, onLogin?: (ev: FimLogin) => void) {
   const [estado, setEstado] = useState<EstadoCompleto | null>(null);
   const [conectado, setConectado] = useState(false);
   const onAtencaoRef = useRef(onAtencao);
@@ -29,6 +30,8 @@ export function useEstado(onAtencao: (ev: Atencao) => void, onVoz?: (ev: Voz) =>
   onVozRef.current = onVoz;
   const onAssistenteRef = useRef(onAssistente);
   onAssistenteRef.current = onAssistente;
+  const onLoginRef = useRef(onLogin);
+  onLoginRef.current = onLogin;
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -58,6 +61,7 @@ export function useEstado(onAtencao: (ev: Atencao) => void, onVoz?: (ev: Voz) =>
         }
         if (ev.tipo === "voz") return onVozRef.current?.(ev);
         if (ev.tipo === "assistente") return onAssistenteRef.current?.(ev);
+        if (ev.tipo === "login") return onLoginRef.current?.(ev);
         setEstado((e) => aplicarEvento(e, ev));
       };
       ws.onclose = () => {

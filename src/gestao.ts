@@ -353,7 +353,9 @@ export function criarGestao(d: DepsGestao) {
         c,
         avisarPerfis,
         () => {
-          if (logins.get(id) === cancelar) logins.delete(id);
+          if (logins.get(id) !== cancelar) return; // cancelado ou reaberto: não é o fim deste login
+          logins.delete(id);
+          d.transmitir({ tipo: "login", perfil: id, fim: true });
         },
         () => d.logado(p),
       );

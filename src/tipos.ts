@@ -92,6 +92,7 @@ export type EventoWs =
   | ({ tipo: "estado" } & EstadoCompleto) // enviado ao conectar
   | { tipo: "projeto"; projeto: ProjetoResumo }
   | { tipo: "perfis"; perfis: PerfilResumo[] }
+  | { tipo: "login"; perfil: string; fim: true } // a janela de login da conta fechou ou o login foi detectado; não vem ao cancelar
   | { tipo: "atencao"; projetoId: string; motivo: MotivoAtencao; texto: string; provedor?: Provedor } // provedor: agente que pediu
   | { tipo: "voz"; modelo: EstadoModeloVoz } // RF-18: progresso do download do modelo
   | { tipo: "assistente"; estado: EstadoAssistente }; // assistente de voz: downloads e preferências
