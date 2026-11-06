@@ -25,6 +25,8 @@ export interface DepsVoz {
   impedimento(): string | undefined;
   /** Palavra de ativação e quanto tempo o modo conversa espera a próxima fala sem ela. */
   ativacao(): { palavra: string; janelaMs: number };
+  /** Começa a carregar a transcrição e a voz quando o microfone liga (os modelos não carregam na subida, R5-03). */
+  aquecer?(): void;
 }
 
 /** Quadro binário de áudio: Uint32 LE id, índice, taxa; depois PCM Float32 mono. */
@@ -240,6 +242,7 @@ export function atenderVoz(d: DepsVoz) {
       return json({ tipo: "erro", texto: "Não consegui carregar a detecção de fala. Baixe os modelos do assistente." });
     }
     if (!ligado || seg) return;
+    d.aquecer?.();
     seg = vad.criarSegmentador({ inicioFala, fimFala });
     if (!ativa) ociosa();
   }

@@ -105,8 +105,32 @@ export function regraLocal(texto: string, ctx: Contexto, pendente?: string): Int
   }
   const c = controle(texto);
   if (c) return intencaoDeControle(c);
-  if (ctx.projetos.length === 1) return { tipo: "mensagem", projetoId: ctx.projetos[0].id, texto: texto.trim() };
+  if (ctx.projetos.length === 1 && !vocativoDesconhecido(texto)) return { tipo: "mensagem", projetoId: ctx.projetos[0].id, texto: texto.trim() };
   return null;
+}
+
+/**
+ * "financeiro, apaga a pasta" com um projeto só: a fala abre com um nome que não é do projeto (o apelido já teria
+ * casado no prefixo), então não vai direto para ele; o Haiku, o projeto aberto ou a pergunta decidem.
+ * shortcut: qualquer palavra única antes de vírgula ou dois-pontos conta ("Olha, roda os testes", "No backend: ..."),
+ * e um nome no meio da frase não conta; trocar por uma lista de nomes conhecidos se a pergunta incomodar.
+ */
+const vocativoDesconhecido = (texto: string) => /^[\p{L}\d-]+\s*[,:]/u.test(normalizar(texto).replace(PREPOSICAO, ""));
+
+/** Pedido de permissão que a voz pode responder. Sem projeto citado, só quando há exatamente um pendente no total. */
+export function pedidoDaVoz<P extends { id: string; permissoes: { id: string }[] }>(
+  projetos: P[],
+  projetoId?: string,
+): { projeto: P; pedidoId: string } | "nenhum" | "varios" {
+  if (projetoId) {
+    const p = projetos.find((x) => x.id === projetoId && x.permissoes.length);
+    return p ? { projeto: p, pedidoId: p.permissoes[0].id } : "nenhum";
+  }
+  const comPedido = projetos.filter((p) => p.permissoes.length);
+  const total = comPedido.reduce((n, p) => n + p.permissoes.length, 0);
+  if (total === 0) return "nenhum";
+  if (total > 1) return "varios"; // "sim" solto não escolhe entre pedidos (R1-02)
+  return { projeto: comPedido[0], pedidoId: comPedido[0].permissoes[0].id };
 }
 
 /** Projetos cujo apelido aparece como palavra inteira em qualquer lugar do texto. */

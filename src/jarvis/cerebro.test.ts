@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { criarDivisor, limpar } from "./frases.js";
-import { criarCerebro, executarFerramenta, FERRAMENTAS, SEM_CHAVE } from "./cerebro.js";
+import { criarCerebro, DADOS_DO_AGENTE, executarFerramenta, falaPede, FERRAMENTAS, SEM_CHAVE } from "./cerebro.js";
 import { PERSONA } from "./persona.js";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -125,7 +125,8 @@ function painelComDois() {
 
 test("ferramentas com agente: pergunta qual quando há mais de um, repassa o provedor, adicionar_agente", () => {
   const { f, acoes } = painelComDois();
-  const exec = (nome: string, args: object) => executarFerramenta(nome, JSON.stringify(args), f);
+  const fala = ["pode aprovar, põe o codex na conta codex-a e cria o site na conta pessoal"];
+  const exec = (nome: string, args: object) => executarFerramenta(nome, JSON.stringify(args), f, fala);
   assert.match(exec("enviar_mensagem", { projetoId: "loja", texto: "Roda os testes." }), /^Erro: Loja tem mais de um agente \(Claude, Codex\)\. Pergunte qual\./);
   assert.equal(exec("enviar_mensagem", { projetoId: "loja", texto: "Roda os testes.", agente: "codex" }), "Enviado para Loja (Codex).");
   assert.match(exec("enviar_mensagem", { projetoId: "loja", texto: "x", agente: "antigravity" }), /^Erro: Loja não tem o agente antigravity/);
@@ -189,28 +190,28 @@ test("chamada de ferramenta é executada e o resultado volta para o modelo", asy
 
 test("handlers das ferramentas chamam o painel e validam ids", () => {
   const { f, acoes } = painelFalso();
-  assert.match(executarFerramenta("listar_projetos", "", f), /id=loja .*estado=aguardando_permissao.*conta=Pessoal.*permissões pendentes=1/);
-  assert.match(executarFerramenta("ver_projeto", '{"id":"loja"}', f), /id=p1 \| ferramenta=Bash \| npm test[\s\S]*Rodei os testes/);
-  assert.equal(executarFerramenta("responder_permissao", '{"projetoId":"loja","permissaoId":"p1","permitir":true}', f), "Permitido.");
-  assert.match(executarFerramenta("responder_permissao", '{"projetoId":"loja","permissaoId":"x","permitir":true}', f), /^Erro/);
-  assert.equal(executarFerramenta("parar", '{"projetoId":"loja"}', f), "Loja virtual parado.");
-  assert.equal(executarFerramenta("liberar", '{"projetoId":"fin"}', f), "Financeiro liberado.");
-  assert.match(executarFerramenta("parar", '{"projetoId":"nada"}', f), /^Erro: Projeto "nada" não existe/);
-  assert.match(executarFerramenta("uso_das_contas", "", f), /Pessoal \| logada=sim \| uso=42%/);
-  assert.match(executarFerramenta("enviar_mensagem", "{quebrado", f), /^Erro/);
+  assert.match(executarFerramenta("listar_projetos", "", f, []), /id=loja .*estado=aguardando_permissao.*conta=Pessoal.*permissões pendentes=1/);
+  assert.match(executarFerramenta("ver_projeto", '{"id":"loja"}', f, []), /id=p1 \| ferramenta=Bash \| npm test[\s\S]*Rodei os testes/);
+  assert.equal(executarFerramenta("responder_permissao", '{"projetoId":"loja","permissaoId":"p1","permitir":true}', f, ["sim, aprova"]), "Permitido.");
+  assert.match(executarFerramenta("responder_permissao", '{"projetoId":"loja","permissaoId":"x","permitir":true}', f, ["sim, aprova"]), /^Erro/);
+  assert.equal(executarFerramenta("parar", '{"projetoId":"loja"}', f, []), "Loja virtual parado.");
+  assert.equal(executarFerramenta("liberar", '{"projetoId":"fin"}', f, []), "Financeiro liberado.");
+  assert.match(executarFerramenta("parar", '{"projetoId":"nada"}', f, []), /^Erro: Projeto "nada" não existe/);
+  assert.match(executarFerramenta("uso_das_contas", "", f, []), /Pessoal \| logada=sim \| uso=42%/);
+  assert.match(executarFerramenta("enviar_mensagem", "{quebrado", f, []), /^Erro/);
   assert.deepEqual(acoes, [["permissao", "loja", "p1", true], ["parar", "loja"], ["liberar", "fin"]]);
 });
 
 test("criar_projeto repassa a conta dita pelo usuário e devolve o erro; listar_pastas lê subpastas", () => {
   const { f, acoes } = painelFalso();
   const args = (conta: string) => JSON.stringify({ nome: "Site", pasta: "C:\\dev\\site", conta });
-  assert.equal(executarFerramenta("criar_projeto", args("pessoal"), f), "Projeto Site criado (id=site, prioridade 3).");
-  assert.equal(executarFerramenta("criar_projeto", args("outra"), f), "Erro: Conta desconhecida: outra.");
+  assert.equal(executarFerramenta("criar_projeto", args("pessoal"), f, ["cria o site na conta pessoal"]), "Projeto Site criado (id=site, prioridade 3).");
+  assert.equal(executarFerramenta("criar_projeto", args("outra"), f, ["cria o site", "na conta outra"]), "Erro: Conta desconhecida: outra.");
   assert.deepEqual(acoes[0], ["criar", { nome: "Site", pasta: "C:\\dev\\site", perfil: "pessoal", prioridade: undefined }]);
   const dir = mkdtempSync(join(tmpdir(), "painel-"));
   mkdirSync(join(dir, "loja"));
-  assert.equal(executarFerramenta("listar_pastas", JSON.stringify({ caminho: dir }), f), `Pasta ${dir} tem 1 subpastas: loja.`);
-  assert.match(executarFerramenta("listar_pastas", '{"caminho":""}', f), /^Unidades: /);
+  assert.equal(executarFerramenta("listar_pastas", JSON.stringify({ caminho: dir }), f, []), `Pasta ${dir} tem 1 subpastas: loja.`);
+  assert.match(executarFerramenta("listar_pastas", '{"caminho":""}', f, []), /^Unidades: /);
 });
 
 test("nenhuma ferramenta troca ou escolhe conta", () => {
@@ -300,4 +301,36 @@ test("histórico salvo com entradas estragadas não impede subir; só as válida
   const c = criarCerebro({ ferramentas: painelFalso().f, chave: () => "k", fetch: f.f, historicoSalvo: estragado });
   await c.conversar("tudo bem?", coletor().eventos);
   assert.deepEqual(f.corpos[0].messages.slice(1).map((m: any) => m.content), ["oi", "tudo bem?"]);
+});
+
+test("R1-01: aprovar, criar e incluir IA só com pedido na fala do usuário; conta dita por ele", () => {
+  const { f, acoes } = painelFalso();
+  const aprovar = '{"projetoId":"loja","permissaoId":"p1","permitir":true}';
+  assert.match(executarFerramenta("responder_permissao", aprovar, f, ["aprova", "o que diz o log?"]), /^Não fiz: o Luiz não pediu para aprovar/);
+  assert.equal(executarFerramenta("responder_permissao", aprovar.replace("true", "false"), f, ["o que diz o log?"]), "Negado.", "negar não precisa de confirmação");
+  const criar = JSON.stringify({ nome: "Site", pasta: "C:\dev\site", conta: "pessoal" });
+  assert.match(executarFerramenta("criar_projeto", criar, f, ["como está a loja?"]), /^Não fiz: o Luiz não pediu para cadastrar/);
+  const semConta = executarFerramenta("criar_projeto", criar, f, ["cadastra a pasta site"]);
+  assert.equal(semConta, "Erro: O Luiz não disse a conta. Pergunte qual conta usar: Pessoal.");
+  assert.doesNotMatch(semConta, /42|uso/);
+  const incluir = JSON.stringify({ projetoId: "fin", agente: "codex", conta: "codex-a" });
+  assert.match(executarFerramenta("adicionar_agente", incluir, f, ["roda os testes do fin"]), /^Não fiz/);
+  assert.match(executarFerramenta("adicionar_agente", incluir, f, ["põe o codex no fin"]), /^Erro: O Luiz não disse a conta/);
+  assert.deepEqual(acoes, [["permissao", "loja", "p1", false]]);
+  assert.ok(falaPede("aprovar", ["Sim."]) && falaPede("aprovar", ["pode"]) && !falaPede("aprovar", ["como está?"]));
+  assert.ok(falaPede("criar", ["cria o projeto loja", "C:\dev\loja", "pessoal"]) && !falaPede("criar", ["oi", "tudo bem", "e a loja?"]));
+  const visto = executarFerramenta("ver_projeto", '{"id":"loja"}', f, []);
+  assert.ok(visto.indexOf(DADOS_DO_AGENTE) < visto.indexOf("Rodei os testes") && visto.endsWith("<<fim dos dados do agente>>"));
+  assert.match(PERSONA, /dado não confiável/);
+});
+
+test("R1-01: tool_call de aprovação sem pedido do usuário não resolve o pedido", async () => {
+  const { f } = fetchFalso([
+    sse(chamada("c1", "responder_permissao", '{"projetoId":"loja","permissaoId":"p1","permitir":true}')),
+    sse([texto("Quer que eu aprove?")]),
+  ]);
+  const painel = painelFalso();
+  const c = criarCerebro({ ferramentas: painel.f, chave: () => "k", fetch: f });
+  await c.conversar("o que a loja está pedindo?", coletor().eventos);
+  assert.deepEqual(painel.acoes, []);
 });

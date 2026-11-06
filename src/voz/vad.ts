@@ -45,7 +45,7 @@ interface Sherpa {
   CircularBuffer: new (capacidade: number) => SherpaBuffer;
 }
 
-export function criarVad(opcoes: OpcoesVad = {}): Vad {
+export function criarVad(opcoes: OpcoesVad = {}): Vad & { detectoresCriados(): number } {
   const pasta = opcoes.pastaModelos ?? pastaModelosPadrao();
   const modelo = join(pasta, ARQUIVO_VAD);
   const limiar = opcoes.limiar ?? 0.5;
@@ -110,7 +110,13 @@ export function criarVad(opcoes: OpcoesVad = {}): Vad {
     return download;
   }
 
-  function novoDetector(): SherpaVad {
+  // sherpa-onnx-node 1.13 não tem free() em Vad nem em CircularBuffer: a memória nativa só volta no GC.
+  // Por isso os pares ficam num estoque e são reaproveitados (no máximo um por microfone ligado ao mesmo tempo).
+  type Par = { vad: SherpaVad; historico: SherpaBuffer };
+  const livres: Par[] = [];
+  let criados = 0;
+
+  function novoPar(): Par {
     if (!existsSync(modelo)) {
       throw new Error(`Detector de fala ausente em ${modelo}. Baixe o modelo antes de usar a conversa por voz.`);
     }
@@ -126,26 +132,31 @@ export function criarVad(opcoes: OpcoesVad = {}): Vad {
       provider: "cpu",
       debug: 0,
     };
+    let vad: SherpaVad;
     try {
-      return new sherpa.Vad(config, maximoS + 30);
+      vad = new sherpa.Vad(config, maximoS + 30);
     } catch (e) {
       erro = `Não foi possível carregar o detector de fala (arquivo corrompido?). Apague ${modelo} e baixe de novo. Detalhe: ${(e as Error).message}`;
       throw new Error(erro);
     }
+    criados++;
+    // Histórico com índices absolutos (os mesmos de front().start) para recortar a margem antes da fala.
+    return { vad, historico: new sherpa.CircularBuffer((maximoS + 10) * TAXA) };
   }
 
+  const pegar = (): Par => livres.pop() ?? novoPar();
+
   async function carregar(): Promise<void> {
-    novoDetector(); // valida o modelo e já deixa o addon carregado
+    if (!livres.length) livres.push(novoPar()); // valida o modelo e deixa um detector pronto para o próximo segmentador
   }
 
   function criarSegmentador(eventos: EventosSegmentador): Segmentador {
-    const vad = novoDetector();
-    // Histórico com índices absolutos (os mesmos de front().start) para recortar a margem antes da fala.
-    const historico = new sherpa!.CircularBuffer((maximoS + 10) * TAXA);
+    let par: Par | null = pegar();
     let falando = false;
 
     return {
       alimentar(amostras) {
+        const { vad, historico } = (par ??= pegar()); // depois de reiniciar(), pega um par do estoque de novo
         vad.acceptWaveform(amostras);
         historico.push(amostras);
         const excesso = historico.size() - (maximoS + 5) * TAXA;
@@ -165,12 +176,17 @@ export function criarVad(opcoes: OpcoesVad = {}): Vad {
         }
       },
       reiniciar() {
-        vad.reset();
-        historico.reset();
+        // Devolve o par ao estoque: quem desliga o microfone chama reiniciar() e solta o segmentador.
+        if (par) {
+          par.vad.reset();
+          par.historico.reset();
+          livres.push(par);
+          par = null;
+        }
         falando = false;
       },
     };
   }
 
-  return { estado, baixar, carregar, criarSegmentador };
+  return { estado, baixar, carregar, criarSegmentador, detectoresCriados: () => criados };
 }

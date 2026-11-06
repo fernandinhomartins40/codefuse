@@ -12,8 +12,9 @@ import { criarCerebro } from "./cerebro.js";
 import { criarFerramentas, type SessaoFerramentas } from "./ferramentas.js";
 import { atenderVoz, quadroDeAudio } from "./conversa.js";
 
-const SEM_CHAVE = "Falta a chave do DeepSeek. Cadastre a chave nas preferências do assistente.";
+const SEM_CHAVE = "Falta a chave do DeepSeek. Cole a chave no campo Chave do DeepSeek, nas preferências do assistente.";
 const MAX_FALAR = 1000;
+export const MAX_CONEXOES_VOZ = 4;
 
 export interface DepsJarvis {
   sessoes: Map<string, SessaoFerramentas>;
@@ -65,9 +66,16 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
     });
   let cerebro = novoCerebro();
 
-  // Pré-aquece sem travar a subida: a primeira frase não paga o carregamento.
-  if (fala.estado().estado === "pronto") fala.carregar().catch(registrar("fala"));
-  if (vad.estado().estado === "pronto") vad.carregar().catch(registrar("vad"));
+  // Carrega sem travar: a primeira fala não paga o carregamento. São ~0,8 GB, então só quando a voz vai ser usada.
+  const aquecer = () => {
+    if (fala.estado().estado === "pronto") fala.carregar().catch(registrar("fala"));
+    if (d.transcritor.estadoModelo().estado === "pronto") d.transcritor.carregar().catch(registrar("transcrição"));
+  };
+  // R5-03: na subida, só com a escuta contínua ligada; senão, quando o microfone liga (aquecer em conversa.ts).
+  if (preferencias().sempreOuvindo) {
+    aquecer();
+    if (vad.estado().estado === "pronto") vad.carregar().catch(registrar("vad"));
+  }
 
   app.get("/api/jarvis/estado", (_req, res) => {
     res.json(estado());
@@ -153,7 +161,12 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
     }
   });
 
+  // R5-02: cada conexão com microfone custa memória e CPU no laço principal; o uso real é 1 ou 2 (app e navegador).
+  let conexoes = 0;
   function conectar(ws: WebSocket): void {
+    if (conexoes >= MAX_CONEXOES_VOZ) return void ws.close(1013, "Conexões de voz demais.");
+    conexoes++;
+    ws.once("close", () => conexoes--);
     const c = atenderVoz({
       enviar: (dados) => {
         if (ws.readyState === ws.OPEN) ws.send(dados);
@@ -168,6 +181,7 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
         const p = preferencias();
         return { palavra: p.palavraAtivacao, janelaMs: p.janelaConversaS * 1000 };
       },
+      aquecer,
     });
     ws.on("message", (dados, binario) => c.receber(dados as Buffer, binario));
     ws.on("close", c.fechar);

@@ -62,3 +62,20 @@ test("duas frases separadas por 1,5 s: dois trechos", { skip: pular }, () => {
   assert.equal(r.inicios, 2);
   assert.equal(r.trechos.length, 2);
 });
+
+test("ligar e desligar o microfone reaproveita o detector (R5-01)", { skip: vad.estado().estado !== "pronto" && "detector não baixado" }, async () => {
+  const v = criarVad();
+  for (let i = 0; i < 20; i++) {
+    await v.carregar();
+    const seg = v.criarSegmentador({ inicioFala() {}, fimFala() {} });
+    seg.alimentar(silencio(0.1));
+    seg.reiniciar();
+  }
+  assert.equal(v.detectoresCriados(), 1);
+  // dois microfones ao mesmo tempo precisam de dois detectores
+  const a = v.criarSegmentador({ inicioFala() {}, fimFala() {} });
+  const b = v.criarSegmentador({ inicioFala() {}, fimFala() {} });
+  assert.equal(v.detectoresCriados(), 2);
+  a.reiniciar();
+  b.reiniciar();
+});

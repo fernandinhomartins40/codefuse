@@ -6,7 +6,7 @@ import { ambienteDoPerfil, perfilLogado } from "../perfis.js";
 import type { ProjetoSessoes } from "../sessoes.js";
 import type { EventoWs, IntencaoVoz, RespostaVoz } from "../tipos.js";
 import { criarTranscritor } from "./transcricao.js";
-import { criarRoteador } from "./roteador.js";
+import { criarRoteador, pedidoDaVoz } from "./roteador.js";
 
 const TAXA = 16000;
 const MAX_SEGUNDOS = 60;
@@ -16,11 +16,8 @@ export function rotasDeVoz(
   app: express.Express,
   d: { sessoes: Map<string, ProjetoSessoes>; perfis: Perfil[]; transmitir: (e: EventoWs) => void },
 ): { transcritor: ReturnType<typeof criarTranscritor> } {
+  // Carrega sob demanda (1ª transcrição) ou pelo assistente quando a escuta contínua está ligada (montagem.ts, R5-03).
   const transcritor = criarTranscritor();
-  // Pré-aquece sem travar a subida: a primeira fala não paga o carregamento.
-  if (transcritor.estadoModelo().estado === "pronto") {
-    transcritor.carregar().catch((e: Error) => console.error(`[voz] ${e.message}`));
-  }
   const roteador = criarRoteador({
     query,
     ambiente: () => {
@@ -51,13 +48,11 @@ export function rotasDeVoz(
       }
       case "permitir":
       case "negar": {
-        const comPedido = lista().filter((p) => p.permissoes.length);
-        const alvo = i.projetoId
-          ? comPedido.find((p) => p.id === i.projetoId)
-          : (comPedido.find((p) => p.id === aberto) ?? comPedido[0]);
-        if (!alvo) return { fala: i.projetoId ? `${nome(i.projetoId)} não tem pedido pendente.` : "Nenhum pedido pendente." };
-        d.sessoes.get(alvo.id)?.responderPermissao(alvo.permissoes[0].id, i.tipo === "permitir");
-        return { fala: `${i.tipo === "permitir" ? "Permitido" : "Negado"} em ${alvo.nome}`, projetoId: alvo.id };
+        const alvo = pedidoDaVoz(lista(), i.projetoId);
+        if (alvo === "nenhum") return { fala: i.projetoId ? `${nome(i.projetoId)} não tem pedido pendente.` : "Nenhum pedido pendente." };
+        if (alvo === "varios") return { fala: "Há mais de um pedido pendente. Diga o projeto." };
+        d.sessoes.get(alvo.projeto.id)?.responderPermissao(alvo.pedidoId, i.tipo === "permitir");
+        return { fala: `${i.tipo === "permitir" ? "Permitido" : "Negado"} em ${alvo.projeto.nome}`, projetoId: alvo.projeto.id };
       }
       case "parar": {
         const id = i.projetoId ?? aberto;

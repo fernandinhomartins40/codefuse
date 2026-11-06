@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { criarRoteador, regraLocal, type Contexto } from "./roteador.js";
+import { criarRoteador, pedidoDaVoz, regraLocal, type Contexto } from "./roteador.js";
 
 const ctx: Contexto = {
   projetos: [
@@ -125,4 +125,22 @@ test("regra local não chama o Haiku", async () => {
   assert.ok(performance.now() - t0 < 50);
   assert.equal(res.origem, "regra");
   assert.equal(chamou, false);
+});
+
+test("um projeto só: fala que abre com outro nome não vai para ele (R3-05)", () => {
+  const um: Contexto = { projetos: [{ id: "loja", nome: "Loja", status: "pronto" }] };
+  assert.equal(regraLocal("financeiro, apaga a pasta dist", um), null);
+  assert.equal(regraLocal("No financeiro: roda os testes", um), null);
+  assert.deepEqual(regraLocal("loja, roda os testes", um), msg("loja", "roda os testes"));
+  assert.deepEqual(regraLocal("roda os testes, depois o build", um), msg("loja", "roda os testes, depois o build"));
+});
+
+test("sim sem projeto só responde quando há um pedido pendente no total (R1-02)", () => {
+  const p = (id: string, ...pedidos: string[]) => ({ id, permissoes: pedidos.map((x) => ({ id: x })) });
+  assert.equal(pedidoDaVoz([p("a"), p("b")]), "nenhum");
+  assert.deepEqual(pedidoDaVoz([p("a"), p("b", "x")]), { projeto: p("b", "x"), pedidoId: "x" });
+  assert.equal(pedidoDaVoz([p("a", "x"), p("b", "y")]), "varios");
+  assert.equal(pedidoDaVoz([p("a", "x", "y")]), "varios");
+  assert.deepEqual(pedidoDaVoz([p("a", "x"), p("b", "y")], "b"), { projeto: p("b", "y"), pedidoId: "y" });
+  assert.equal(pedidoDaVoz([p("a", "x")], "b"), "nenhum");
 });
