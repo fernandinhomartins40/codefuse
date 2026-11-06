@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import type { Sessao } from "./sessoes.js";
+import type { ProjetoSessoes } from "./sessoes.js";
 
 /** O que usamos do JSON que o Claude Code manda no stdin dos hooks Stop e Notification (RF-15). */
 export interface HookRecebido {
@@ -32,11 +32,11 @@ export function normalizarPasta(pasta: string): string {
 
 /**
  * Projeto cuja pasta é o cwd do hook. undefined se nenhum projeto bate ou se o session_id é de uma
- * sessão do próprio painel (elas carregam o settings.json do perfil e disparam os mesmos hooks).
+ * sessão do próprio painel, de qualquer agente (elas carregam o settings.json do perfil e disparam os mesmos hooks).
  */
-export function sessaoDoHook(hook: HookRecebido, sessoes: Iterable<Sessao>): Sessao | undefined {
+export function sessaoDoHook(hook: HookRecebido, sessoes: Iterable<ProjetoSessoes>): ProjetoSessoes | undefined {
   const lista = [...sessoes];
-  if (lista.some((s) => s.sessionId === hook.session_id)) return undefined;
+  if (lista.some((s) => s.agentes.some((a) => a.sessionId === hook.session_id))) return undefined;
   const cwd = normalizarPasta(hook.cwd);
   return lista.find((s) => normalizarPasta(s.projeto.pasta) === cwd);
 }

@@ -2,12 +2,26 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import type { Query, SDKMessage, Options } from "@anthropic-ai/claude-agent-sdk";
-import { Sessao, MENSAGEM_RETOMADA, type Dependencias } from "./sessoes.js";
+import { Sessao, ProjetoSessoes, MENSAGEM_RETOMADA, type Dependencias } from "./sessoes.js";
+import type { Motor, OpcoesTurno, Provedor, RespostaPermissao, ResultadoTurno } from "./motores/contrato.js";
 import { ambienteDoPerfil } from "./perfis.js";
-import type { Perfil, Projeto } from "./config.js";
+import { criarMotorClaude } from "./motores/claude.js";
+import type { EstadoProjetoSalvo, Perfil, Projeto } from "./config.js";
+import type { Cobranca } from "./tipos.js";
 
-const perfil: Perfil = { id: "pessoal", nome: "Pessoal", pasta: "C:\\perfis\\pessoal" };
-const projeto = (): Projeto => ({ id: "loja", nome: "Loja", pasta: tmpdir(), perfil: "pessoal", prioridade: 1 });
+const perfil: Perfil = { id: "pessoal", nome: "Pessoal", pasta: "C:\\perfis\\pessoal", provedor: "claude" };
+const projeto = (cobranca?: Cobranca): Projeto => ({
+  id: "loja",
+  nome: "Loja",
+  pasta: tmpdir(),
+  prioridade: 1,
+  agentes: [{ provedor: "claude", perfil: "pessoal", ...(cobranca && { cobranca }) }],
+});
+type QuerySdk = NonNullable<Parameters<typeof criarMotorClaude>[0]>;
+
+/** Agente Claude com a query do SDK injetada no motor (o Motor é o ponto de injeção). */
+const nova = (p: Projeto, pf: Perfil, salvo: EstadoProjetoSalvo = {}, { query, ...deps }: Dependencias & { query?: QuerySdk } = {}) =>
+  new Sessao(p, p.agentes[0], pf, criarMotorClaude(query), salvo, deps);
 
 /** query falsa: cada chamada emite as mensagens da vez e registra as opções recebidas. */
 function queryFalsa(rodadas: Partial<SDKMessage>[][]) {
@@ -18,7 +32,7 @@ function queryFalsa(rodadas: Partial<SDKMessage>[][]) {
     return (async function* () {
       for (const m of msgs) yield m as SDKMessage;
     })() as unknown as Query;
-  }) as NonNullable<Dependencias["query"]>;
+  }) as QuerySdk;
   return { query, chamadas };
 }
 
@@ -33,7 +47,7 @@ test("limite rejeitado pausa, agenda retomada e retoma na mesma conta", async ()
     [{ type: "result", subtype: "success", is_error: false, result: "Feito.", session_id: "s1" } as Partial<SDKMessage>],
   ]);
   const agendados: { fn: () => void; ms: number }[] = [];
-  const s = new Sessao(projeto(), perfil, {}, { query, agendar: (fn, ms) => (agendados.push({ fn, ms }), () => {}) });
+  const s = nova(projeto(), perfil, {}, { query, agendar: (fn, ms) => (agendados.push({ fn, ms }), () => {}) });
   const usos: [string, number][] = [];
   s.on("uso", (id: string, pct: number) => usos.push([id, pct]));
 
@@ -70,7 +84,7 @@ test("limite rejeitado com créditos extras liberados não pausa", async () => {
     ],
   ]);
   let agendou = false;
-  const s = new Sessao(projeto(), perfil, {}, { query, agendar: () => ((agendou = true), () => {}) });
+  const s = nova(projeto(), perfil, {}, { query, agendar: () => ((agendou = true), () => {}) });
   let uso = -1;
   s.on("uso", (_id: string, pct: number) => (uso = pct));
 
@@ -107,13 +121,13 @@ test("modo api põe só a chave do cofre no ambiente; assinatura nunca", async (
     const { query, chamadas } = queryFalsa([[], []]);
     const lidas: string[] = [];
     const lerChave = (id: string) => (lidas.push(id), "sk-ant-do-cofre");
-    const api = new Sessao({ ...projeto(), cobranca: "api" }, perfil, {}, { query, lerChave });
+    const api = nova(projeto("api"), perfil, {}, { query, lerChave });
     await api.enviar("oi");
     assert.equal(chamadas[0].options?.env?.ANTHROPIC_API_KEY, "sk-ant-do-cofre");
     assert.equal(chamadas[0].options?.env?.CLAUDE_CONFIG_DIR, perfil.pasta);
     assert.deepEqual(lidas, ["loja"]);
 
-    const assinatura = new Sessao(projeto(), perfil, {}, { query, lerChave });
+    const assinatura = nova(projeto(), perfil, {}, { query, lerChave });
     await assinatura.enviar("oi");
     assert.equal(chamadas[1].options?.env?.ANTHROPIC_API_KEY, undefined);
     assert.deepEqual(lidas, ["loja"], "nem lê o cofre em modo assinatura");
@@ -125,7 +139,7 @@ test("modo api põe só a chave do cofre no ambiente; assinatura nunca", async (
 
 test("modo api sem chave dá erro claro e não roda", async () => {
   const { query, chamadas } = queryFalsa([]);
-  const s = new Sessao({ ...projeto(), cobranca: "api" }, perfil, {}, { query, lerChave: () => undefined });
+  const s = nova(projeto("api"), perfil, {}, { query, lerChave: () => undefined });
   await s.enviar("oi");
   assert.equal(chamadas.length, 0);
   assert.equal(s.status, "erro");
@@ -135,7 +149,7 @@ test("modo api sem chave dá erro claro e não roda", async () => {
 
 test("modo api não alimenta o uso da conta", async () => {
   const { query } = queryFalsa([[limite({ status: "allowed", utilization: 0.9 })]]);
-  const s = new Sessao({ ...projeto(), cobranca: "api" }, perfil, {}, { query, lerChave: () => "sk-ant-x" });
+  const s = nova(projeto("api"), perfil, {}, { query, lerChave: () => "sk-ant-x" });
   let emitiu = false;
   s.on("uso", () => (emitiu = true));
   await s.enviar("oi");
@@ -145,7 +159,7 @@ test("modo api não alimenta o uso da conta", async () => {
 test("pausa por limite sobrevive ao reinício do servidor e retoma na mesma conta", async () => {
   const resetSeg = Math.floor(Date.now() / 1000) + 3600;
   const { query } = queryFalsa([[limite({ status: "rejected", resetsAt: resetSeg, utilization: 1 })]]);
-  const antes = new Sessao(projeto(), perfil, {}, { query, agendar: () => () => {} });
+  const antes = nova(projeto(), perfil, {}, { query, agendar: () => () => {} });
   const salvos: ReturnType<Sessao["estadoSalvo"]>[] = [];
   antes.on("persistir", () => salvos.push(antes.estadoSalvo()));
   await antes.enviar("faz o checkout");
@@ -156,7 +170,7 @@ test("pausa por limite sobrevive ao reinício do servidor e retoma na mesma cont
   // Servidor reiniciado: nova Sessao a partir do estado.json.
   const depois = queryFalsa([[{ type: "result", subtype: "success", is_error: false, result: "Feito.", session_id: "s1" } as Partial<SDKMessage>]]);
   const agendados: (() => void)[] = [];
-  const s = new Sessao(projeto(), perfil, salvo, { query: depois.query, agendar: (fn) => (agendados.push(fn), () => {}) });
+  const s = nova(projeto(), perfil, salvo, { query: depois.query, agendar: (fn) => (agendados.push(fn), () => {}) });
   assert.equal(s.status, "pausado_limite");
   assert.equal(s.pausadoAte, resetSeg * 1000);
   assert.equal(agendados.length, 1);
@@ -166,9 +180,203 @@ test("pausa por limite sobrevive ao reinício do servidor e retoma na mesma cont
   assert.equal(depois.chamadas[0].options?.env?.CLAUDE_CONFIG_DIR, perfil.pasta);
 
   // Parar durante a pausa apaga a pausa salva.
-  const p = new Sessao(projeto(), perfil, salvo, { query: depois.query, agendar: () => () => {} });
+  const p = nova(projeto(), perfil, salvo, { query: depois.query, agendar: () => () => {} });
   let ultimo = p.estadoSalvo();
   p.on("persistir", () => (ultimo = p.estadoSalvo()));
   p.parar();
   assert.equal(ultimo.pausa, undefined);
+});
+
+// ---------- Sessao genérica com Motor falso (igual para Claude, Codex e Antigravity) ----------
+
+const contaCodex: Perfil = { id: "codex-a", nome: "Codex A", pasta: tmpdir(), provedor: "codex" };
+const projetoCodex = (): Projeto => ({ id: "loja", nome: "Loja", pasta: tmpdir(), prioridade: 1, agentes: [{ provedor: "codex", perfil: "codex-a" }] });
+type Roteiro = (op: OpcoesTurno) => Promise<ResultadoTurno>;
+
+function motorFalso(provedor: Provedor = "codex", roteiro: Roteiro[] = []) {
+  const turnos: OpcoesTurno[] = [];
+  const m: Motor = {
+    provedor,
+    executarTurno: (op) => (turnos.push(op), (roteiro.shift() ?? (async () => ({ ok: true, resumo: "Feito." })))(op)),
+    arquivoLogin: () => undefined,
+    comandoLogin: () => ({ exe: "x", args: [], env: {} }),
+    pastaPadrao: (id) => id,
+  };
+  return { m, turnos };
+}
+
+test("motor falso: fila, permissão com sempre e conversa retomada no turno seguinte", async () => {
+  const respostas: RespostaPermissao[] = [];
+  const { m, turnos } = motorFalso("codex", [
+    async (op) => {
+      op.eventos.sessao("conversa-1");
+      op.eventos.ferramenta("shell", { command: "npm test" });
+      respostas.push(await op.eventos.pedirPermissao({ ferramenta: "shell", resumo: "npm test", podeSempre: true }, op.sinal));
+      op.eventos.texto("Testes passaram.");
+      return { ok: true, resumo: "Testes passaram." };
+    },
+  ]);
+  const p = projetoCodex();
+  const s = new Sessao(p, p.agentes[0], contaCodex, m);
+  const atencao: string[] = [];
+  s.on("atencao", (motivo: string) => atencao.push(motivo));
+  const turno = s.enviar("roda os testes");
+  await s.enviar("depois o lint");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(s.status, "aguardando_permissao");
+  assert.equal(s.atividade, "Quer rodar npm test");
+  assert.equal(s.filaAtual.length, 1, "a segunda mensagem espera na fila");
+  const [pedido] = s.resumo().permissoes;
+  assert.deepEqual({ ...pedido, id: "" }, { id: "", ferramenta: "shell", resumo: "npm test", podeSempre: true });
+  assert.equal(s.responderPermissao("nada", true), false);
+  assert.equal(s.responderPermissao(pedido.id, true, true), true);
+  await turno;
+  assert.deepEqual(respostas, [{ permitir: true, sempre: true }]);
+  assert.deepEqual(
+    turnos.map((t) => [t.texto, t.sessaoId, t.conta.id, t.pasta]),
+    [
+      ["roda os testes", undefined, "codex-a", tmpdir()],
+      ["depois o lint", "conversa-1", "codex-a", tmpdir()],
+    ],
+  );
+  assert.equal(s.status, "pronto");
+  assert.deepEqual(atencao, ["permissao", "pronto", "pronto"]);
+  assert.ok(s.log.some((e) => e.tipo === "ferramenta" && e.texto === "shell npm test"));
+  assert.equal(s.resumo().provedor, "codex");
+});
+
+test("motor falso: parar durante a permissão nega, aborta o turno e não segue a fila", async () => {
+  let sinal: AbortSignal | undefined;
+  const respostas: RespostaPermissao[] = [];
+  const { m, turnos } = motorFalso("antigravity", [
+    async (op) => {
+      sinal = op.sinal;
+      respostas.push(await op.eventos.pedirPermissao({ ferramenta: "write", resumo: "a.ts", podeSempre: false }, op.sinal));
+      return { ok: false, erro: "Interrompido." };
+    },
+  ]);
+  const conta: Perfil = { ...contaCodex, provedor: "antigravity" };
+  const p: Projeto = { ...projetoCodex(), agentes: [{ provedor: "antigravity", perfil: "codex-a" }] };
+  const s = new Sessao(p, p.agentes[0], conta, m);
+  const turno = s.enviar("um");
+  await s.enviar("dois");
+  await new Promise((r) => setImmediate(r));
+  s.parar();
+  await turno;
+  assert.equal(sinal?.aborted, true);
+  assert.deepEqual(respostas, [{ permitir: false }]);
+  assert.equal(s.status, "parado");
+  assert.equal(s.atividade, "Interrompido.");
+  assert.equal(turnos.length, 1);
+});
+
+test("motor falso: limite recusado pausa e retoma na MESMA conta; sem horário pausa até retomar à mão", async () => {
+  const renova = Date.now() + 3_600_000;
+  const { m, turnos } = motorFalso("codex", [
+    async (op) => {
+      op.eventos.limite({ recusado: true, usoPercentual: 100, renovaEm: renova });
+      return { ok: false, erro: "limite", limiteAtingido: true };
+    },
+  ]);
+  const agendados: (() => void)[] = [];
+  const p = projetoCodex();
+  const s = new Sessao(p, p.agentes[0], contaCodex, m, {}, { agendar: (fn) => (agendados.push(fn), () => {}) });
+  const usos: unknown[][] = [];
+  s.on("uso", (...a: unknown[]) => usos.push(a));
+  await s.enviar("faz o checkout");
+  assert.equal(s.status, "pausado_limite");
+  assert.equal(s.pausadoAte, renova);
+  assert.deepEqual(usos, [["codex-a", 100, renova]]);
+  assert.deepEqual(s.estadoSalvo().pausa, { ate: renova, fila: [MENSAGEM_RETOMADA] });
+  agendados[0]();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(turnos[1].texto, MENSAGEM_RETOMADA);
+  assert.equal(turnos[1].conta.id, "codex-a", "retoma na mesma conta");
+  assert.equal(s.perfil.id, "codex-a");
+
+  const semHora = motorFalso("codex", [async () => ({ ok: false, erro: "sem cota", limiteAtingido: true })]);
+  const t = new Sessao(p, p.agentes[0], contaCodex, semHora.m, {}, { agendar: () => () => {} });
+  await t.enviar("oi");
+  assert.equal(t.status, "pausado_limite");
+  assert.equal(t.atividade, "Limite atingido");
+  assert.equal(t.filaAtual[0], MENSAGEM_RETOMADA);
+});
+
+test("motor falso: cobrança api lê a chave do provedor do agente; erro do motor vira status erro", async () => {
+  const { m, turnos } = motorFalso("codex", [async () => ({ ok: false, erro: "Erro: falhou\nlinha final" })]);
+  const p: Projeto = { ...projetoCodex(), agentes: [{ provedor: "codex", perfil: "codex-a", cobranca: "api" }] };
+  const lidas: string[] = [];
+  const s = new Sessao(p, p.agentes[0], contaCodex, m, {}, { lerChave: (id, prov) => (lidas.push(`${id}:${prov}`), "sk-openai") });
+  await s.enviar("oi");
+  assert.deepEqual(lidas, ["loja:codex"]);
+  assert.equal(turnos[0].chaveApi, "sk-openai");
+  assert.equal(s.status, "erro");
+  assert.equal(s.atividade, "linha final");
+});
+
+test("projeto com dois agentes: estado por provedor, status mais urgente, permissões juntas e evento com o agente", async () => {
+  const contaClaude: Perfil = { ...perfil, pasta: tmpdir() };
+  const pedidos: Roteiro = async (op) => {
+    await op.eventos.pedirPermissao({ ferramenta: "shell", resumo: "ls", podeSempre: false }, op.sinal);
+    return { ok: true, resumo: "Listei." };
+  };
+  const claude = motorFalso("claude");
+  const codex = motorFalso("codex", [pedidos]);
+  const p: Projeto = {
+    id: "loja",
+    nome: "Loja",
+    pasta: tmpdir(),
+    prioridade: 1,
+    agentes: [
+      { provedor: "claude", perfil: "pessoal" },
+      { provedor: "codex", perfil: "codex-a", isolar: false },
+    ],
+  };
+  const salvos: Partial<Record<Provedor, EstadoProjetoSalvo>> = { claude: { sessionId: "c-claude" }, codex: { sessionId: "c-codex" } };
+  const ps = new ProjetoSessoes(p, {
+    perfil: (id) => [contaClaude, contaCodex].find((x) => x.id === id),
+    motor: (prov) => (prov === "claude" ? claude.m : codex.m),
+    salvo: (prov) => salvos[prov],
+  });
+  const persistidos: string[] = [];
+  ps.on("persistir", (a: InstanceType<typeof Sessao>) => persistidos.push(a.provedor));
+  assert.deepEqual(
+    ps.resumo().agentes.map((a) => [a.provedor, a.sessionId]),
+    [
+      ["claude", "c-claude"],
+      ["codex", "c-codex"],
+    ],
+  );
+  assert.equal(ps.resumo().sessionId, "c-claude", "campos antigos vêm do principal");
+
+  const turno = ps.enviar("lista", "codex");
+  await new Promise((r) => setImmediate(r));
+  const r = ps.resumo();
+  assert.equal(r.status, "aguardando_permissao");
+  assert.equal(r.permissoes.length, 1);
+  assert.equal(r.atividade, "Codex: Quer rodar ls");
+  assert.ok(persistidos.includes("codex"));
+  assert.equal(ps.responderPermissao(r.permissoes[0].id, true), true, "o id do pedido acha o agente");
+  await turno;
+  assert.equal(codex.turnos[0].sessaoId, "c-codex");
+  assert.equal(claude.turnos.length, 0);
+  assert.equal(ps.agente("codex")!.status, "pronto");
+  assert.equal(ps.principal.status, "parado");
+  assert.equal(ps.resumo().status, "pronto");
+  assert.equal(ps.agente("codex")!.estadoSalvo().sessionId, "c-codex");
+});
+
+test("motor sem copiarConversa: troca manual de conta começa conversa nova e registra; provedor diferente é recusado", () => {
+  const { m } = motorFalso("antigravity");
+  assert.equal(m.copiarConversa, undefined);
+  const a: Perfil = { id: "agy-a", nome: "Agy A", pasta: tmpdir(), provedor: "antigravity" };
+  const b: Perfil = { id: "agy-b", nome: "Agy B", pasta: tmpdir(), provedor: "antigravity" };
+  const p: Projeto = { ...projetoCodex(), agentes: [{ provedor: "antigravity", perfil: "agy-a" }] };
+  const s = new Sessao(p, p.agentes[0], a, m, { sessionId: "conversa-velha" });
+  assert.throws(() => s.trocarPerfil(contaCodex), /é do Codex; este agente é do Antigravity/);
+  s.trocarPerfil(b);
+  assert.equal(s.sessionId, undefined);
+  assert.equal(s.perfil.id, "agy-b");
+  assert.equal(p.agentes[0].perfil, "agy-b");
+  assert.ok(s.log.some((e) => e.tipo === "sistema" && e.texto.includes("inicia uma conversa nova")));
 });

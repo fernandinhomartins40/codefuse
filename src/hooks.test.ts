@@ -1,12 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Sessao } from "./sessoes.js";
+import { ProjetoSessoes } from "./sessoes.js";
 import { lerHook, sessaoDoHook, type HookRecebido } from "./hooks.js";
+import { motorClaude } from "./motores/claude.js";
 import type { Perfil } from "./config.js";
 
-const perfil: Perfil = { id: "pessoal", nome: "Pessoal", pasta: "C:\\perfis\\pessoal" };
+const perfil: Perfil = { id: "pessoal", nome: "Pessoal", pasta: "C:\\perfis\\pessoal", provedor: "claude" };
 const nova = (id: string, pasta: string, sessionId?: string) =>
-  new Sessao({ id, nome: id, pasta, perfil: "pessoal", prioridade: 1 }, perfil, { sessionId }, { lerChave: () => undefined });
+  new ProjetoSessoes(
+    { id, nome: id, pasta, prioridade: 1, agentes: [{ provedor: "claude", perfil: "pessoal" }] },
+    { perfil: () => perfil, motor: () => motorClaude, salvo: () => ({ sessionId }), sessao: { lerChave: () => undefined } },
+  );
 
 test("lerHook valida o corpo", () => {
   assert.equal(typeof lerHook(null), "string");
@@ -36,5 +40,5 @@ test("marcarExterna mostra no projeto e avisa", () => {
   loja.marcarExterna("Notification", "Claude precisa da sua permissão");
   assert.deepEqual(avisos, ["externa:loja terminou no VS Code", "externa:Claude precisa da sua permissão"]);
   assert.equal(loja.resumo().externa?.evento, "Notification");
-  assert.equal(loja.status, "parado", "não mexe no estado da sessão do painel");
+  assert.equal(loja.principal.status, "parado", "não mexe no estado da sessão do painel");
 });

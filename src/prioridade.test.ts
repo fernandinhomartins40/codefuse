@@ -2,13 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import type { Query, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { Sessao, type Dependencias } from "./sessoes.js";
+import { Sessao } from "./sessoes.js";
+import { criarMotorClaude } from "./motores/claude.js";
 import { reavaliarEspera } from "./prioridade.js";
 import type { Perfil } from "./config.js";
 import type { Cobranca } from "./tipos.js";
 
-const pessoal: Perfil = { id: "pessoal", nome: "Pessoal", pasta: "C:\\perfis\\pessoal" };
-const empresa: Perfil = { id: "empresa", nome: "Empresa", pasta: "C:\\perfis\\empresa" };
+const pessoal: Perfil = { id: "pessoal", nome: "Pessoal", pasta: "C:\\perfis\\pessoal", provedor: "claude" };
+const empresa: Perfil = { id: "empresa", nome: "Empresa", pasta: "C:\\perfis\\empresa", provedor: "claude" };
 
 function montar(id: string, prioridade: number, perfil: Perfil, cobranca: Cobranca = "assinatura") {
   const prompts: string[] = [];
@@ -17,9 +18,9 @@ function montar(id: string, prioridade: number, perfil: Perfil, cobranca: Cobran
     return (async function* () {
       yield { type: "result", subtype: "success", is_error: false, result: "Feito.", session_id: id } as SDKMessage;
     })() as unknown as Query;
-  }) as NonNullable<Dependencias["query"]>;
-  const projeto = { id, nome: id, pasta: tmpdir(), perfil: perfil.id, prioridade, cobranca };
-  const s = new Sessao(projeto, perfil, {}, { query, lerChave: () => "sk-ant-teste" });
+  }) as NonNullable<Parameters<typeof criarMotorClaude>[0]>;
+  const projeto = { id, nome: id, pasta: tmpdir(), prioridade, agentes: [{ provedor: "claude" as const, perfil: perfil.id, cobranca }] };
+  const s = new Sessao(projeto, projeto.agentes[0], perfil, criarMotorClaude(query), {}, { lerChave: () => "sk-ant-teste" });
   return { s, prompts };
 }
 
@@ -57,7 +58,7 @@ test("acima de 80% só a prioridade mais alta da conta roda; abaixo de 80% liber
   await tick();
   assert.deepEqual(b.prompts, ["oi", "mais uma"]);
   assert.equal(b.s.status, "pronto");
-  for (const s of todas) assert.equal(s.perfil.id, s.projeto.perfil, "perfil nunca muda");
+  for (const s of todas) assert.equal(s.perfil.id, s.agente.perfil, "perfil nunca muda");
   assert.equal(b.s.perfil.id, "pessoal");
 });
 
@@ -84,7 +85,7 @@ test("rodar mesmo assim libera até o uso cair e subir de novo", async () => {
   await b.s.enviar("um");
   assert.equal(b.s.status, "em_espera");
 
-  liberados.add("b");
+  liberados.add("b:claude"); // por agente: <projeto>:<provedor>
   reavaliarEspera(todas, uso, liberados);
   await tick();
   assert.deepEqual(b.prompts, ["um"]);

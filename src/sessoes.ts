@@ -1,34 +1,28 @@
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import {
-  query as queryDoSdk,
-  type SDKMessage,
-  type PermissionResult,
-  type PermissionUpdate,
-  type SDKRateLimitInfo,
-} from "@anthropic-ai/claude-agent-sdk";
-import type { EstadoProjetoSalvo, Perfil, Projeto } from "./config.js";
-import type { EntradaLog, ProjetoResumo, Status } from "./tipos.js";
-import { ambienteDoPerfil, copiarHistoricoDaSessao } from "./perfis.js";
+import type { AgenteProjeto, EstadoProjetoSalvo, Perfil, Projeto } from "./config.js";
+import type { AgenteResumo, EntradaLog, ProjetoResumo, Status } from "./tipos.js";
+import { NOME_PROVEDOR, type InfoLimite, type Motor, type Provedor, type RespostaPermissao } from "./motores/contrato.js";
 import { lerChave as lerChaveDoCofre } from "./chaves.js";
+import { criarCopia } from "./worktree.js";
 
 interface PermissaoPendente {
   id: string;
   ferramenta: string;
   resumo: string;
-  suggestions?: PermissionUpdate[];
-  resolver: (r: PermissionResult) => void;
+  podeSempre: boolean;
+  resolver: (r: RespostaPermissao) => void;
 }
 
 /** Agenda fn depois de ms e devolve a função que cancela. Injetável para teste. */
 export type Agendar = (fn: () => void, ms: number) => () => void;
 
 export interface Dependencias {
-  query?: typeof queryDoSdk;
   agendar?: Agendar;
-  lerChave?: (projetoId: string) => string | undefined; // RF-16; nos testes, sem tocar no cofre real
+  lerChave?: (projetoId: string, provedor: Provedor) => string | undefined; // RF-16; nos testes, sem tocar no cofre real
+  antesDoTurno?: (s: Sessao) => Promise<void>; // o projeto decide a pasta (cópia isolada) antes de cada turno
 }
 
 const agendarPadrao: Agendar = (fn, ms) => {
@@ -40,9 +34,10 @@ const MAX_LOG = 80;
 export const MENSAGEM_RETOMADA = "Continue de onde parou.";
 
 /**
+ * Um agente (Claude, Codex ou Antigravity) de um projeto. Igual para os três: o motor só executa o turno.
  * Eventos:
  * - "mudou" ()                                  qualquer mudança visível no resumo
- * - "persistir" ()                              sessionId ou log mudaram (RF-08)
+ * - "persistir" ()                              sessionId, log ou cópia isolada mudaram (RF-08)
  * - "atencao" (motivo, texto)                   MotivoAtencao
  * - "uso" (perfilId, percentual, renovaEm?)     uso da conta em modo assinatura; exibição e espera do RF-17, nunca escolha de conta
  */
@@ -55,25 +50,33 @@ export class Sessao extends EventEmitter {
   atualizadoEm = Date.now();
   pausadoAte?: number;
   temChave = false; // definido pelo servidor; a chave em si nunca fica aqui
-  externa?: ProjetoResumo["externa"];
+  copia?: string; // pasta da cópia isolada (git worktree), quando houver
   private espera?: string; // RF-17: motivo da espera, definido pelo servidor
   private fila: string[] = [];
   private permissoes = new Map<string, PermissaoPendente>();
   private abort?: AbortController;
   private cancelarTimer?: () => void;
   private limiteAtingidoNesteTurno = false;
-  private consultar: typeof queryDoSdk;
   private agendar: Agendar;
-  private lerChave: (projetoId: string) => string | undefined;
+  private lerChave: (projetoId: string, provedor: Provedor) => string | undefined;
+  private antesDoTurno?: (s: Sessao) => Promise<void>;
 
-  constructor(public projeto: Projeto, public perfil: Perfil, salvo: EstadoProjetoSalvo = {}, deps: Dependencias = {}) {
+  constructor(
+    public projeto: Projeto,
+    public agente: AgenteProjeto,
+    public perfil: Perfil,
+    public motor: Motor,
+    salvo: EstadoProjetoSalvo = {},
+    deps: Dependencias = {},
+  ) {
     super();
     this.sessionId = salvo.sessionId;
     this.log = salvo.log ?? [];
+    this.copia = typeof salvo.copia === "string" && existsSync(salvo.copia) ? salvo.copia : undefined;
     this.ultimoResumo = [...this.log].reverse().find((e) => e.tipo === "claude")?.texto.slice(0, 600) ?? "";
-    this.consultar = deps.query ?? queryDoSdk;
     this.agendar = deps.agendar ?? agendarPadrao;
     this.lerChave = deps.lerChave ?? lerChaveDoCofre;
+    this.antesDoTurno = deps.antesDoTurno;
     const pausa = salvo.pausa;
     if (pausa && typeof pausa.ate === "number" && Array.isArray(pausa.fila)) {
       // Servidor reiniciado durante a pausa por limite: volta a pausar e retoma na mesma conta.
@@ -83,10 +86,29 @@ export class Sessao extends EventEmitter {
     }
   }
 
+  get provedor(): Provedor {
+    return this.agente.provedor;
+  }
+
+  /** Chave única do agente: "<projeto>:<provedor>". */
+  get id(): string {
+    return `${this.projeto.id}:${this.provedor}`;
+  }
+
+  /** Onde o agente trabalha: a cópia isolada ou a pasta do projeto. */
+  get pastaEfetiva(): string {
+    return this.copia ?? this.projeto.pasta;
+  }
+
+  /** "Loja" com um agente; "Loja (Codex)" quando o projeto tem mais de um. */
+  get nome(): string {
+    return this.projeto.agentes.length > 1 ? `${this.projeto.nome} (${NOME_PROVEDOR[this.provedor]})` : this.projeto.nome;
+  }
+
   /** O que vai para data/estado.json (RF-08). */
   estadoSalvo(): EstadoProjetoSalvo {
     const pausa = this.status === "pausado_limite" && this.pausadoAte ? { ate: this.pausadoAte, fila: [...this.fila] } : undefined;
-    return { sessionId: this.sessionId, log: this.log.slice(-30), pausa };
+    return { sessionId: this.sessionId, log: this.log.slice(-30), pausa, copia: this.copia };
   }
 
   get filaAtual(): readonly string[] {
@@ -94,38 +116,35 @@ export class Sessao extends EventEmitter {
   }
 
   get cobranca() {
-    return this.projeto.cobranca === "api" ? "api" : "assinatura";
+    return this.agente.cobranca === "api" ? "api" : "assinatura";
   }
 
   get ocupado(): boolean {
     return this.status === "trabalhando" || this.status === "aguardando_permissao";
   }
 
-  resumo(): ProjetoResumo {
+  resumo(): AgenteResumo {
     return {
-      id: this.projeto.id,
-      nome: this.projeto.nome,
-      pasta: this.projeto.pasta,
-      prioridade: this.projeto.prioridade,
+      provedor: this.provedor,
       perfil: this.perfil.id,
       status: this.status,
-      sessionId: this.sessionId,
       atividade: this.atividade,
       ultimoResumo: this.ultimoResumo,
       atualizadoEm: this.atualizadoEm,
-      pausadoAte: this.pausadoAte,
-      filaPendente: this.fila.length,
-      permissoes: [...this.permissoes.values()].map(({ id, ferramenta, resumo, suggestions }) => ({
-        id,
-        ferramenta,
-        resumo,
-        podeSempre: (suggestions?.length ?? 0) > 0,
-      })),
+      permissoes: [...this.permissoes.values()].map(({ id, ferramenta, resumo, podeSempre }) => ({ id, ferramenta, resumo, podeSempre })),
       log: this.log.slice(-30),
+      filaPendente: this.fila.length,
+      pausadoAte: this.pausadoAte,
+      sessionId: this.sessionId,
       cobranca: this.cobranca,
       temChave: this.temChave,
-      externa: this.externa,
+      pasta: this.pastaEfetiva,
+      isolado: this.copia !== undefined,
     };
+  }
+
+  temPermissao(id: string): boolean {
+    return this.permissoes.has(id);
   }
 
   /** Põe a mensagem na fila (RF-07). Devolve a promessa do turno iniciado, se houver. */
@@ -142,9 +161,7 @@ export class Sessao extends EventEmitter {
     const p = this.permissoes.get(id);
     if (!p) return false;
     this.permissoes.delete(id);
-    if (!permitir) p.resolver({ behavior: "deny", message: "Negado pelo usuário no painel." });
-    else if (sempre && p.suggestions?.length) p.resolver({ behavior: "allow", updatedPermissions: p.suggestions });
-    else p.resolver({ behavior: "allow" });
+    p.resolver({ permitir, sempre: permitir && sempre && p.podeSempre });
     this.registrar("sistema", `${permitir ? (sempre ? "Sempre permitido" : "Permitido") : "Negado"}: ${p.ferramenta}`);
     this.depoisDePermissao();
     return true;
@@ -153,7 +170,8 @@ export class Sessao extends EventEmitter {
   parar(): void {
     this.fila = [];
     this.abort?.abort();
-    for (const p of this.permissoes.values()) p.resolver({ behavior: "deny", message: "Sessão interrompida.", interrupt: true });
+    // O sinal já está abortado: o motor responde "interrompido" ao provedor.
+    for (const p of this.permissoes.values()) p.resolver({ permitir: false });
     this.permissoes.clear();
     if (this.status === "pausado_limite" || this.status === "em_espera") {
       this.cancelarRetomada();
@@ -161,7 +179,7 @@ export class Sessao extends EventEmitter {
     } else this.mudou();
   }
 
-  /** Esquece o ID da conversa. Só com o projeto parado. */
+  /** Esquece o ID da conversa. Só com o agente parado. */
   novaConversa(): void {
     if (this.ocupado) throw new Error("Pare o projeto antes.");
     this.cancelarRetomada();
@@ -171,12 +189,15 @@ export class Sessao extends EventEmitter {
     this.definirStatus("parado", "");
   }
 
-  /** Troca manual de conta (RF-10). Só com o projeto parado. */
+  /** Troca manual de conta (RF-10), só entre contas do mesmo provedor. Só com o agente parado. */
   trocarPerfil(novo: Perfil): void {
+    if (novo.provedor !== this.provedor) {
+      throw new Error(`A conta ${novo.nome} é do ${NOME_PROVEDOR[novo.provedor]}; este agente é do ${NOME_PROVEDOR[this.provedor]}.`);
+    }
     if (this.ocupado) throw new Error("Pare o projeto antes de trocar a conta.");
     if (novo.id === this.perfil.id) return;
     if (this.sessionId) {
-      const copiou = copiarHistoricoDaSessao(this.sessionId, this.perfil, novo);
+      const copiou = this.perfil.pasta ? (this.motor.copiarConversa?.(this.sessionId, this.perfil, novo) ?? false) : false;
       if (!copiou) {
         this.registrar("sistema", "Histórico não encontrado na conta anterior. A próxima mensagem inicia uma conversa nova.");
         this.sessionId = undefined;
@@ -185,7 +206,7 @@ export class Sessao extends EventEmitter {
     this.cancelarRetomada();
     this.registrar("sistema", `Conta alterada: ${this.perfil.nome} para ${novo.nome}.`);
     this.perfil = novo;
-    this.projeto.perfil = novo.id;
+    this.agente.perfil = novo.id;
     if (this.status === "pausado_limite") this.definirStatus("parado", "");
     else this.mudou();
   }
@@ -204,13 +225,6 @@ export class Sessao extends EventEmitter {
     void this.processarFila();
   }
 
-  /** RF-15: hook de uma sessão deste projeto aberta fora do painel (VS Code). */
-  marcarExterna(evento: "Stop" | "Notification", mensagem: string): void {
-    this.externa = { evento, mensagem: mensagem.slice(0, 600), quando: Date.now() };
-    this.emit("atencao", "externa", evento === "Stop" ? `${this.projeto.nome} terminou no VS Code` : mensagem.slice(0, 200));
-    this.mudou();
-  }
-
   private async processarFila(): Promise<void> {
     if (this.fila.length === 0) return;
     if (this.espera) {
@@ -222,109 +236,90 @@ export class Sessao extends EventEmitter {
     this.definirStatus("trabalhando", "Pensando");
     const abort = (this.abort = new AbortController());
 
-    if (!existsSync(this.projeto.pasta)) {
+    if (this.antesDoTurno) {
+      await this.antesDoTurno(this).catch((e: Error) => this.registrar("sistema", e.message));
+      if (abort.signal.aborted) {
+        this.registrar("sistema", "Interrompido.");
+        return this.definirStatus("parado", "Interrompido.");
+      }
+    }
+
+    const falha = (erro: string) => {
       this.fila.unshift(texto);
-      const erro = `A pasta do projeto não existe: ${this.projeto.pasta}. Corrija a pasta no projeto.`;
       this.registrar("sistema", erro);
       this.definirStatus("erro", erro);
-      return;
-    }
+    };
+    if (!this.perfil.pasta) return falha(`A conta ${this.agente.perfil} não existe mais. Escolha a conta do agente.`);
+    if (!existsSync(this.pastaEfetiva)) return falha(`A pasta do projeto não existe: ${this.pastaEfetiva}. Corrija a pasta no projeto.`);
 
     let chaveApi: string | undefined;
     if (this.cobranca === "api") {
-      chaveApi = this.lerChave(this.projeto.id);
-      if (!chaveApi) {
-        this.fila.unshift(texto);
-        const erro = "Modo API sem chave. Cadastre a chave em Cobrança, no menu do projeto.";
-        this.registrar("sistema", erro);
-        this.definirStatus("erro", erro);
-        return;
-      }
+      chaveApi = this.lerChave(this.projeto.id, this.provedor);
+      if (!chaveApi) return falha("Modo API sem chave. Cadastre a chave em Cobrança, no menu do projeto.");
     }
 
+    let r;
     try {
-      const conversa = this.consultar({
-        prompt: texto,
-        options: {
-          cwd: this.projeto.pasta,
-          resume: this.sessionId,
-          env: ambienteDoPerfil(this.perfil, chaveApi),
-          abortController: abort,
-          permissionMode: "acceptEdits", // sem isto o SDK usa 'auto' (RF-09)
-          settingSources: ["user", "project", "local"],
-          // Opcional: usar o Claude Code instalado na máquina em vez do binário do SDK.
-          pathToClaudeCodeExecutable: process.env.CLAUDE_EXECUTAVEL || undefined,
-          canUseTool: (ferramenta, entrada, { signal, suggestions }) => this.pedirPermissao(ferramenta, entrada, signal, suggestions),
+      r = await this.motor.executarTurno({
+        texto,
+        pasta: this.pastaEfetiva,
+        sessaoId: this.sessionId,
+        conta: this.perfil,
+        chaveApi,
+        sinal: abort.signal,
+        eventos: {
+          sessao: (id) => {
+            if (id && id !== this.sessionId) {
+              this.sessionId = id;
+              this.emit("persistir");
+            }
+          },
+          texto: (t) => {
+            if (t.trim()) this.registrar("claude", t);
+          },
+          ferramenta: (nome, entrada) => {
+            this.registrar("ferramenta", `${nome} ${resumirEntrada(entrada)}`);
+            if (this.status === "trabalhando") this.atividade = descreverFerramenta(nome, entrada);
+          },
+          pedirPermissao: (p, sinal) => this.pedirPermissao(p.ferramenta, p.resumo, p.podeSempre, sinal),
+          limite: (info) => this.tratarLimite(info),
         },
       });
-      for await (const msg of conversa) this.tratarMensagem(msg);
     } catch (erro) {
-      if (abort.signal.aborted) {
-        this.registrar("sistema", "Interrompido.");
-        this.definirStatus("parado", "Interrompido.");
-      } else if (!this.limiteAtingidoNesteTurno) {
-        const texto = `Erro: ${(erro as Error)?.message ?? String(erro)}`;
-        this.registrar("sistema", texto);
-        this.definirStatus("erro", ultimaLinha(texto));
-      }
+      r = { ok: false, erro: `Erro: ${(erro as Error)?.message ?? String(erro)}` }; // o motor não deveria lançar
+    }
+
+    if (abort.signal.aborted) {
+      this.registrar("sistema", "Interrompido.");
+      this.definirStatus("parado", "Interrompido.");
+    } else if (r.limiteAtingido && !this.limiteAtingidoNesteTurno) {
+      this.pausarPorLimite(undefined); // o motor viu o limite sem evento com horário
+    } else if (r.ok) {
+      if (r.resumo !== undefined) this.ultimoResumo = r.resumo.slice(0, 600);
+    } else if (!this.limiteAtingidoNesteTurno) {
+      const texto = r.erro || "O turno terminou com erro.";
+      this.registrar("sistema", texto);
+      this.definirStatus("erro", ultimaLinha(texto));
     }
 
     if (this.ocupado) this.definirStatus("pronto", primeiraLinha(this.ultimoResumo) || "Pronto");
     if (this.status !== "pausado_limite" && this.status !== "erro" && this.fila.length > 0) return this.processarFila();
   }
 
-  private tratarMensagem(msg: SDKMessage): void {
-    if ("session_id" in msg && msg.session_id && msg.session_id !== this.sessionId) {
-      this.sessionId = msg.session_id;
-      this.emit("persistir");
-    }
-
-    switch (msg.type) {
-      case "assistant":
-        for (const bloco of msg.message.content) {
-          if (bloco.type === "text" && bloco.text.trim()) this.registrar("claude", bloco.text);
-          if (bloco.type === "tool_use") {
-            this.registrar("ferramenta", `${bloco.name} ${resumirEntrada(bloco.input)}`);
-            if (this.status === "trabalhando") this.atividade = descreverFerramenta(bloco.name, bloco.input);
-          }
-        }
-        break;
-
-      case "rate_limit_event":
-        this.tratarLimite(msg.rate_limit_info);
-        break;
-
-      case "result":
-        if (msg.subtype === "success" && !msg.is_error) {
-          this.ultimoResumo = msg.result.slice(0, 600);
-        } else if (!this.limiteAtingidoNesteTurno) {
-          const detalhe = msg.subtype === "success" ? msg.result : msg.errors?.join("\n") || msg.subtype;
-          const texto = `O turno terminou com erro: ${detalhe}`;
-          this.registrar("sistema", texto);
-          this.definirStatus("erro", ultimaLinha(texto));
-        }
-        break;
-    }
-  }
-
-  /** RF-11: uso em % para exibição; pausa só quando a conta recusa e não há créditos extras liberados. */
-  private tratarLimite(info: SDKRateLimitInfo): void {
+  /** RF-11: uso em % para exibição; pausa só quando a conta recusa (o motor já descontou o excedente liberado). */
+  private tratarLimite(info: InfoLimite): void {
     // Em modo api o evento fala do limite da chave, não da conta: fica fora do indicador e do RF-17.
-    if (typeof info.utilization === "number" && this.cobranca === "assinatura") {
-      const percentual = Math.round(info.utilization <= 1 ? info.utilization * 100 : info.utilization);
-      const renovaEm = info.resetsAt ? (info.resetsAt < 1e12 ? info.resetsAt * 1000 : info.resetsAt) : undefined;
-      this.emit("uso", this.perfil.id, percentual, renovaEm);
+    if (typeof info.usoPercentual === "number" && this.cobranca === "assinatura") {
+      this.emit("uso", this.perfil.id, info.usoPercentual, info.renovaEm);
     }
-    const creditosExtras = info.overageStatus === "allowed" || info.overageStatus === "allowed_warning";
-    if (info.status === "rejected" && !creditosExtras) this.pausarPorLimite(info.resetsAt);
+    if (info.recusado) this.pausarPorLimite(info.renovaEm);
     else this.mudou();
   }
 
   /** RF-12: limite da conta atual atingido. Pausa e agenda a retomada na MESMA conta. */
-  private pausarPorLimite(resetsAt?: number): void {
+  private pausarPorLimite(ms?: number): void {
     this.limiteAtingidoNesteTurno = true;
     this.cancelarRetomada();
-    const ms = resetsAt ? (resetsAt < 1e12 ? resetsAt * 1000 : resetsAt) : undefined;
     this.pausadoAte = ms;
     this.fila.unshift(MENSAGEM_RETOMADA);
     if (ms) {
@@ -357,25 +352,22 @@ export class Sessao extends EventEmitter {
     if (pausado) this.emit("persistir"); // a pausa salva não pode voltar depois de parar ou trocar a conta
   }
 
-  private pedirPermissao(
-    ferramenta: string,
-    entrada: Record<string, unknown>,
-    signal: AbortSignal,
-    suggestions?: PermissionUpdate[],
-  ): Promise<PermissionResult> {
+  private pedirPermissao(ferramenta: string, resumo: string, podeSempre: boolean, signal: AbortSignal): Promise<RespostaPermissao> {
     return new Promise((resolver) => {
       const id = randomUUID();
-      const resumo = resumirEntrada(entrada);
-      this.permissoes.set(id, { id, ferramenta, resumo, suggestions, resolver });
+      this.permissoes.set(id, { id, ferramenta, resumo, podeSempre, resolver });
       signal.addEventListener(
         "abort",
         () => {
-          if (this.permissoes.delete(id)) this.depoisDePermissao();
+          // O sinal pode ser o do próprio turno (parar): o pedido precisa ser resolvido, senão o motor espera para sempre.
+          if (!this.permissoes.delete(id)) return;
+          resolver({ permitir: false });
+          this.depoisDePermissao();
         },
         { once: true },
       );
       this.definirStatus("aguardando_permissao", `Quer rodar ${resumo}`);
-      this.emit("atencao", "permissao", `${this.projeto.nome} pede permissão para usar ${ferramenta}`);
+      this.emit("atencao", "permissao", `${this.nome} pede permissão para usar ${ferramenta}`);
     });
   }
 
@@ -386,7 +378,7 @@ export class Sessao extends EventEmitter {
     else this.mudou();
   }
 
-  private registrar(tipo: EntradaLog["tipo"], texto: string): void {
+  registrar(tipo: EntradaLog["tipo"], texto: string): void {
     this.log.push({ tipo, texto: texto.slice(0, 2000), quando: Date.now() });
     if (this.log.length > MAX_LOG) this.log.splice(0, this.log.length - MAX_LOG);
     this.emit("persistir");
@@ -399,15 +391,184 @@ export class Sessao extends EventEmitter {
     if (s !== anterior) {
       this.status = s;
       this.atualizadoEm = Date.now();
-      if (s === "pronto") this.emit("atencao", "pronto", `${this.projeto.nome} terminou`);
-      if (s === "erro") this.emit("atencao", "erro", `${this.projeto.nome} encontrou um erro`);
-      if (s === "em_espera") this.emit("atencao", "espera", `${this.projeto.nome} em espera. ${atividade.replace(/^Em espera: c/, "C")}`);
+      if (s === "pronto") this.emit("atencao", "pronto", `${this.nome} terminou`);
+      if (s === "erro") this.emit("atencao", "erro", `${this.nome} encontrou um erro`);
+      if (s === "em_espera") this.emit("atencao", "espera", `${this.nome} em espera. ${atividade.replace(/^Em espera: c/, "C")}`);
     }
     this.mudou();
   }
 
   private mudou(): void {
     this.emit("mudou");
+  }
+}
+
+/** Do mais urgente para o menos: o status geral do projeto é o primeiro que algum agente tiver. */
+const URGENCIA: Status[] = ["aguardando_permissao", "erro", "pausado_limite", "em_espera", "trabalhando", "pronto", "parado"];
+
+const mesmaPasta = (a: string, b: string) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
+
+export interface DepsProjeto {
+  perfil(id: string): Perfil | undefined;
+  motor(provedor: Provedor): Motor | undefined;
+  salvo?(provedor: Provedor): EstadoProjetoSalvo | undefined;
+  sessao?: Omit<Dependencias, "antesDoTurno">; // agendar e lerChave, nos testes
+}
+
+/** Motor que só explica por que o agente não roda (motor ausente nesta versão). */
+function motorIndisponivel(provedor: Provedor): Motor {
+  const erro = `O ${NOME_PROVEDOR[provedor]} não está disponível nesta versão do codefuse.`;
+  return {
+    provedor,
+    executarTurno: async () => ({ ok: false, erro }),
+    arquivoLogin: () => undefined,
+    comandoLogin: () => {
+      throw new Error(erro);
+    },
+    pastaPadrao: (id) => id,
+  };
+}
+
+/**
+ * Um projeto e seus agentes (um por provedor). Repassa os eventos dos agentes:
+ * - "mudou" ()
+ * - "persistir" (sessao)
+ * - "atencao" (motivo, texto, provedor)
+ * - "uso" (perfilId, percentual, renovaEm?)
+ * - "agente" (sessao)                           agente novo adicionado
+ */
+export class ProjetoSessoes extends EventEmitter {
+  agentes: Sessao[] = [];
+  externa?: ProjetoResumo["externa"];
+
+  constructor(public projeto: Projeto, private d: DepsProjeto) {
+    super();
+    for (const a of projeto.agentes) this.abrir(a);
+  }
+
+  private abrir(agente: AgenteProjeto): Sessao {
+    // Conta sumida não é trocada por outra: o agente fica parado até o usuário escolher.
+    const perfil = this.d.perfil(agente.perfil) ?? { id: agente.perfil, nome: agente.perfil, pasta: "", provedor: agente.provedor };
+    const motor = this.d.motor(agente.provedor) ?? motorIndisponivel(agente.provedor);
+    const s = new Sessao(this.projeto, agente, perfil, motor, this.d.salvo?.(agente.provedor) ?? {}, {
+      ...this.d.sessao,
+      antesDoTurno: (x) => this.antesDoTurno(x),
+    });
+    s.on("mudou", () => this.emit("mudou"));
+    s.on("persistir", () => this.emit("persistir", s));
+    s.on("atencao", (motivo: string, texto: string) => this.emit("atencao", motivo, texto, s.provedor));
+    s.on("uso", (...a: unknown[]) => this.emit("uso", ...a));
+    this.agentes.push(s);
+    return s;
+  }
+
+  get principal(): Sessao {
+    return this.agentes[0];
+  }
+
+  /** Sem provedor: o principal. */
+  agente(provedor?: Provedor): Sessao | undefined {
+    return provedor ? this.agentes.find((s) => s.provedor === provedor) : this.principal;
+  }
+
+  get ocupado(): boolean {
+    return this.agentes.some((s) => s.ocupado);
+  }
+
+  /** Inclui no projeto (e no projeto.agentes) um agente novo. Quem chama valida conta e provedor. */
+  adicionar(agente: AgenteProjeto): Sessao {
+    if (!this.projeto.agentes.includes(agente)) this.projeto.agentes.push(agente);
+    const s = this.abrir(agente);
+    this.emit("agente", s);
+    this.emit("mudou");
+    return s;
+  }
+
+  remover(provedor: Provedor): void {
+    const s = this.agente(provedor);
+    if (!s) return;
+    s.removeAllListeners();
+    s.parar(); // cancela a retomada agendada de uma pausa
+    this.agentes.splice(this.agentes.indexOf(s), 1);
+    this.projeto.agentes.splice(this.projeto.agentes.indexOf(s.agente), 1);
+    this.emit("mudou");
+  }
+
+  enviar(texto: string, provedor?: Provedor): Promise<void> {
+    const s = this.agente(provedor);
+    if (!s) throw new Error("Agente não encontrado.");
+    return s.enviar(texto);
+  }
+
+  /** O id do pedido é único: acha o agente dono. */
+  responderPermissao(id: string, permitir: boolean, sempre = false): boolean {
+    return this.agentes.find((s) => s.temPermissao(id))?.responderPermissao(id, permitir, sempre) ?? false;
+  }
+
+  /** Sem provedor: para todos os agentes. */
+  parar(provedor?: Provedor): void {
+    for (const s of provedor ? this.agentes.filter((x) => x.provedor === provedor) : this.agentes) s.parar();
+  }
+
+  /** RF-15: hook de uma sessão deste projeto aberta fora do painel (VS Code). */
+  marcarExterna(evento: "Stop" | "Notification", mensagem: string): void {
+    this.externa = { evento, mensagem: mensagem.slice(0, 600), quando: Date.now() };
+    this.emit("atencao", "externa", evento === "Stop" ? `${this.projeto.nome} terminou no VS Code` : mensagem.slice(0, 200));
+    this.emit("mudou");
+  }
+
+  /**
+   * IAs em paralelo: se outro agente já trabalha na mesma pasta, este passa para uma cópia isolada (git worktree,
+   * branch codefuse/<provedor>), criada uma vez e guardada. Sem git ou fora de um repositório: avisa e segue junto.
+   */
+  private async antesDoTurno(s: Sessao): Promise<void> {
+    if (s.copia) return;
+    const outro = this.agentes.find((o) => o !== s && o.ocupado && mesmaPasta(o.pastaEfetiva, s.pastaEfetiva));
+    if (!outro) return;
+    const aviso = `Os dois agentes estão usando a mesma pasta ao mesmo tempo (${NOME_PROVEDOR[outro.provedor]} também está trabalhando).`;
+    if (s.agente.isolar === false) return s.registrar("sistema", aviso);
+    try {
+      const copia = await criarCopia(this.projeto.pasta, this.projeto.id, s.provedor);
+      if (!copia) return s.registrar("sistema", `A pasta não é um repositório git. ${aviso}`);
+      s.copia = copia;
+      s.registrar("sistema", `Cópia isolada em ${copia}, no branch codefuse/${s.provedor}. Use Juntar para trazer o trabalho.`);
+    } catch (e) {
+      s.registrar("sistema", `${(e as Error).message} ${aviso}`);
+    }
+  }
+
+  resumo(): ProjetoResumo {
+    const p = this.principal;
+    const agentes = this.agentes.map((s) => s.resumo());
+    const status = URGENCIA.find((u) => agentes.some((a) => a.status === u)) ?? "parado";
+    const atividade =
+      agentes.length === 1
+        ? agentes[0].atividade
+        : agentes
+            .filter((a) => a.atividade)
+            .map((a) => `${NOME_PROVEDOR[a.provedor]}: ${a.atividade}`)
+            .join(" · ")
+            .slice(0, 200);
+    return {
+      id: this.projeto.id,
+      nome: this.projeto.nome,
+      pasta: this.projeto.pasta,
+      prioridade: this.projeto.prioridade,
+      perfil: p?.perfil.id ?? "",
+      status,
+      sessionId: p?.sessionId,
+      atividade,
+      ultimoResumo: p?.ultimoResumo ?? "",
+      atualizadoEm: Math.max(0, ...agentes.map((a) => a.atualizadoEm)),
+      pausadoAte: p?.pausadoAte,
+      filaPendente: p?.filaAtual.length ?? 0,
+      permissoes: agentes.flatMap((a) => a.permissoes),
+      log: p?.log.slice(-30) ?? [],
+      cobranca: p?.cobranca ?? "assinatura",
+      temChave: p?.temChave ?? false,
+      externa: this.externa,
+      agentes,
+    };
   }
 }
 
@@ -432,7 +593,8 @@ function descreverFerramenta(nome: string, entrada: unknown): string {
   return `Usando ${nome}`;
 }
 
-function resumirEntrada(entrada: unknown): string {
+/** Uma linha da entrada de uma ferramenta: comando, caminho, padrão... Usado no log e nos pedidos de permissão. */
+export function resumirEntrada(entrada: unknown): string {
   if (entrada && typeof entrada === "object") {
     const e = entrada as Record<string, unknown>;
     const principal = e.command ?? e.file_path ?? e.path ?? e.pattern ?? e.url ?? e.description;
