@@ -164,9 +164,12 @@ test("comando de login: janela explícita, env limpo, CLAUDE_CONFIG_DIR da conta
   delete process.env.ANTHROPIC_API_KEY;
   assert.equal(c.env.CLAUDE_CONFIG_DIR, perfil.pasta);
   for (const v of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]) assert.equal(c.env[v], undefined);
-  assert.match(c.linha, /^\/d \/c start "codefuse" \/wait powershell\.exe -NoProfile -NoExit -EncodedCommand [A-Za-z0-9+/=]+$/);
-  const codificado = c.linha.split(" ").at(-1)!;
-  assert.equal(Buffer.from(codificado, "base64").toString("utf16le"), scriptLogin("Casa d'Ana", "C:\\x\\claude.exe"));
+  assert.equal(c.arquivo, "powershell.exe");
+  assert.match(c.linha, /^-NoProfile -NonInteractive -EncodedCommand [A-Za-z0-9+/=]+$/);
+  const externo = Buffer.from(c.linha.split(" ").at(-1)!, "base64").toString("utf16le");
+  // a janela visível vem do Start-Process; `cmd /c start` com windowsHide deixava o login invisível
+  const interno = externo.match(/^Start-Process powershell\.exe -Wait -ArgumentList '-NoProfile','-NoExit','-EncodedCommand','([A-Za-z0-9+/=]+)'$/)![1];
+  assert.equal(Buffer.from(interno, "base64").toString("utf16le"), scriptLogin("Casa d'Ana", "C:\\x\\claude.exe"));
   assert.match(c.script, /WindowTitle = 'codefuse: entrar na conta Casa d''Ana'/);
   assert.match(c.script, /codefuse: entrar na conta Casa d''Ana\. O navegador vai abrir; entre com a conta Claude que deve ficar em Casa d''Ana\. Esta janela fecha sozinha quando terminar\./);
   assert.match(c.script, /& 'C:\\x\\claude\.exe' auth login --claudeai/);

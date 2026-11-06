@@ -48,21 +48,24 @@ export function scriptLogin(nomeConta: string, exe: string, args = ["auth", "log
 
 export interface ComandoLogin {
   arquivo: string;
-  linha: string; // argumentos do cmd.exe, já montados (windowsVerbatimArguments)
+  linha: string; // argumentos do powershell.exe externo, já montados (windowsVerbatimArguments)
   script: string;
   env: Record<string, string>; // o do motor: sem chaves nem tokens, com a pasta da conta (CLAUDE_CONFIG_DIR, CODEX_HOME, ...)
 }
 
+const codificar = (script: string) => Buffer.from(script, "utf16le").toString("base64");
+
 /**
- * `start /wait` abre uma janela nova e deixa o cmd vivo até ela fechar: o fim do cmd é o fim do login,
- * e `taskkill /t` no cmd fecha a janela junto. O script vai em -EncodedCommand para nenhum nome quebrar as aspas.
+ * Um PowerShell oculto abre a janela de login com Start-Process (janela visível) e espera ela fechar: o fim dele é o
+ * fim do login, e `taskkill /t` nele fecha a janela junto. Não usar `cmd /c start`: com windowsHide o `start` herda
+ * a janela oculta e o login roda invisível, sem abrir o navegador. Scripts em -EncodedCommand: nenhum nome quebra as aspas.
  */
 export function comandoLogin(perfil: Perfil, c: ComandoDoMotor): ComandoLogin {
   const script = scriptLogin(perfil.nome, c.exe, c.args, NOME_PROVEDOR[perfil.provedor]);
-  const codificado = Buffer.from(script, "utf16le").toString("base64");
+  const abrir = `Start-Process powershell.exe -Wait -ArgumentList '-NoProfile','-NoExit','-EncodedCommand','${codificar(script)}'`;
   return {
-    arquivo: "cmd.exe",
-    linha: `/d /c start "codefuse" /wait powershell.exe -NoProfile -NoExit -EncodedCommand ${codificado}`,
+    arquivo: "powershell.exe",
+    linha: `-NoProfile -NonInteractive -EncodedCommand ${codificar(abrir)}`,
     script,
     env: c.env,
   };
