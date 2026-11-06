@@ -45,10 +45,10 @@ async function tratar(m) {
         upd(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Fim." } });
         return ok({ stopReason: "end_turn" });
       }
-      if (t === "permissao" || t === "editar" || t === "editar-fora") {
+      if (t === "permissao" || t === "editar" || t === "editar-fora" || t === "editar-git") {
         const tool = t === "permissao"
           ? { toolCallId: "t1", title: "Rodar npm test", kind: "execute", rawInput: { command: "npm test" } }
-          : { toolCallId: "t2", title: "Editar", kind: "edit", locations: [{ path: t === "editar" ? path.join(process.cwd(), "x.ts") : path.join(process.cwd(), "..", "y.ts") }] };
+          : { toolCallId: "t2", title: "Editar", kind: "edit", locations: [{ path: t === "editar" ? path.join(process.cwd(), "x.ts") : t === "editar-git" ? path.join(process.cwd(), ".git", "hooks", "pre-commit") : path.join(process.cwd(), "..", "y.ts") }] };
         upd(s, { sessionUpdate: "tool_call", status: "pending", ...tool });
         const r = await pedir("session/request_permission", { sessionId: s, toolCall: { toolCallId: tool.toolCallId }, options: opcoes });
         upd(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "escolha:" + (r.outcome.optionId ?? r.outcome.outcome) } });
@@ -137,6 +137,9 @@ test("edição dentro do projeto é aprovada sozinha; fora pede", async () => {
   const fora = turno("editar-fora", { resposta: { permitir: false } });
   assert.equal((await fora.p).resumo, "escolha:nao");
   assert.equal(fora.visto.pedidos.length, 1);
+  const git = turno("editar-git", { resposta: { permitir: false } }); // hook do git vira comando: pede
+  assert.equal((await git.p).resumo, "escolha:nao");
+  assert.equal(git.visto.pedidos.length, 1);
 });
 
 test("cancelamento manda session/cancel e encerra", async () => {

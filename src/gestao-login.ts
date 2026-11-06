@@ -28,7 +28,8 @@ export function acharClaude(env: NodeJS.ProcessEnv = process.env, pacote = PACOT
   return undefined;
 }
 
-const aspas = (t: string) => `'${t.replace(/'/g, "''")}'`;
+// O PowerShell trata ' ‘ ’ ‚ ‛ como aspa simples: dobrar todas (ex.: "Casa d’Ana").
+const aspas =(t: string) => `'${t.replace(/['‘’‚‛]/g, "$&$&")}'`;
 
 /** Argumento simples vai como está; o resto entre aspas simples. */
 const argumento = (a: string) => (/^[\w.:=/-]+$/.test(a) ? a : aspas(a));
@@ -59,10 +60,11 @@ const codificar = (script: string) => Buffer.from(script, "utf16le").toString("b
  * Um PowerShell oculto abre a janela de login com Start-Process (janela visível) e espera ela fechar: o fim dele é o
  * fim do login, e `taskkill /t` nele fecha a janela junto. Não usar `cmd /c start`: com windowsHide o `start` herda
  * a janela oculta e o login roda invisível, sem abrir o navegador. Scripts em -EncodedCommand: nenhum nome quebra as aspas.
+ * WaitForExit e não -Wait: o -Wait espera também os netos (o navegador aberto pelo login), atrasando o fim em até 10 min.
  */
 export function comandoLogin(perfil: Perfil, c: ComandoDoMotor): ComandoLogin {
   const script = scriptLogin(perfil.nome, c.exe, c.args, NOME_PROVEDOR[perfil.provedor]);
-  const abrir = `Start-Process powershell.exe -Wait -ArgumentList '-NoProfile','-NoExit','-EncodedCommand','${codificar(script)}'`;
+  const abrir = `$p = Start-Process powershell.exe -PassThru -ArgumentList '-NoProfile','-NoExit','-EncodedCommand','${codificar(script)}'; $p.WaitForExit()`;
   return {
     arquivo: "powershell.exe",
     linha: `-NoProfile -NonInteractive -EncodedCommand ${codificar(abrir)}`,

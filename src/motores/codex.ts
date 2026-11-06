@@ -1,7 +1,7 @@
 // Motor Codex: fala com o `codex app-server` (JSON-RPC por stdio) para o cliente aprovar comandos e alterações.
 // Política: approvalPolicy "untrusted" + sandbox "workspace-write". O Codex só roda sozinho comandos de leitura
 // conhecidos; o resto vira pedido de aprovação no painel. Pedidos de alteração de arquivo com todos os arquivos
-// dentro da pasta do projeto são aprovados aqui mesmo (equivalente ao acceptEdits do Claude); fora dela, ou pedindo
+// dentro da pasta do projeto (fora de .git, .codex e outras de configuração) são aprovados aqui mesmo (equivalente ao acceptEdits do Claude); fora dela, ou pedindo
 // escrita numa raiz nova (grantRoot), vão para o painel. No Windows sem o sandbox do Codex configurado o
 // workspace-write cai para read-only, e então toda alteração chega como pedido; a regra acima continua valendo.
 import { spawn } from "node:child_process";
@@ -12,11 +12,15 @@ import os from "node:os";
 import path from "node:path";
 import type { ContaMotor, InfoLimite, Motor, OpcoesTurno, PedidoPermissao, ResultadoTurno } from "./contrato.js";
 import type * as P from "./codex-protocolo.js";
+import { ambienteLimpo } from "../perfis.js";
+import { edicaoLivre } from "./edicao.js";
 
 export const SEM_LOGIN = "Conta ChatGPT sem login. Clique em Entrar na conta.";
 export const CHAVE_RECUSADA = "Chave de API recusada pela OpenAI.";
 export const LIMITE = "Limite de uso da conta ChatGPT atingido.";
 export const INTERROMPIDO = "Interrompido.";
+/** Prazo de cada pedido da partida (initialize, conta, conversa, turn/start). Mutável só para os testes. */
+export const PRAZO = { partidaMs: 60_000 };
 
 // Cada conta guarda o próprio login em <CODEX_HOME>\auth.json (e não no cofre do Windows).
 const ARGS_CONTA = ["-c", "cli_auth_credentials_store=file"];
@@ -41,13 +45,10 @@ export function executavelCodex(): string {
   }
 }
 
-/** process.env sem as chaves da OpenAI (cobra na assinatura ChatGPT), com CODEX_HOME = pasta da conta. */
+/** process.env sem as chaves da OpenAI (cobra na assinatura ChatGPT), com CODEX_HOME = pasta da conta.
+ *  OPENAI_BASE_URL sai: mandaria o token da conta para outro host (R1-08). */
 export function ambienteCodex(conta: ContaMotor, chaveApi?: string): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    const K = k.toUpperCase();
-    if (v !== undefined && K !== "OPENAI_API_KEY" && K !== "CODEX_API_KEY" && K !== "CODEX_HOME") env[k] = v;
-  }
+  const env = ambienteLimpo(["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_HOME", "OPENAI_BASE_URL"]);
   env.CODEX_HOME = conta.pasta;
   if (chaveApi) env.OPENAI_API_KEY = chaveApi;
   return env;
@@ -69,11 +70,6 @@ function infoLimite(s: P.RateLimitSnapshot): InfoLimite {
     .filter((j): j is P.RateLimitWindow => !!j)
     .sort((a, b) => b.usedPercent - a.usedPercent)[0];
   return { recusado: false, usoPercentual: maior?.usedPercent, renovaEm: maior?.resetsAt ? maior.resetsAt * 1000 : undefined };
-}
-
-function dentro(pasta: string, arquivo: string): boolean {
-  const rel = path.relative(pasta, path.resolve(pasta, arquivo));
-  return !!rel && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
 /** <CODEX_HOME>\sessions\AAAA\MM\DD\rollout-<data>-<threadId>.jsonl */
@@ -101,13 +97,20 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
   const resultado = new Promise<ResultadoTurno>((r) => (fim = r));
   const pendentes = new Map<number, { ok: (v: any) => void; falha: (e: Error) => void }>();
   let seq = 0;
+  proc.stdin.on("error", () => {}); // EPIPE quando o Codex sai entre a checagem e a escrita
   const escrever = (m: object) => {
     if (proc.stdin.writable) proc.stdin.write(`${JSON.stringify(m)}\n`);
   };
-  const pedir = <T>(method: string, params?: unknown) =>
+  const pedir = <T>(method: string, params?: unknown, prazoMs?: number) =>
     new Promise<T>((ok, falha) => {
       const id = ++seq;
-      pendentes.set(id, { ok, falha });
+      const timer = prazoMs
+        ? setTimeout(() => {
+            pendentes.delete(id);
+            falha(new Error(`sem resposta para ${method}.`));
+          }, prazoMs)
+        : undefined;
+      pendentes.set(id, { ok: (v) => (clearTimeout(timer), ok(v)), falha: (e) => (clearTimeout(timer), falha(e)) });
       escrever({ id, method, params });
     });
 
@@ -142,7 +145,7 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
     if (method === "item/fileChange/requestApproval") {
       const q = params as P.FileChangeRequestApprovalParams;
       const lista = arquivos.get(q.itemId) ?? [];
-      if (!q.grantRoot && lista.length && lista.every((a) => dentro(op.pasta, a))) return { decision: "accept" };
+      if (!q.grantRoot && lista.length && lista.every((a) => edicaoLivre(op.pasta, a))) return { decision: "accept" };
       const resumo = q.grantRoot ? `Escrever em ${q.grantRoot}` : lista.join("\n") || "Alterar arquivos";
       return { decision: await permissao({ ferramenta: "apply_patch", resumo, podeSempre: true }) };
     }
@@ -230,10 +233,10 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
   op.sinal.addEventListener("abort", parar, { once: true });
 
   (async () => {
-    await pedir("initialize", { clientInfo: { name: "codefuse", title: "codefuse", version: "1.0.0" }, capabilities: null } satisfies P.InitializeParams);
+    await pedir("initialize", { clientInfo: { name: "codefuse", title: "codefuse", version: "1.0.0" }, capabilities: null } satisfies P.InitializeParams, PRAZO.partidaMs);
     escrever({ method: "initialized" });
     if (!op.chaveApi) {
-      const conta = await pedir<P.GetAccountResponse>("account/read", { refreshToken: false });
+      const conta = await pedir<P.GetAccountResponse>("account/read", { refreshToken: false }, PRAZO.partidaMs);
       if (!conta.account && conta.requiresOpenaiAuth) return fim({ ok: false, erro: SEM_LOGIN });
       pedir<P.GetAccountRateLimitsResponse>("account/rateLimits/read").then(
         (r) => !ultimoLimite && op.eventos.limite((ultimoLimite = infoLimite(r.rateLimits))),
@@ -243,20 +246,26 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
     const base: P.ThreadStartParams = { cwd: op.pasta, ...POLITICA };
     let t: P.ThreadStartResponse | undefined;
     // conversa não achada nesta conta: começa outra (mesmo combinado de copiarConversa = false)
-    if (op.sessaoId) t = await pedir<P.ThreadStartResponse>("thread/resume", { threadId: op.sessaoId, ...base }).catch(() => undefined);
-    t ??= await pedir<P.ThreadStartResponse>("thread/start", base);
+    if (op.sessaoId) t = await pedir<P.ThreadStartResponse>("thread/resume", { threadId: op.sessaoId, ...base }, PRAZO.partidaMs).catch(() => undefined);
+    t ??= await pedir<P.ThreadStartResponse>("thread/start", base, PRAZO.partidaMs);
     threadId = t.thread.id;
     op.eventos.sessao(threadId);
     const input: P.UserInputText[] = [{ type: "text", text: op.texto, text_elements: [] }];
-    const r = await pedir<P.TurnStartResponse>("turn/start", { threadId, input } satisfies P.TurnStartParams);
+    const r = await pedir<P.TurnStartResponse>("turn/start", { threadId, input } satisfies P.TurnStartParams, PRAZO.partidaMs);
     turnId = r.turn.id;
     if (op.sinal.aborted) parar();
   })().catch((e) => fim({ ok: false, erro: `Codex: ${curto(String(e?.message ?? e))}` }));
 
   const final = await resultado;
   op.sinal.removeEventListener("abort", parar);
-  proc.stdin.end(); // o app-server sai ao fechar o stdin; se não sair, mata
-  if (proc.exitCode === null) setTimeout(() => proc.exitCode === null && proc.kill(), 2000).unref();
+  proc.stdin.end(); // o app-server sai ao fechar o stdin; se não sair, mata a árvore (comandos e MCPs que ele abriu)
+  const vivo = () => proc.exitCode === null && proc.signalCode === null;
+  const matar = () => {
+    if (process.platform === "win32" && proc.pid)
+      spawn("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => proc.kill()); // assíncrono, como no acp.ts
+    else proc.kill();
+  };
+  if (vivo()) setTimeout(() => vivo() && matar(), 2000).unref();
   return final;
 }
 

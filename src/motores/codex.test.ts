@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { motorCodex, SEM_LOGIN, LIMITE, INTERROMPIDO, ambienteCodex } from "./codex.js";
+import { motorCodex, SEM_LOGIN, LIMITE, INTERROMPIDO, PRAZO, ambienteCodex } from "./codex.js";
+import { edicaoLivre } from "./edicao.js";
 import type { EventosTurno, OpcoesTurno, PedidoPermissao, RespostaPermissao, InfoLimite } from "./contrato.js";
 
 // app-server falso: cenário escolhido pelo texto do turno; conta "semlogin" não tem login.
@@ -42,7 +43,7 @@ readline.createInterface({ input: process.stdin }).on("line", (l) => {
   if (m.id != null && !m.method) return esperando.get(m.id)?.(m.result);
   const ok = (result) => out({ id: m.id, result });
   switch (m.method) {
-    case "initialize": return ok({ userAgent: "falso", codexHome: home, platformFamily: "windows", platformOs: "windows" });
+    case "initialize": if (home.endsWith("mudo")) return; if (home.endsWith("morre")) process.exit(0); return ok({ userAgent: "falso", codexHome: home, platformFamily: "windows", platformOs: "windows" });
     case "account/read": return ok(home.endsWith("semlogin") ? { account: null, requiresOpenaiAuth: true } : { account: { type: "chatgpt" }, requiresOpenaiAuth: true });
     case "account/rateLimits/read": return ok({ rateLimits: { limitId: "codex", primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1700000000 }, secondary: null } });
     case "thread/start": return ok({ thread: { id: threadId, path: null } });
@@ -186,4 +187,34 @@ test("ambiente sem chaves, login em arquivo e cópia da conversa", () => {
   } finally {
     delete process.env.OPENAI_API_KEY;
   }
+});
+
+test("Codex mudo na partida termina com erro no prazo; Codex que morre no initialize não lança", async () => {
+  const antes = PRAZO.partidaMs;
+  PRAZO.partidaMs = 300;
+  try {
+    const t = turno("texto");
+    t.op.conta = { id: "m", pasta: path.join(raiz, "mudo") };
+    assert.deepEqual(await t.resultado(), { ok: false, erro: "Codex: sem resposta para initialize." });
+  } finally {
+    PRAZO.partidaMs = antes;
+  }
+  const t = turno("texto");
+  t.op.conta = { id: "d", pasta: path.join(raiz, "morre") };
+  assert.equal((await t.resultado()).ok, false);
+});
+
+test("edição livre: dentro da pasta, fora das pastas de configuração e sem link para fora", () => {
+  const proj = fs.mkdtempSync(path.join(raiz, "proj-"));
+  const fora = fs.mkdtempSync(path.join(raiz, "fora-"));
+  assert.equal(edicaoLivre(proj, "src/a.ts"), true);
+  assert.equal(edicaoLivre(proj, path.join(proj, "novo", "b.ts")), true);
+  assert.equal(edicaoLivre(proj, "..fino.txt"), true);
+  assert.equal(edicaoLivre(proj, path.join("..", "x.txt")), false);
+  assert.equal(edicaoLivre(proj, proj), false);
+  for (const c of [".git/hooks/pre-commit", ".claude/settings.json", ".codex/config.toml", ".gemini/x", ".agents/a.md", ".vscode/tasks.json", ".husky/pre-push", "sub/.GIT./hooks/x", ".Claude/x"])
+    assert.equal(edicaoLivre(proj, c), false, c);
+  fs.symlinkSync(fora, path.join(proj, "atalho"), "junction"); // junction: não precisa de administrador
+  assert.equal(edicaoLivre(proj, path.join("atalho", "x.txt")), false);
+  assert.equal(edicaoLivre(proj, path.join(proj, "atalho", "novo", "y.txt")), false);
 });

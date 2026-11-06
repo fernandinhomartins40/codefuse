@@ -2,9 +2,11 @@
 // Verificado com o agy 1.5.1 no Windows 11 (instalador oficial em %LOCALAPPDATA%\agy\bin\agy.exe).
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join, relative, isAbsolute, resolve } from "node:path";
+import { delimiter, join } from "node:path";
 import type { ContaMotor, Motor, OpcoesTurno, ResultadoTurno } from "./contrato.js";
 import { ClienteAcp, ErroRpc, metodoInexistente } from "./acp.js";
+import { ambienteLimpo } from "../perfis.js";
+import { edicaoLivre } from "./edicao.js";
 
 export const MSG_SEM_LOGIN = "Conta Google do Antigravity sem login. Clique em Entrar na conta.";
 export const MSG_CHAVE_RECUSADA = "Chave da API do Gemini recusada pelo Antigravity.";
@@ -21,11 +23,10 @@ export function acharAgy(): string {
   return existsSync(padrao) ? padrao : nome;
 }
 
-/** Ambiente do processo: sem chaves de API herdadas (assinatura), a não ser no modo api. */
+/** Ambiente do processo: sem chaves de API herdadas (assinatura), a não ser no modo api.
+ *  GOOGLE_GENAI_USE_VERTEXAI e GOOGLE_APPLICATION_CREDENTIALS saem: tirariam a sessão da conta escolhida (R1-08). */
 export function ambienteAntigravity(chaveApi?: string): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  delete env.GEMINI_API_KEY;
-  delete env.GOOGLE_API_KEY;
+  const env = ambienteLimpo(["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_APPLICATION_CREDENTIALS"]);
   if (chaveApi) env.GEMINI_API_KEY = chaveApi;
   return env;
 }
@@ -33,11 +34,6 @@ export function ambienteAntigravity(chaveApi?: string): NodeJS.ProcessEnv {
 // --gemini-dir (flag do `agy acp`) muda a pasta de configuração, conversas e logs: verificado que cria
 // <pasta>\antigravity-cli e <pasta>\config sem tocar em %USERPROFILE%\.gemini.
 const argsConta = (conta: ContaMotor) => ["acp", "--gemini-dir", conta.pasta];
-
-const dentro = (pasta: string, caminho: string) => {
-  const r = relative(resolve(pasta), resolve(pasta, caminho));
-  return r === "" || (!r.startsWith("..") && !isAbsolute(r));
-};
 
 function resumoDaFerramenta(t: any): string {
   const e = t?.rawInput;
@@ -100,9 +96,9 @@ export function criarMotorAntigravity(comando: () => ComandoBase = () => ({ exe:
         const opcao = (...tipos: string[]) => tipos.map((k) => opcoes.find((o) => o.kind === k)).find(Boolean)?.optionId;
         const escolher = (id?: string) => (id ? { outcome: { outcome: "selected", optionId: id } } : { outcome: { outcome: "cancelled" } });
         soltarTexto();
-        // Edição de arquivo dentro do projeto: aprovada sozinha (como o acceptEdits do Claude). Comandos pedem aprovação.
+        // Edição de arquivo dentro do projeto, fora das pastas de configuração: aprovada sozinha (como o acceptEdits do Claude). Comandos pedem aprovação.
         const caminhos: string[] = (t.locations ?? []).map((l: any) => l?.path).filter(Boolean);
-        if (t.kind === "edit" && caminhos.length && caminhos.every((c) => dentro(op.pasta, c))) return escolher(opcao("allow_once", "allow_always"));
+        if (t.kind === "edit" && caminhos.length && caminhos.every((c) => edicaoLivre(op.pasta, c))) return escolher(opcao("allow_once", "allow_always"));
         const r = await op.eventos.pedirPermissao(
           { ferramenta: t.title || t.kind || "ferramenta", resumo: resumoDaFerramenta(t), podeSempre: !!opcao("allow_always") },
           fim.signal,

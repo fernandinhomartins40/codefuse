@@ -13,7 +13,12 @@ import { acharClaude } from "../gestao-login.js";
 import { resumirEntrada } from "../sessoes.js";
 
 export const MSG_SEM_LOGIN = "Conta Claude sem login. Clique em Entrar na conta.";
+export const MSG_CHAVE_RECUSADA = "Chave de API recusada pela Anthropic.";
 export const semLogin = (detalhe: string) => /not logged in|please run \/login/i.test(detalhe);
+/** Erros conhecidos do SDK em português; undefined para os outros. */
+const traduzir = (detalhe: string) => (semLogin(detalhe) ? MSG_SEM_LOGIN : /invalid api key/i.test(detalhe) ? MSG_CHAVE_RECUSADA : undefined);
+/** O SDK manda o próprio erro como texto do assistente ("Not logged in · Please run /login"): não vai para a conversa. */
+const soAvisoDoSdk = (texto: string) => /^(not logged in|invalid api key)\b/i.test(texto.trim()) && texto.trim().length < 120;
 
 /** utilization vem em 0-1 ou 0-100; resetsAt em segundos ou ms. Pausa só se recusou e não há excedente liberado. */
 export function infoDoLimite(info: SDKRateLimitInfo): InfoLimite {
@@ -62,7 +67,7 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
         if ("session_id" in msg && msg.session_id) op.eventos.sessao(msg.session_id);
         if (msg.type === "assistant") {
           for (const bloco of msg.message.content) {
-            if (bloco.type === "text" && bloco.text.trim()) op.eventos.texto(bloco.text);
+            if (bloco.type === "text" && bloco.text.trim() && !soAvisoDoSdk(bloco.text)) op.eventos.texto(bloco.text);
             if (bloco.type === "tool_use") op.eventos.ferramenta(bloco.name, bloco.input);
           }
         } else if (msg.type === "rate_limit_event") {
@@ -73,13 +78,13 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
           if (msg.subtype === "success" && !msg.is_error) resultado = { ok: true, resumo: msg.result };
           else {
             const detalhe = msg.subtype === "success" ? msg.result : msg.errors?.join("\n") || msg.subtype;
-            resultado = { ok: false, erro: semLogin(detalhe) ? MSG_SEM_LOGIN : `O turno terminou com erro: ${detalhe}` };
+            resultado = { ok: false, erro: traduzir(detalhe) ?? `O turno terminou com erro: ${detalhe}` };
           }
         }
       }
     } catch (erro) {
       const detalhe = (erro as Error)?.message ?? String(erro);
-      resultado = { ok: false, erro: abort.signal.aborted ? "Interrompido." : semLogin(detalhe) ? MSG_SEM_LOGIN : `Erro: ${detalhe}` };
+      resultado = { ok: false, erro: abort.signal.aborted ? "Interrompido." : (traduzir(detalhe) ?? `Erro: ${detalhe}`) };
     } finally {
       op.sinal.removeEventListener("abort", aoParar);
     }
