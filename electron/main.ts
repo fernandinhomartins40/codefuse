@@ -47,8 +47,10 @@ async function iniciar(): Promise<void> {
   // O SDK não sabe sair do asar: aponta para o claude.exe desempacotado (CLAUDE_EXECUTAVEL já é lido em sessoes.ts).
   const claudeExe = join(RAIZ_DESEMPACOTADA, "node_modules", "@anthropic-ai", "claude-agent-sdk-win32-x64", "claude.exe");
   if (!process.env.CLAUDE_EXECUTAVEL && existsSync(claudeExe)) process.env.CLAUDE_EXECUTAVEL = claudeExe;
+  const codexExe = join(RAIZ_DESEMPACOTADA, "node_modules", "@openai", "codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe");
+  if (!process.env.CODEX_EXECUTAVEL && existsSync(codexExe)) process.env.CODEX_EXECUTAVEL = codexExe;
   copiarExemplos(dados);
-  if (process.argv.includes("--diagnostico")) diagnosticar(claudeExe);
+  if (process.argv.includes("--diagnostico")) diagnosticar(claudeExe, codexExe);
 
   if (!(await portaLivre())) {
     return falhar(`A porta ${PORTA} já está em uso. Feche o outro codefuse (ou o npm start) e abra de novo.`);
@@ -259,10 +261,12 @@ function iniciarAtalhoGlobal(): void {
   }
 }
 
-/** `--diagnostico`: confere o claude.exe fora do asar e o carregamento do sherpa-onnx num worker, como na voz. */
-function diagnosticar(claudeExe: string): void {
+/** `--diagnostico`: confere o claude.exe e o codex.exe fora do asar e o carregamento do sherpa-onnx num worker, como na voz. */
+function diagnosticar(claudeExe: string, codexExe: string): void {
   console.log(`[diagnóstico] claude.exe: ${claudeExe} ${existsSync(claudeExe) ? "existe" : "AUSENTE"}`);
   console.log(`[diagnóstico] CLAUDE_EXECUTAVEL=${process.env.CLAUDE_EXECUTAVEL ?? "(vazio)"}`);
+  console.log(`[diagnóstico] codex.exe: ${codexExe} ${existsSync(codexExe) ? "existe" : "AUSENTE"}`);
+  console.log(`[diagnóstico] CODEX_EXECUTAVEL=${process.env.CODEX_EXECUTAVEL ?? "(vazio)"}`);
   console.log(`[diagnóstico] PAINEL_DADOS=${process.env.PAINEL_DADOS} PAINEL_MODELOS=${process.env.PAINEL_MODELOS}`);
   try {
     const sherpa = createRequire(join(RAIZ_APP, "dist", "servidor.js")).resolve("sherpa-onnx-node");

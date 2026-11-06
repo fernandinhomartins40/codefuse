@@ -14,9 +14,10 @@ files:
   - "!node_modules/{aria-hidden,react-remove-scroll,react-remove-scroll-bar,react-style-singleton,get-nonce,use-callback-ref,use-sidecar,detect-node-es,tslib,csstype}/**"
   - "!node_modules/@{radix-ui,floating-ui,fontsource,types}/**"
   - "!**/*.{map,d.ts,d.mts,d.cts}"
-# Binários nativos e o claude.exe do SDK precisam existir fora do asar para serem carregados ou executados.
+# Binários nativos, o claude.exe do SDK e o codex.exe precisam existir fora do asar para serem carregados ou executados.
 asarUnpack:
   - node_modules/@anthropic-ai/**
+  - node_modules/@openai/**
   - node_modules/sherpa-onnx-*/**
   - node_modules/@napi-rs/**
   - node_modules/uiohook-napi/**
