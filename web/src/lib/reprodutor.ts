@@ -3,7 +3,11 @@ let ctx: AudioContext | undefined;
 let fim = 0;
 const fontes = new Set<AudioBufferSourceNode>();
 const ouvintes = new Set<(tocando: boolean) => void>();
-const avisar = () => ouvintes.forEach((f) => f(fontes.size > 0));
+const deAviso = new WeakSet<AudioBufferSourceNode>(); // aviso falado: toca, mas o assistente não está falando
+const avisar = () => {
+  const tocando = [...fontes].some((f) => !deAviso.has(f));
+  ouvintes.forEach((f) => f(tocando));
+};
 
 /** Quadro do servidor: Uint32 LE id da resposta, índice da frase, taxa; depois PCM Float32 mono. */
 export function lerQuadro(dados: ArrayBuffer) {
@@ -11,7 +15,7 @@ export function lerQuadro(dados: ArrayBuffer) {
   return { id: v.getUint32(0, true), indice: v.getUint32(4, true), taxa: v.getUint32(8, true), amostras: new Float32Array(dados.slice(12)) };
 }
 
-export function tocar(amostras: Float32Array, taxa: number): void {
+export function tocar(amostras: Float32Array, taxa: number, aviso = false): void {
   if (!amostras.length) return;
   ctx ??= new AudioContext();
   void ctx.resume();
@@ -19,6 +23,7 @@ export function tocar(amostras: Float32Array, taxa: number): void {
   buf.getChannelData(0).set(amostras);
   const f = ctx.createBufferSource();
   f.buffer = buf;
+  if (aviso) deAviso.add(f);
   f.connect(ctx.destination);
   const inicio = Math.max(ctx.currentTime + 0.03, fim);
   f.start(inicio);

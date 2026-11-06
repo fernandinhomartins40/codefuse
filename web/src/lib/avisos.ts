@@ -13,7 +13,7 @@ export function falar(texto: string) {
     .then(async (r) => {
       if (!r.ok) throw new Error(String(r.status));
       const q = lerQuadro(await r.arrayBuffer());
-      tocar(q.amostras, q.taxa);
+      tocar(q.amostras, q.taxa, true);
     })
     .catch(() => falarNoNavegador(texto));
 }
