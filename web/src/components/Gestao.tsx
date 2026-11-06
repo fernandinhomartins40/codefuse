@@ -234,7 +234,7 @@ export function Contas({
             </ul>
             {nova === provedor && (
               <div className="border-t border-line px-5 py-4">
-                <FormNovaConta login={login} provedor={provedor} onFechar={() => setNova(null)} />
+                <FormNovaConta login={login} provedor={provedor} onFechar={() => setNova((x) => (x === provedor ? null : x))} />
               </div>
             )}
           </section>
