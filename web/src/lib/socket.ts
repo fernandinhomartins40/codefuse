@@ -96,7 +96,7 @@ export async function api<T = unknown>(
   metodo: string,
   rota: string,
   corpo?: unknown,
-): Promise<{ ok: true; dados: T } | { ok: false; erro: string }> {
+): Promise<{ ok: true; dados: T } | { ok: false; erro: string; arquivos?: string[] }> {
   try {
     const r = await fetch(`/api${rota}`, {
       method: metodo,
@@ -105,7 +105,7 @@ export async function api<T = unknown>(
     });
     const dados = await r.json().catch(() => null);
     if (r.ok) return { ok: true, dados };
-    return { ok: false, erro: dados?.erro ?? `Falha ao enviar (${r.status}).` };
+    return { ok: false, erro: dados?.erro ?? `Falha ao enviar (${r.status}).`, arquivos: dados?.arquivos };
   } catch {
     return { ok: false, erro: "Sem conexão com o servidor." };
   }

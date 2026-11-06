@@ -3,8 +3,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ProjetoResumo } from "../../../src/tipos";
 import { escolherNaFila, filaAtencao, resumoAoVoltar, textoAtencao } from "../../../src/voz/atencao";
 import { falar } from "./avisos";
+import { NOME_PROVEDOR } from "./projetos";
 
 const OCIOSO_MS = 20 * 60_000;
+
+/** Com mais de um agente, diz qual: "Financeiro, Codex pede permissão para rodar npm test". */
+function textoDoAgente(p: ProjetoResumo) {
+  const a = p.agentes.find((x) => x.permissoes.length) ?? p.agentes.find((x) => x.status === "erro");
+  if (!a) return textoAtencao(p);
+  const nome = p.agentes.length > 1 ? `${p.nome}, ${NOME_PROVEDOR[a.provedor]}` : p.nome;
+  // O Antigravity manda um título pronto ("Rodar pnpm lint"), não o nome de uma ferramenta.
+  if (a.provedor === "antigravity" && a.permissoes[0]) return `${nome} pede permissão: ${a.permissoes[0].ferramenta}`;
+  const permissoes = a.permissoes.map((x) => (x.ferramenta === "shell" ? { ...x, ferramenta: "Bash" } : x)); // "shell" é o comando do Codex
+  return textoAtencao({ ...p, nome, permissoes });
+}
 
 /** Fala um projeto pendente por vez, por prioridade. O próximo só quando o atual resolver ou com "próximo". */
 export function useFilaAtencao(projetos: ProjetoResumo[], voz: boolean) {
@@ -21,7 +33,7 @@ export function useFilaAtencao(projetos: ProjetoResumo[], voz: boolean) {
   const anunciar = useCallback((p: ProjetoResumo | undefined) => {
     setAtual(p?.id);
     // Sem fala no carregamento da página.
-    if (p && vozRef.current && Date.now() - inicio.current > 1500) falar(textoAtencao(p));
+    if (p && vozRef.current && Date.now() - inicio.current > 1500) falar(textoDoAgente(p));
   }, []);
 
   useEffect(() => {

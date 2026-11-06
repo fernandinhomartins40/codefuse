@@ -1,5 +1,11 @@
 // RF-14: aviso falado em pt-BR e notificação do Windows quando a aba está escondida.
+import type { Provedor } from "../../../src/tipos";
+import { NOME_PROVEDOR } from "./projetos";
 import { lerQuadro, tocar } from "./reprodutor";
+
+/** O servidor manda "Financeiro (Codex) terminou"; falado fica "Financeiro, Codex terminou". */
+export const textoFalado = (texto: string, provedor?: Provedor) =>
+  provedor ? texto.replace(` (${NOME_PROVEDOR[provedor]})`, `, ${NOME_PROVEDOR[provedor]}`) : texto;
 
 /** Fala com a voz Piper do servidor quando ela está pronta; senão, com a voz do navegador. */
 export function falar(texto: string) {
