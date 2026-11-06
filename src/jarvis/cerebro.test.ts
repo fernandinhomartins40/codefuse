@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EventosResposta, FerramentasPainel, MensagemSalva } from "./contratos.js";
-import type { ProjetoResumo } from "../tipos.js";
+import type { AgenteResumo, ProjetoResumo } from "../tipos.js";
 
 const dividir = (pedacos: string[]) => {
   const d = criarDivisor();
@@ -81,7 +81,7 @@ function coletor() {
 
 const projeto = (id: string, nome: string, extra: Partial<ProjetoResumo> = {}): ProjetoResumo => ({
   id, nome, pasta: "C:\\dev\\" + id, prioridade: 1, perfil: "pessoal", status: "pronto", atividade: "", ultimoResumo: "Testes passaram.",
-  atualizadoEm: 0, filaPendente: 0, permissoes: [], log: [{ tipo: "claude", texto: "Rodei os testes.", quando: 0 }], cobranca: "assinatura", temChave: false,
+  atualizadoEm: 0, filaPendente: 0, permissoes: [], log: [{ tipo: "claude", texto: "Rodei os testes.", quando: 0 }], cobranca: "assinatura", temChave: false, agentes: [],
   ...extra,
 });
 
@@ -92,7 +92,7 @@ function painelFalso() {
       projeto("loja", "Loja virtual", { status: "aguardando_permissao", permissoes: [{ id: "p1", ferramenta: "Bash", resumo: "npm test", podeSempre: false }] }),
       projeto("fin", "Financeiro"),
     ],
-    perfis: () => [{ id: "pessoal", nome: "Pessoal", logado: true, usoPercentual: 42 }],
+    perfis: () => [{ id: "pessoal", nome: "Pessoal", provedor: "claude", pasta: "pessoal", logado: true, usoPercentual: 42 }],
     enviarMensagem: (...a) => void acoes.push(["enviar", ...a]),
     responderPermissao: (...a) => void acoes.push(["permissao", ...a]),
     parar: (...a) => void acoes.push(["parar", ...a]),
@@ -101,9 +101,60 @@ function painelFalso() {
       acoes.push(["criar", novo]);
       return novo.perfil === "pessoal" ? projeto("site", novo.nome, { prioridade: 3 }) : { erro: `Conta desconhecida: ${novo.perfil}.` };
     },
+    adicionarAgente: (...a) => (acoes.push(["adicionar", ...a]), a[2] === "codex-a" ? projeto(a[0], a[0]) : { erro: "A conta Pessoal é do Claude, não do Codex." }),
   };
   return { f, acoes };
 }
+
+const agente = (provedor: AgenteResumo["provedor"], extra: Partial<AgenteResumo> = {}): AgenteResumo => ({
+  provedor, perfil: `${provedor}-a`, status: "pronto", atividade: "", ultimoResumo: "", atualizadoEm: 0, permissoes: [], log: [], filaPendente: 0,
+  cobranca: "assinatura", temChave: false, pasta: "C:\\dev\\loja", isolado: false, ...extra,
+});
+
+/** Projeto com Claude e Codex; o Codex pede permissão. */
+function painelComDois() {
+  const p = painelFalso();
+  const pedido = { id: "p7", ferramenta: "shell", resumo: "npm test", podeSempre: false };
+  const loja = projeto("loja", "Loja", {
+    permissoes: [pedido],
+    agentes: [agente("claude"), agente("codex", { status: "aguardando_permissao", permissoes: [pedido], isolado: true })],
+  });
+  p.f.projetos = () => [loja, projeto("fin", "Financeiro", { agentes: [agente("claude")] })];
+  return p;
+}
+
+test("ferramentas com agente: pergunta qual quando há mais de um, repassa o provedor, adicionar_agente", () => {
+  const { f, acoes } = painelComDois();
+  const exec = (nome: string, args: object) => executarFerramenta(nome, JSON.stringify(args), f);
+  assert.match(exec("enviar_mensagem", { projetoId: "loja", texto: "Roda os testes." }), /^Erro: Loja tem mais de um agente \(Claude, Codex\)\. Pergunte qual\./);
+  assert.equal(exec("enviar_mensagem", { projetoId: "loja", texto: "Roda os testes.", agente: "codex" }), "Enviado para Loja (Codex).");
+  assert.match(exec("enviar_mensagem", { projetoId: "loja", texto: "x", agente: "antigravity" }), /^Erro: Loja não tem o agente antigravity/);
+  assert.equal(exec("enviar_mensagem", { projetoId: "fin", texto: "Oi." }), "Enviado para Financeiro.", "um agente só: não pergunta");
+  assert.equal(exec("responder_permissao", { projetoId: "loja", permissaoId: "p7", permitir: true, agente: "codex" }), "Permitido.");
+  assert.match(exec("responder_permissao", { projetoId: "loja", permissaoId: "p7", permitir: true, agente: "claude" }), /^Erro: Essa permissão não está pendente/);
+  assert.equal(exec("parar", { projetoId: "loja", agente: "claude" }), "Loja (Claude) parado.");
+  assert.equal(exec("parar", { projetoId: "loja" }), "Loja parado.", "sem agente para todos");
+  assert.equal(exec("liberar", { projetoId: "loja", agente: "codex" }), "Loja (Codex) liberado.");
+  assert.match(exec("listar_projetos", {}), /id=loja .*agentes=Claude \(conta claude-a, pronto\); Codex \(conta codex-a, aguardando_permissao\)/);
+  assert.match(exec("ver_projeto", { id: "loja" }), /agente=codex \(Codex\) \| conta=codex-a \| estado=aguardando_permissao.*cópia isolada[\s\S]*id=p7 \| ferramenta=shell \| npm test \| agente=codex/);
+  assert.equal(exec("adicionar_agente", { projetoId: "fin", agente: "codex", conta: "codex-a" }), "Codex incluído em Financeiro.");
+  assert.equal(exec("adicionar_agente", { projetoId: "fin", agente: "codex", conta: "pessoal" }), "Erro: A conta Pessoal é do Claude, não do Codex.");
+  assert.match(exec("adicionar_agente", { projetoId: "fin", agente: "gemini", conta: "x" }), /^Erro: agente deve ser/);
+  assert.match(exec("criar_projeto", { nome: "Site", pasta: "C:\\dev\\site", conta: "pessoal", agente: "claude" }), /^Projeto Site criado/);
+  assert.deepEqual(acoes, [
+    ["enviar", "loja", "Roda os testes.", "codex"],
+    ["enviar", "fin", "Oi."],
+    ["permissao", "loja", "p7", true],
+    ["parar", "loja", "claude"],
+    ["parar", "loja"],
+    ["liberar", "loja", "codex"],
+    ["adicionar", "fin", "codex", "codex-a"],
+    ["adicionar", "fin", "codex", "pessoal"],
+    ["criar", { nome: "Site", pasta: "C:\\dev\\site", perfil: "pessoal", prioridade: undefined, provedor: "claude" }],
+  ]);
+  assert.match(PERSONA, /Se o projeto tem mais de um agente e o Luiz não disse qual, pergunte qual/);
+  assert.match(PERSONA, /"Pede pro Codex", "manda o Antigravity", "o Claude"/);
+});
 
 test("conversar emite frases na ordem e fim; manda chave e modelo sem pensamento", async () => {
   const { f, corpos, cabecalhos } = fetchFalso([sse([texto("A loja está "), texto("pronta. Os testes"), texto(" passaram.")])]);
@@ -164,7 +215,7 @@ test("criar_projeto repassa a conta dita pelo usuário e devolve o erro; listar_
 
 test("nenhuma ferramenta troca ou escolhe conta", () => {
   for (const t of FERRAMENTAS) assert.doesNotMatch(`${t.nome} ${t.descricao}`, /troca(r)? (de )?conta|trocar_conta|perfil\b|escolher conta|mudar conta/i);
-  assert.deepEqual(FERRAMENTAS.map((t) => t.nome).sort(), ["criar_projeto", "enviar_mensagem", "liberar", "listar_pastas", "listar_projetos", "parar", "responder_permissao", "uso_das_contas", "ver_projeto"]);
+  assert.deepEqual(FERRAMENTAS.map((t) => t.nome).sort(), ["adicionar_agente", "criar_projeto", "enviar_mensagem", "liberar", "listar_pastas", "listar_projetos", "parar", "responder_permissao", "uso_das_contas", "ver_projeto"]);
   assert.match(PERSONA, /NUNCA troque, escolha ou sugira trocar de conta/);
 });
 

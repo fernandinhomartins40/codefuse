@@ -4,6 +4,8 @@ import type { Cerebro, EventosResposta, FerramentasPainel, MensagemSalva, Opcoes
 import { criarDivisor } from "./frases.js";
 import { PERSONA } from "./persona.js";
 import { listarPastas } from "../gestao.js";
+import { NOME_PROVEDOR, PROVEDORES, type Provedor } from "../motores/contrato.js";
+import type { ProjetoResumo } from "../tipos.js";
 
 export const MODELO_PADRAO = "deepseek-flash"; // modelo de chat atual da DeepSeek (nov/2026)
 export const URL_PADRAO = "https://api.deepseek.com";
@@ -26,7 +28,7 @@ type Mensagem =
 interface Ferramenta {
   nome: string;
   descricao: string;
-  parametros: Record<string, { type: string; description: string }>;
+  parametros: Record<string, { type: string; description: string; enum?: string[] }>;
   opcionais?: string[];
   executar(args: Record<string, unknown>, f: FerramentasPainel): string;
 }
@@ -40,31 +42,61 @@ function acharProjeto(f: FerramentasPainel, id: unknown) {
   return p;
 }
 
+const AGENTE = {
+  type: "string",
+  description: "opcional: a IA do projeto (claude, codex ou antigravity), quando o usuário disser qual",
+  enum: PROVEDORES,
+};
+
+/** Agente dito pelo usuário. Sem ele e com mais de um agente no projeto, erro para o assistente perguntar. */
+function acharAgente(p: ProjetoResumo, agente: unknown, exigir = true): Provedor | undefined {
+  const nomes = p.agentes.map((a) => NOME_PROVEDOR[a.provedor]).join(", ");
+  if (agente === undefined || agente === "") {
+    if (exigir && p.agentes.length > 1) throw new Error(`${p.nome} tem mais de um agente (${nomes}). Pergunte qual.`);
+    return undefined;
+  }
+  if (!p.agentes.some((a) => a.provedor === agente)) throw new Error(`${p.nome} não tem o agente ${texto(agente)}. Agentes: ${nomes || "nenhum"}.`);
+  return agente as Provedor;
+}
+
+const comAgente = (nome: string, agente?: Provedor) => (agente ? `${nome} (${NOME_PROVEDOR[agente]})` : nome);
+
 /** Ferramentas do painel. Nenhuma troca ou escolhe conta: isso é sempre manual. */
 export const FERRAMENTAS: Ferramenta[] = [
   {
     nome: "listar_projetos",
-    descricao: "Lista os projetos do painel com id, nome, estado, atividade, conta, prioridade e pendências.",
+    descricao: "Lista os projetos do painel com id, nome, estado, atividade, conta, prioridade, pendências e os agentes (IAs) de cada um.",
     parametros: {},
     executar(_a, f) {
       const perfis = new Map(f.perfis().map((p) => [p.id, p.nome]));
+      const agentes = (p: ProjetoResumo) =>
+        p.agentes.length ? ` | agentes=${p.agentes.map((a) => `${NOME_PROVEDOR[a.provedor]} (conta ${perfis.get(a.perfil) ?? a.perfil}, ${a.status})`).join("; ")}` : "";
       const linhas = f.projetos().map(
         (p) =>
-          `id=${p.id} | nome=${p.nome} | estado=${p.status} | atividade=${curto(p.atividade || "-", 120)} | conta=${perfis.get(p.perfil) ?? p.perfil} | prioridade=${p.prioridade} | permissões pendentes=${p.permissoes.length} | mensagens na fila=${p.filaPendente}`,
+          `id=${p.id} | nome=${p.nome} | estado=${p.status} | atividade=${curto(p.atividade || "-", 120)} | conta=${perfis.get(p.perfil) ?? p.perfil} | prioridade=${p.prioridade} | permissões pendentes=${p.permissoes.length} | mensagens na fila=${p.filaPendente}${agentes(p)}`,
       );
       return linhas.join("\n") || "Nenhum projeto cadastrado.";
     },
   },
   {
     nome: "ver_projeto",
-    descricao: "Detalhes de um projeto: estado, último resumo, últimas entradas do log e pedidos de permissão (com id e comando).",
+    descricao: "Detalhes de um projeto: estado, agentes, último resumo, últimas entradas do log e pedidos de permissão (com id e comando).",
     parametros: { id: { type: "string", description: "id do projeto" } },
     executar(a, f) {
       const p = acharProjeto(f, a.id);
       const log = p.log.slice(-15).map((e) => `[${e.tipo}] ${curto(e.texto.replace(/\s+/g, " "), 200)}`);
-      const perms = p.permissoes.map((x) => `id=${x.id} | ferramenta=${x.ferramenta} | ${curto(x.resumo, 200)}`);
+      const dono = (id: string) => p.agentes.find((x) => x.permissoes.some((y) => y.id === id));
+      const perms = p.permissoes.map((x) => {
+        const ag = dono(x.id);
+        return `id=${x.id} | ferramenta=${x.ferramenta} | ${curto(x.resumo, 200)}${ag ? ` | agente=${ag.provedor}` : ""}`;
+      });
+      const agentes = p.agentes.map(
+        (x) =>
+          `agente=${x.provedor} (${NOME_PROVEDOR[x.provedor]}) | conta=${x.perfil} | estado=${x.status} | atividade=${curto(x.atividade || "-", 120)}${x.isolado ? " | trabalha numa cópia isolada" : ""}`,
+      );
       return [
         `nome=${p.nome} | estado=${p.status} | atividade=${p.atividade || "-"}`,
+        agentes.length > 1 ? `agentes:\n${agentes.join("\n")}` : "",
         p.pausadoAte ? `pausado por limite até ${new Date(p.pausadoAte).toLocaleTimeString("pt-BR")}; retoma sozinho na mesma conta` : "",
         `último resumo: ${curto(p.ultimoResumo || "-", 600)}`,
         `permissões pendentes: ${perms.length ? `\n${perms.join("\n")}` : "nenhuma"}`,
@@ -76,13 +108,21 @@ export const FERRAMENTAS: Ferramenta[] = [
   },
   {
     nome: "enviar_mensagem",
-    descricao: "Envia uma instrução para o Claude de um projeto. Reescreva o pedido falado como instrução clara.",
-    parametros: { projetoId: { type: "string", description: "id do projeto" }, texto: { type: "string", description: "instrução completa" } },
+    descricao:
+      "Envia uma instrução para a IA de um projeto. Reescreva o pedido falado como instrução clara. Se o projeto tem mais de um agente, diga qual.",
+    parametros: {
+      projetoId: { type: "string", description: "id do projeto" },
+      texto: { type: "string", description: "instrução completa" },
+      agente: AGENTE,
+    },
+    opcionais: ["agente"],
     executar(a, f) {
       const p = acharProjeto(f, a.projetoId);
       if (!texto(a.texto).trim()) throw new Error("Texto vazio.");
-      f.enviarMensagem(p.id, texto(a.texto).trim());
-      return `Enviado para ${p.nome}.`;
+      const ag = acharAgente(p, a.agente);
+      if (ag) f.enviarMensagem(p.id, texto(a.texto).trim(), ag);
+      else f.enviarMensagem(p.id, texto(a.texto).trim());
+      return `Enviado para ${comAgente(p.nome, ag)}.`;
     },
   },
   {
@@ -92,10 +132,14 @@ export const FERRAMENTAS: Ferramenta[] = [
       projetoId: { type: "string", description: "id do projeto" },
       permissaoId: { type: "string", description: "id da permissão, visto em ver_projeto" },
       permitir: { type: "boolean", description: "true aprova, false nega" },
+      agente: AGENTE,
     },
+    opcionais: ["agente"],
     executar(a, f) {
       const p = acharProjeto(f, a.projetoId);
-      if (!p.permissoes.some((x) => x.id === a.permissaoId)) throw new Error("Essa permissão não está pendente. Consulte ver_projeto.");
+      const ag = acharAgente(p, a.agente, false);
+      const pendentes = ag ? (p.agentes.find((x) => x.provedor === ag)?.permissoes ?? []) : p.permissoes;
+      if (!pendentes.some((x) => x.id === a.permissaoId)) throw new Error("Essa permissão não está pendente. Consulte ver_projeto.");
       if (typeof a.permitir !== "boolean") throw new Error("permitir deve ser true ou false.");
       f.responderPermissao(p.id, texto(a.permissaoId), a.permitir);
       return a.permitir ? "Permitido." : "Negado.";
@@ -103,30 +147,39 @@ export const FERRAMENTAS: Ferramenta[] = [
   },
   {
     nome: "parar",
-    descricao: "Interrompe o que um projeto está fazendo. Só use quando o usuário pedir claramente.",
-    parametros: { projetoId: { type: "string", description: "id do projeto" } },
+    descricao: "Interrompe o que um projeto está fazendo (sem agente: todos os agentes dele). Só use quando o usuário pedir claramente.",
+    parametros: { projetoId: { type: "string", description: "id do projeto" }, agente: AGENTE },
+    opcionais: ["agente"],
     executar(a, f) {
       const p = acharProjeto(f, a.projetoId);
-      f.parar(p.id);
-      return `${p.nome} parado.`;
+      const ag = acharAgente(p, a.agente, false);
+      if (ag) f.parar(p.id, ag);
+      else f.parar(p.id);
+      return `${comAgente(p.nome, ag)} parado.`;
     },
   },
   {
     nome: "liberar",
     descricao: "\"Rodar mesmo assim\": libera um projeto que está em espera na fila de prioridade. Só use quando o usuário pedir.",
-    parametros: { projetoId: { type: "string", description: "id do projeto" } },
+    parametros: { projetoId: { type: "string", description: "id do projeto" }, agente: AGENTE },
+    opcionais: ["agente"],
     executar(a, f) {
       const p = acharProjeto(f, a.projetoId);
-      f.liberar(p.id);
-      return `${p.nome} liberado.`;
+      const ag = acharAgente(p, a.agente, false);
+      if (ag) f.liberar(p.id, ag);
+      else f.liberar(p.id);
+      return `${comAgente(p.nome, ag)} liberado.`;
     },
   },
   {
     nome: "uso_das_contas",
-    descricao: "Mostra as contas do Claude: nome, se está logada e o uso em porcentagem. Só informação.",
+    descricao: "Mostra as contas de cada IA (Claude, Codex, Antigravity): nome, se está logada e o uso em porcentagem. Só informação.",
     parametros: {},
     executar(_a, f) {
-      const linhas = f.perfis().map((p) => `id=${p.id} | ${p.nome} | logada=${p.logado ? "sim" : "não"} | uso=${p.usoPercentual ?? "?"}%`);
+      const logada = (l: boolean | null) => (l === null ? "desconhecido" : l ? "sim" : "não");
+      const linhas = f
+        .perfis()
+        .map((p) => `id=${p.id} | ${p.nome} | logada=${logada(p.logado)} | uso=${p.usoPercentual ?? "?"}% | ia=${NOME_PROVEDOR[p.provedor] ?? p.provedor}`);
       return linhas.join("\n") || "Nenhuma conta cadastrada.";
     },
   },
@@ -143,23 +196,42 @@ export const FERRAMENTAS: Ferramenta[] = [
   {
     nome: "criar_projeto",
     descricao:
-      "Cadastra uma pasta como projeto novo no painel. Só use quando o usuário pedir. A conta é a que o usuário disser; se ele não disse a pasta ou a conta, pergunte antes.",
+      "Cadastra uma pasta como projeto novo no painel, com uma IA. Só use quando o usuário pedir. A conta é a que o usuário disser; se ele não disse a pasta ou a conta, pergunte antes.",
     parametros: {
       nome: { type: "string", description: "nome do projeto" },
       pasta: { type: "string", description: "caminho completo de uma pasta existente" },
-      conta: { type: "string", description: "id da conta dita pelo usuário (veja uso_das_contas)" },
+      conta: { type: "string", description: "id da conta dita pelo usuário (veja uso_das_contas); a IA do projeto é a da conta" },
+      agente: AGENTE,
       prioridade: { type: "integer", description: "opcional; 1 é a mais alta" },
     },
-    opcionais: ["prioridade"],
+    opcionais: ["prioridade", "agente"],
     executar(a, f) {
       const r = f.criarProjeto({
         nome: texto(a.nome),
         pasta: texto(a.pasta),
         perfil: texto(a.conta),
         prioridade: typeof a.prioridade === "number" ? a.prioridade : undefined,
+        ...(a.agente ? { provedor: texto(a.agente) as Provedor } : {}),
       });
       if ("erro" in r) throw new Error(r.erro);
       return `Projeto ${r.nome} criado (id=${r.id}, prioridade ${r.prioridade}).`;
+    },
+  },
+  {
+    nome: "adicionar_agente",
+    descricao:
+      "Põe outra IA (Claude, Codex ou Antigravity) para trabalhar num projeto existente, com a conta que o usuário disser. Só use quando o usuário pedir; se ele não disse a conta, pergunte.",
+    parametros: {
+      projetoId: { type: "string", description: "id do projeto" },
+      agente: { ...AGENTE, description: "a IA a incluir: claude, codex ou antigravity" },
+      conta: { type: "string", description: "id da conta dita pelo usuário, da mesma IA (veja uso_das_contas)" },
+    },
+    executar(a, f) {
+      const p = acharProjeto(f, a.projetoId);
+      if (!PROVEDORES.includes(a.agente as Provedor)) throw new Error("agente deve ser claude, codex ou antigravity.");
+      const r = f.adicionarAgente(p.id, a.agente as Provedor, texto(a.conta));
+      if ("erro" in r) throw new Error(r.erro);
+      return `${NOME_PROVEDOR[a.agente as Provedor]} incluído em ${p.nome}.`;
     },
   },
 ];

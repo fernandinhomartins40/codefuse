@@ -2,18 +2,42 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { criarFerramentas, type SessaoFerramentas } from "./ferramentas.js";
 
-function sessaoFalsa(id: string, ocupado = false) {
+function sessaoFalsa(id: string, ocupado = false, provedores = ["claude"]) {
   const chamadas: string[] = [];
   const s = {
-    projeto: { id, nome: id, pasta: "", perfil: "p", prioridade: 1 },
+    projeto: { id, nome: id, pasta: "", prioridade: 1, agentes: provedores.map((provedor) => ({ provedor, perfil: "p" })) },
     ocupado,
+    agente: (p?: string) => (p === "codex" ? { ocupado: true } : { ocupado }),
     resumo: () => ({ id }) as ReturnType<SessaoFerramentas["resumo"]>,
-    enviar: async (t: string) => void chamadas.push(`enviar:${t}`),
+    enviar: async (t: string, p?: string) => void chamadas.push(`enviar:${t}${p ? `:${p}` : ""}`),
     responderPermissao: (pid: string, permitir: boolean) => (chamadas.push(`permissao:${pid}:${permitir}`), pid === "p1"),
-    parar: () => void chamadas.push("parar"),
+    parar: (p?: string) => void chamadas.push(`parar${p ? `:${p}` : ""}`),
   };
   return { s: s as unknown as SessaoFerramentas, chamadas };
 }
+
+test("com dois agentes: sem dizer qual dá erro para perguntar; com agente vai para ele; adicionarAgente usa a gestão", () => {
+  const loja = sessaoFalsa("loja", false, ["claude", "codex"]);
+  const liberados: string[] = [];
+  const pedidos: unknown[] = [];
+  const f = criarFerramentas({
+    sessoes: new Map([["loja", loja.s]]),
+    perfis: () => [],
+    liberar: (id, p) => void liberados.push(`${id}:${p}`),
+    gestao: () => ({ criarProjeto: () => ({}) as never, adicionarAgente: (id, novo) => (pedidos.push([id, novo]), { id }) as never }),
+  });
+  assert.throws(() => f.enviarMensagem("loja", "oi"), /tem mais de um agente \(Claude, Codex\)\. Pergunte qual/);
+  f.enviarMensagem("loja", "oi", "codex");
+  assert.throws(() => f.enviarMensagem("loja", "oi", "antigravity"), /não tem o Antigravity/);
+  f.parar("loja", "codex");
+  f.parar("loja", "claude"); // parado: nada a fazer
+  f.liberar("loja", "codex");
+  f.liberar("loja");
+  assert.deepEqual(loja.chamadas, ["enviar:oi:codex", "parar:codex"]);
+  assert.deepEqual(liberados, ["loja:codex", "loja:undefined"]);
+  f.adicionarAgente("loja", "antigravity", "agy-a");
+  assert.deepEqual(pedidos, [["loja", { provedor: "antigravity", perfil: "agy-a" }]]);
+});
 
 function montar() {
   const loja = sessaoFalsa("loja", true);

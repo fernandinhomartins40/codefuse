@@ -3,7 +3,7 @@
 //   src/voz/vad.ts       -> export function criarVad(opcoes?: { pastaModelos?: string }): Vad
 //   src/jarvis/cerebro.ts -> export function criarCerebro(opcoes: OpcoesCerebro): Cerebro  (API do DeepSeek)
 // A integração (servidor, painel, Electron) depende só destes tipos.
-import type { EstadoModeloVoz, PerfilResumo, ProjetoResumo } from "../tipos.js";
+import type { EstadoModeloVoz, PerfilResumo, ProjetoResumo, Provedor } from "../tipos.js";
 
 export interface Audio {
   amostras: Float32Array; // mono
@@ -57,13 +57,16 @@ export interface Vad {
 export interface FerramentasPainel {
   projetos(): ProjetoResumo[];
   perfis(): PerfilResumo[];
-  enviarMensagem(projetoId: string, texto: string): void;
-  responderPermissao(projetoId: string, permissaoId: string, permitir: boolean): void;
-  parar(projetoId: string): void;
-  liberar(projetoId: string): void; // "Rodar mesmo assim" de um projeto em espera
+  /** agente: provedor do agente; sem ele vai para o principal, e dá erro se o projeto tem mais de um (o assistente pergunta). */
+  enviarMensagem(projetoId: string, texto: string, agente?: Provedor): void;
+  responderPermissao(projetoId: string, permissaoId: string, permitir: boolean): void; // o id do pedido acha o agente
+  parar(projetoId: string, agente?: Provedor): void; // sem agente: todos
+  liberar(projetoId: string, agente?: Provedor): void; // "Rodar mesmo assim" de um projeto em espera; sem agente: todos em espera
   /** Cadastra um projeto quando o usuário pede ("adiciona a pasta C:\dev\x como projeto Y na conta Pessoal").
    *  A conta vem do pedido do usuário; se ele não disser, o assistente pergunta. Devolve erro em texto. */
   criarProjeto(novo: import("../tipos.js").NovoProjeto): ProjetoResumo | { erro: string };
+  /** Põe outra IA no projeto, com a conta dita pelo usuário. Devolve erro em texto. */
+  adicionarAgente(projetoId: string, agente: Provedor, conta: string): ProjetoResumo | { erro: string };
 }
 
 /** Histórico guardado em data/jarvis.json para lembrar da conversa após reiniciar. */
