@@ -404,7 +404,7 @@ export class Sessao extends EventEmitter {
 }
 
 /** Do mais urgente para o menos: o status geral do projeto é o primeiro que algum agente tiver. */
-const URGENCIA: Status[] = ["aguardando_permissao", "erro", "pausado_limite", "em_espera", "trabalhando", "pronto", "parado"];
+const URGENCIA: Status[] = ["aguardando_permissao", "erro", "trabalhando", "pausado_limite", "em_espera", "pronto", "parado"];
 
 const mesmaPasta = (a: string, b: string) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
 

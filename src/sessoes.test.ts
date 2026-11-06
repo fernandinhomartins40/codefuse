@@ -380,3 +380,25 @@ test("motor sem copiarConversa: troca manual de conta começa conversa nova e re
   assert.equal(p.agentes[0].perfil, "agy-b");
   assert.ok(s.log.some((e) => e.tipo === "sistema" && e.texto.includes("inicia uma conversa nova")));
 });
+
+test("status do projeto: agente trabalhando vem antes de pausado e em espera; pedido e erro vêm antes dele", () => {
+  const contaCodex: Perfil = { id: "codex-a", nome: "Codex A", pasta: tmpdir(), provedor: "codex" };
+  const p: Projeto = {
+    id: "dois",
+    nome: "Dois",
+    pasta: tmpdir(),
+    prioridade: 1,
+    agentes: [
+      { provedor: "claude", perfil: "pessoal" },
+      { provedor: "codex", perfil: "codex-a" },
+    ],
+  };
+  const ps = new ProjetoSessoes(p, { perfil: (id) => [perfil, contaCodex].find((x) => x.id === id), motor: (prov) => motorFalso(prov).m });
+  const [a, b] = ps.agentes;
+  const caso = (x: Sessao["status"], y: Sessao["status"]) => ((a.status = x), (b.status = y), ps.resumo().status);
+  assert.equal(caso("pausado_limite", "trabalhando"), "trabalhando");
+  assert.equal(caso("em_espera", "trabalhando"), "trabalhando");
+  assert.equal(caso("erro", "trabalhando"), "erro");
+  assert.equal(caso("trabalhando", "aguardando_permissao"), "aguardando_permissao");
+  assert.equal(caso("pausado_limite", "pronto"), "pausado_limite");
+});
