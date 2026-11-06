@@ -1,6 +1,6 @@
 import type { ProjetoResumo } from "../../../src/tipos";
 import { Button } from "@/components/ui/button";
-import { GRUPOS, hora, tempoRelativo } from "@/lib/projetos";
+import { atividadeDaLista, GRUPOS, hora, tempoRelativo } from "@/lib/projetos";
 
 export function ListaProjetos(props: {
   projetos: ProjetoResumo[]; // já ordenados
@@ -60,7 +60,9 @@ export function ListaProjetos(props: {
                 <span className={`dot s-${p.status}`} aria-hidden="true" />
                 <span className="min-w-0">
                   <span className="block text-sm font-semibold tracking-[-0.01em]">{p.nome}</span>
-                  <span className="row-sub block">{p.atividade}</span>
+                  <span className="row-sub block" title={atividadeDaLista(p)}>
+                    {atividadeDaLista(p)}
+                  </span>
                 </span>
                 <span className="mt-0.5 font-mono text-xs text-fg-3">
                   {p.status === "pausado_limite" && p.pausadoAte ? hora(p.pausadoAte) : tempoRelativo(p.atualizadoEm, props.agora)}

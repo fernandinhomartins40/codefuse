@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { PerfilResumo } from "../../../src/tipos";
+import { NOME_PROVEDOR } from "@/lib/projetos";
 
 const IconeMic = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -67,7 +68,7 @@ export function BarraSuperior(props: {
               type="button"
               onClick={props.onContas}
               className="flex items-center gap-2 rounded-lg border-0 bg-transparent px-2 py-1 text-xs text-fg-2 hover:bg-raised"
-              title={`Conta ${p.nome}: uso na janela atual${p.logado ? "" : " · sem login"}. Abrir contas.`}
+              title={`Conta ${p.nome} (${NOME_PROVEDOR[p.provedor]}): uso na janela atual${p.logado === false ? " · sem login" : p.logado === null ? " · login desconhecido" : ""}. Abrir contas.`}
             >
               <span>{p.nome}</span>
               <span className={`meter${uso !== undefined && uso > 80 ? " hot" : ""}`} aria-hidden="true">
@@ -77,7 +78,7 @@ export function BarraSuperior(props: {
                 {uso === undefined ? "—" : `${Math.round(uso)}%`}
               </span>
             </button>
-            {!p.logado && props.onEntrar && (
+            {p.logado === false && props.onEntrar && (
               <button
                 type="button"
                 className="rounded-md border border-accent bg-accent-bg px-2 py-0.5 text-xs text-accent"
