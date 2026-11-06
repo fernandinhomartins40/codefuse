@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { ListaPastas, NovoPerfil, NovoProjeto, PerfilResumo, ProjetoResumo } from "../../../src/tipos";
+import type { ListaPastas, NovoPerfil, NovoProjeto, PerfilResumo, ProjetoResumo, Provedor } from "../../../src/tipos";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/socket";
-import { ocupado } from "@/lib/projetos";
+import { CONTA_PADRAO, ENTRAR_COM, GRUPO_CONTA, NOME_PROVEDOR, ocupado, PASTA_PADRAO, PROVEDORES } from "@/lib/projetos";
 
 declare global {
   interface Window {
@@ -10,8 +10,7 @@ declare global {
   }
 }
 
-// O servidor pode mandar a pasta da conta; o contrato mínimo não exige.
-type Perfil = PerfilResumo & { pasta?: string };
+const sufixoLogin = (p: PerfilResumo) => (p.logado === false ? " (sem login)" : p.logado === null ? " (login desconhecido)" : "");
 
 const Erro = ({ texto }: { texto: string | null }) =>
   texto ? (
@@ -34,9 +33,22 @@ export function useLogin(perfis: PerfilResumo[], recarregar: () => Promise<void>
   const [aguardando, setAguardando] = useState<string | null>(null);
   const [conectada, setConectada] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const anteriores = useRef<PerfilResumo[] | null>(null);
+  const abriuEm = useRef(0);
 
   useEffect(() => {
-    if (aguardando && perfis.find((p) => p.id === aguardando)?.logado) {
+    if (!aguardando) return;
+    const conta = perfis.find((p) => p.id === aguardando);
+    // Sem arquivo de login (Antigravity) o único sinal é o fim da janela: um evento "perfis" sem nenhuma mudança.
+    // shortcut: nos primeiros 3 s um evento igual ainda pode ser o da criação da conta; trocar por um evento próprio de fim de login no servidor.
+    const janelaFechou =
+      conta?.logado === null &&
+      Date.now() - abriuEm.current > 3000 &&
+      anteriores.current &&
+      anteriores.current !== perfis &&
+      JSON.stringify(anteriores.current) === JSON.stringify(perfis);
+    anteriores.current = perfis;
+    if (conta?.logado || janelaFechou) {
       setConectada(aguardando);
       setAguardando(null);
     }
@@ -45,6 +57,8 @@ export function useLogin(perfis: PerfilResumo[], recarregar: () => Promise<void>
   async function entrar(id: string) {
     setErro(null);
     setConectada(null);
+    anteriores.current = null;
+    abriuEm.current = Date.now();
     const r = await api("POST", `/perfis/${id}/login`, {});
     if (r.ok) setAguardando(id);
     else setErro(r.erro);
@@ -60,12 +74,18 @@ export function useLogin(perfis: PerfilResumo[], recarregar: () => Promise<void>
     return true;
   }
 
+  /** Entrar de um grupo: a conta sem login daquela IA; se não houver, cria uma. */
+  function entrarNaIa(provedor: Provedor) {
+    const sem = perfis.find((p) => p.provedor === provedor && p.logado !== true);
+    void (sem ? entrar(sem.id) : criarEEntrar({ nome: CONTA_PADRAO[provedor], provedor }));
+  }
+
   function cancelar() {
     if (aguardando) void api("POST", `/perfis/${aguardando}/login/cancelar`, {}); // fecha a janela de login, se ainda aberta
     setAguardando(null);
   }
 
-  return { aguardando, conectada, erro, entrar, criarEEntrar, cancelar };
+  return { aguardando, conectada, erro, entrar, entrarNaIa, criarEEntrar, cancelar };
 }
 export type Login = ReturnType<typeof useLogin>;
 
@@ -89,6 +109,12 @@ export function EstadoLogin({ login, perfis }: { login: Login; perfis: PerfilRes
         </span>
       </div>
     );
+  if (login.conectada && perfis.find((p) => p.id === login.conectada)?.logado === null)
+    return (
+      <p role="status" className="m-0 text-[13px] text-fg-2">
+        A janela de login de {nome(login.conectada)} fechou. O login é confirmado na primeira mensagem.
+      </p>
+    );
   if (login.conectada)
     return (
       <p role="status" className="m-0 flex items-center gap-2 text-[13px] font-semibold text-done">
@@ -108,13 +134,13 @@ export function Contas({
   recarregar,
   onFechar,
 }: {
-  perfis: Perfil[];
+  perfis: PerfilResumo[];
   projetos: ProjetoResumo[];
   login: Login;
   recarregar: () => Promise<void>;
   onFechar: () => void;
 }) {
-  const [nova, setNova] = useState(perfis.length === 0);
+  const [nova, setNova] = useState<Provedor | null>(null);
   const [renomeando, setRenomeando] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -131,7 +157,7 @@ export function Contas({
       <div className="flex items-start gap-3 border-b border-line px-5 py-3.5">
         <div className="flex flex-1 flex-col gap-0.5">
           <h1 className="m-0 text-[22px] leading-tight font-semibold tracking-[-0.02em]">Contas</h1>
-          <p className="m-0 text-[13px] text-fg-2">Cada conta fica logada ao mesmo tempo. A troca de conta de um projeto é manual.</p>
+          <p className="m-0 text-[13px] text-fg-2">Cada conta fica logada ao mesmo tempo. A troca de conta é sempre manual, no projeto.</p>
         </div>
         <Button onClick={onFechar}>Fechar</Button>
       </div>
@@ -141,67 +167,78 @@ export function Contas({
         <Erro texto={erro} />
       </div>
 
-      <ul className="m-0 list-none border-t border-line p-0" aria-label="Contas">
-        {perfis.map((p) => {
-          const usam = projetos.filter((x) => x.perfil === p.id);
-          const uso = p.usoPercentual;
-          return (
-            <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-5 py-3">
-              <span className={`dot ${p.logado ? "s-pronto" : "s-parado"} mt-0`} aria-hidden="true" />
-              <div className="flex min-w-0 flex-1 flex-col">
-                {renomeando === p.id ? (
-                  <FormNome
-                    inicial={p.nome}
-                    onSalvar={async (nome) => (await chamar("PATCH", `/perfis/${p.id}`, { nome })) && setRenomeando(null)}
-                    onCancelar={() => setRenomeando(null)}
-                  />
-                ) : (
-                  <span className="text-sm font-semibold">{p.nome}</span>
-                )}
-                <span className="text-xs text-fg-2">
-                  {p.logado ? "Logada" : "Sem login"}
-                  {" · "}
-                  {usam.length === 0 ? "nenhum projeto" : usam.length === 1 ? "1 projeto" : `${usam.length} projetos`}
-                </span>
-                {p.pasta && (
-                  <span className="truncate font-mono text-xs text-fg-3" title={p.pasta}>
-                    {p.pasta}
-                  </span>
-                )}
-              </div>
-              <span className="flex items-center gap-2 text-xs text-fg-2" aria-label={uso === undefined ? "uso sem dado" : `uso ${Math.round(uso)}%`}>
-                <span className={`meter${uso !== undefined && uso > 80 ? " hot" : ""}`} aria-hidden="true">
-                  <i style={{ width: `${Math.min(100, uso ?? 0)}%` }} />
-                </span>
-                <span className="font-mono">{uso === undefined ? "—" : `${Math.round(uso)}%`}</span>
-              </span>
-              <span className="flex gap-2">
-                {!p.logado && (
-                  <Button variant={login.aguardando ? "contorno" : "solido"} onClick={() => login.entrar(p.id)}>
-                    Entrar
-                  </Button>
-                )}
-                <Button onClick={() => setRenomeando(p.id)}>Renomear</Button>
-                <Button
-                  disabled={usam.length > 0}
-                  title={usam.length ? `Usada por ${usam.map((x) => x.nome).join(", ")}` : undefined}
-                  onClick={() => chamar("DELETE", `/perfis/${p.id}`)}
-                >
-                  Remover
+      {PROVEDORES.map((provedor) => {
+        const contas = perfis.filter((p) => p.provedor === provedor);
+        return (
+          <section key={provedor} aria-label={GRUPO_CONTA[provedor]} className="border-b border-line">
+            <div className="flex flex-wrap items-center gap-2 px-5 pt-3.5 pb-2">
+              <h2 className="rotulo m-0 flex-1">{GRUPO_CONTA[provedor]}</h2>
+              <Button className="px-2.5 py-1 text-xs" aria-label={`Nova conta ${NOME_PROVEDOR[provedor]}`} onClick={() => setNova(nova === provedor ? null : provedor)}>
+                Nova conta
+              </Button>
+              {contas.length === 0 && (
+                <Button className="px-2.5 py-1 text-xs" aria-label={ENTRAR_COM[provedor]} onClick={() => login.entrarNaIa(provedor)}>
+                  Entrar
                 </Button>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-
-      <div className="px-5 py-4">
-        {nova ? (
-          <FormNovaConta login={login} onFechar={() => setNova(false)} />
-        ) : (
-          <Button onClick={() => setNova(true)}>+ Nova conta</Button>
-        )}
-      </div>
+              )}
+            </div>
+            {provedor === "antigravity" && <p className="dica m-0 px-5 pb-2">O login do Google fica no Windows: uma conta por usuário.</p>}
+            {contas.length === 0 && <p className="dica m-0 px-5 pb-3">Nenhuma conta.</p>}
+            <ul className="m-0 list-none p-0" aria-label={`Contas ${GRUPO_CONTA[provedor]}`}>
+              {contas.map((p) => {
+                const usam = projetos.filter((x) => x.agentes.some((a) => a.perfil === p.id));
+                const uso = p.usoPercentual;
+                return (
+                  <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-5 py-3">
+                    <span className={`dot ${p.logado ? "s-pronto" : "s-parado"} mt-0`} aria-hidden="true" />
+                    <div className="flex min-w-0 flex-1 basis-40 flex-col">
+                      {renomeando === p.id ? (
+                        <FormNome
+                          inicial={p.nome}
+                          onSalvar={async (nome) => (await chamar("PATCH", `/perfis/${p.id}`, { nome })) && setRenomeando(null)}
+                          onCancelar={() => setRenomeando(null)}
+                        />
+                      ) : (
+                        <span className="text-sm font-semibold">{p.nome}</span>
+                      )}
+                      <span className="text-xs text-fg-2">
+                        {p.logado ? "Logada" : p.logado === null ? "Login desconhecido" : "Sem login"}
+                        {" · "}
+                        {usam.length === 0 ? "nenhum projeto" : usam.length === 1 ? "1 projeto" : `${usam.length} projetos`}
+                      </span>
+                      <span className="truncate font-mono text-xs text-fg-3" title={p.pasta}>
+                        {p.pasta}
+                      </span>
+                    </div>
+                    <span className="flex items-center gap-2 text-xs text-fg-2" aria-label={uso === undefined ? "uso sem dado" : `uso ${Math.round(uso)}%`}>
+                      <span className={`meter${uso !== undefined && uso > 80 ? " hot" : ""}`} aria-hidden="true">
+                        <i style={{ width: `${Math.min(100, uso ?? 0)}%` }} />
+                      </span>
+                      <span className="font-mono">{uso === undefined ? "—" : `${Math.round(uso)}%`}</span>
+                    </span>
+                    <span className="flex gap-2">
+                      {p.logado !== true && <Button onClick={() => login.entrar(p.id)}>Entrar</Button>}
+                      <Button onClick={() => setRenomeando(p.id)}>Renomear</Button>
+                      <Button
+                        disabled={usam.length > 0}
+                        title={usam.length ? `Usada por ${usam.map((x) => x.nome).join(", ")}` : undefined}
+                        onClick={() => chamar("DELETE", `/perfis/${p.id}`)}
+                      >
+                        Remover
+                      </Button>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            {nova === provedor && (
+              <div className="border-t border-line px-5 py-4">
+                <FormNovaConta login={login} provedor={provedor} onFechar={() => setNova(null)} />
+              </div>
+            )}
+          </section>
+        );
+      })}
     </main>
   );
 }
@@ -225,16 +262,16 @@ function FormNome({ inicial, onSalvar, onCancelar }: { inicial: string; onSalvar
   );
 }
 
-function FormNovaConta({ login, onFechar }: { login: Login; onFechar?: () => void }) {
+function FormNovaConta({ login, provedor, onFechar }: { login: Login; provedor: Provedor; onFechar: () => void }) {
   const [nome, setNome] = useState("");
   const [pasta, setPasta] = useState("");
   return (
     <form
       className="flex max-w-[480px] flex-col gap-2.5"
-      aria-label="Nova conta"
+      aria-label={`Nova conta ${GRUPO_CONTA[provedor]}`}
       onSubmit={async (e) => {
         e.preventDefault();
-        if (await login.criarEEntrar({ nome: nome.trim(), ...(pasta.trim() ? { pasta: pasta.trim() } : {}) })) onFechar?.();
+        if (await login.criarEEntrar({ nome: nome.trim(), provedor, ...(pasta.trim() ? { pasta: pasta.trim() } : {}) })) onFechar();
       }}
     >
       <label className="flex flex-col gap-1 text-[13px]">
@@ -245,14 +282,14 @@ function FormNovaConta({ login, onFechar }: { login: Login; onFechar?: () => voi
         <summary className="cursor-pointer">Avançado</summary>
         <label className="mt-2 flex flex-col gap-1">
           <span className="rotulo">Pasta da conta</span>
-          <input className="campo font-mono text-[13px]" placeholder="Padrão: %USERPROFILE%\.claude-<nome>" value={pasta} onChange={(e) => setPasta(e.target.value)} />
+          <input className="campo font-mono text-[13px]" placeholder={`Padrão: ${PASTA_PADRAO[provedor]}`} value={pasta} onChange={(e) => setPasta(e.target.value)} />
         </label>
       </details>
       <span className="flex gap-2">
         <Button type="submit" variant={login.aguardando ? "contorno" : "solido"} disabled={!nome.trim()}>
           Criar e entrar
         </Button>
-        {onFechar && <Button onClick={onFechar}>Cancelar</Button>}
+        <Button onClick={onFechar}>Cancelar</Button>
       </span>
     </form>
   );
@@ -276,7 +313,12 @@ export function FormProjeto({
 }) {
   const [nome, setNome] = useState(projeto?.nome ?? "");
   const [pasta, setPasta] = useState(projeto?.pasta ?? "");
-  const [perfil, setPerfil] = useState(perfis.find((p) => p.logado)?.id ?? perfis[0]?.id ?? "");
+  const inicial = perfis.find((p) => p.logado) ?? perfis.find((p) => p.logado === null) ?? perfis[0];
+  const [provedor, setProvedor] = useState<Provedor>(inicial?.provedor ?? "claude");
+  const contas = perfis.filter((p) => p.provedor === provedor);
+  const [escolhida, setEscolhida] = useState(inicial?.id ?? "");
+  // A escolha vale enquanto for desta IA; ao trocar de IA, a conta logada dela.
+  const perfil = contas.some((p) => p.id === escolhida) ? escolhida : (contas.find((p) => p.logado !== false) ?? contas[0])?.id ?? "";
   const [prioridade, setPrioridade] = useState(projeto ? String(projeto.prioridade) : "");
   const [navegando, setNavegando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -301,7 +343,7 @@ export function FormProjeto({
     if (prioridade.trim()) corpo.prioridade = Number(prioridade);
     const r = projeto
       ? await api<ProjetoResumo>("PATCH", `/projetos/${projeto.id}`, corpo)
-      : await api<ProjetoResumo>("POST", "/projetos", { ...corpo, perfil });
+      : await api<ProjetoResumo>("POST", "/projetos", { ...corpo, perfil, provedor });
     if (r.ok) onPronto(r.dados?.id ?? projeto!.id);
     else setErro(r.erro);
   }
@@ -343,28 +385,40 @@ export function FormProjeto({
           {navegando && <NavegadorPastas inicial={pasta} onUsar={usarPasta} onFechar={() => setNavegando(false)} />}
         </div>
         {!projeto && (
-          <div className="flex flex-col gap-1 text-[13px]">
-            <label htmlFor="conta-projeto" className="rotulo">
-              Conta
-            </label>
-            {perfis.length ? (
-              <select id="conta-projeto" className="campo" value={perfil} onChange={(e) => setPerfil(e.target.value)}>
-                {perfis.map((p) => (
-                  <option key={p.id} value={p.id} className="bg-panel">
-                    {p.nome}
-                    {p.logado ? "" : " (sem login)"}
+          <>
+            <div className="flex flex-col gap-1 text-[13px]">
+              <label htmlFor="ia-projeto" className="rotulo">
+                IA inicial
+              </label>
+              <select id="ia-projeto" className="campo" value={provedor} onChange={(e) => setProvedor(e.target.value as Provedor)}>
+                {PROVEDORES.map((x) => (
+                  <option key={x} value={x} className="bg-panel">
+                    {NOME_PROVEDOR[x]}
                   </option>
                 ))}
               </select>
-            ) : (
-              <span className="text-fg-2">
-                Nenhuma conta.{" "}
-                <button type="button" className="border-0 bg-transparent p-0 text-accent underline" onClick={onContas}>
-                  Criar uma conta
+              <span className="dica">Dá para adicionar as outras depois, nas abas do projeto.</span>
+            </div>
+            <div className="flex flex-col gap-1 text-[13px]">
+              <label htmlFor="conta-projeto" className="rotulo">
+                Conta
+              </label>
+              {contas.length ? (
+                <select id="conta-projeto" className="campo" value={perfil} onChange={(e) => setEscolhida(e.target.value)}>
+                  {contas.map((p) => (
+                    <option key={p.id} value={p.id} className="bg-panel">
+                      {p.nome}
+                      {sufixoLogin(p)}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <button type="button" className="self-start border-0 bg-transparent p-0 text-accent underline" onClick={onContas}>
+                  Conectar conta {NOME_PROVEDOR[provedor]}
                 </button>
-              </span>
-            )}
-          </div>
+              )}
+            </div>
+          </>
         )}
         <label className="flex flex-col gap-1 text-[13px]">
           <span className="rotulo">Prioridade (opcional)</span>
@@ -513,11 +567,8 @@ export function BoasVindas({
   onContas: () => void;
   onVoz: () => void;
 }) {
-  const logada = perfis.find((p) => p.logado);
-  const primeira = () => {
-    const sem = perfis.find((p) => !p.logado);
-    void (sem ? login.entrar(sem.id) : login.criarEEntrar({ nome: "Pessoal" }));
-  };
+  // Basta uma conta. Login desconhecido (Antigravity) não é sem login.
+  const logada = perfis.find((p) => p.logado) ?? perfis.find((p) => p.logado === null);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-6">
@@ -525,14 +576,18 @@ export function BoasVindas({
         <h1 className="m-0 text-[22px] leading-tight font-semibold tracking-[-0.02em]">Bem-vindo ao codefuse</h1>
         <p className="m-0 mt-1 text-[13px] text-fg-2">Três passos para começar.</p>
         <ol className="m-0 mt-3 list-none border-t border-line p-0">
-          <Passo n={1} titulo={logada ? `Conta ${logada.nome} conectada` : "Conecte sua conta Claude"} feito={!!logada}>
+          <Passo n={1} titulo={logada ? `Conta ${logada.nome} ${logada.logado ? "conectada" : "adicionada"}` : "Conecte uma conta"} feito={!!logada}>
             {!logada && !login.aguardando && (
               <>
-                <Button variant="solido" className="self-start px-4 py-2 text-sm" onClick={primeira}>
-                  Entrar com a conta Claude
-                </Button>
+                <span className="flex flex-wrap gap-2">
+                  {PROVEDORES.map((x, i) => (
+                    <Button key={x} variant={i === 0 ? "solido" : "contorno"} className="px-4 py-2 text-sm" onClick={() => login.entrarNaIa(x)}>
+                      {ENTRAR_COM[x]}
+                    </Button>
+                  ))}
+                </span>
                 <p className="m-0 text-[13px] text-fg-2">
-                  Uma janela de login abre. Entre em claude.ai no navegador.
+                  Uma janela de login abre. Entre na conta pelo navegador.
                   <br />O codefuse atualiza sozinho quando terminar.
                 </p>
               </>
