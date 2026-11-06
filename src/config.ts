@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { readFileSync, existsSync, mkdirSync, renameSync, rmSync, openSync, writeSync, fsyncSync, closeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,7 +37,7 @@ export interface Projeto {
 export interface EstadoProjetoSalvo {
   sessionId?: string;
   log?: EntradaLog[]; // últimas 30
-  pausa?: { ate: number; fila: string[] }; // RF-12: pausa por limite com horário, para a retomada sobreviver ao reinício
+  pausa?: { ate: number; fila: string[] }; // RF-12: pausa por limite (ate 0: sem horário, espera o Retomar), sobrevive ao reinício
   copia?: string; // pasta da cópia isolada (git worktree) em uso por este agente
 }
 
@@ -82,11 +82,43 @@ export function gravarAtomico(arquivo: string, texto: string): void {
   mkdirSync(dirname(arquivo), { recursive: true });
   const temp = `${arquivo}.${process.pid}.tmp`;
   try {
-    writeFileSync(temp, texto);
+    const fd = openSync(temp, "w");
+    try {
+      writeSync(fd, texto);
+      fsyncSync(fd); // os dados chegam ao disco antes do rename: numa queda de energia não sobra arquivo vazio
+    } finally {
+      closeSync(fd);
+    }
     renameSync(temp, arquivo);
   } catch (e) {
     rmSync(temp, { force: true });
     throw e;
+  }
+}
+
+/** Texto do arquivo sem o BOM que o Bloco de Notas e o PowerShell 5.1 põem no UTF-8. */
+function lerTexto(arquivo: string): string {
+  const t = readFileSync(arquivo, "utf8");
+  return t.charCodeAt(0) === 0xfeff ? t.slice(1) : t;
+}
+
+/**
+ * JSON de data/: ausente é undefined; inválido é renomeado para <nome>.corrompido-<data> (o conteúdo fica guardado,
+ * a próxima gravação não o apaga), avisa no log e devolve undefined.
+ */
+export function lerJsonDeDados(arquivo: string): unknown {
+  if (!existsSync(arquivo)) return undefined;
+  try {
+    return JSON.parse(lerTexto(arquivo));
+  } catch (e) {
+    const copia = `${arquivo}.corrompido-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+    try {
+      renameSync(arquivo, copia);
+      console.error(`${arquivo} inválido (${(e as Error).message}). Guardado em ${copia}; começando sem ele.`);
+    } catch (r) {
+      console.error(`${arquivo} inválido e não deu para guardar uma cópia: ${(r as Error).message}.`);
+    }
+    return undefined;
   }
 }
 
@@ -96,7 +128,7 @@ export type ArquivoConfig = "perfis.json" | "projetos.json";
 export function lerConfig<T>(nome: ArquivoConfig): T[] {
   const arquivo = join(DADOS, "config", nome);
   if (!existsSync(arquivo)) return [];
-  const lista = JSON.parse(readFileSync(arquivo, "utf8"));
+  const lista = JSON.parse(lerTexto(arquivo));
   if (!Array.isArray(lista)) throw new Error(`config/${nome} deve ser uma lista.`);
   // Migração automática do formato antigo: quem lê já recebe o novo, e a próxima gravação o fixa no arquivo.
   return (nome === "perfis.json" ? lista.map(migrarPerfil) : lista.map(migrarProjeto)) as T[];
@@ -128,12 +160,7 @@ export function salvarNoAgente(projetoId: string, provedor: Provedor, mudanca: P
 const ARQUIVO_ESTADO = join(DADOS, "data", "estado.json");
 
 export function lerEstadoSalvo(): EstadoSalvo {
-  if (!existsSync(ARQUIVO_ESTADO)) return {};
-  try {
-    return migrarEstado(JSON.parse(readFileSync(ARQUIVO_ESTADO, "utf8")));
-  } catch {
-    return {};
-  }
+  return migrarEstado(lerJsonDeDados(ARQUIVO_ESTADO));
 }
 
 /** Nunca lança: chamado no meio dos turnos, uma falha de disco não pode derrubar a sessão. */
@@ -153,7 +180,7 @@ export function perfilDoRoteador(perfis: Perfil[], logado: (p: Perfil) => boolea
   const arquivo = join(DADOS, "config", "voz.json");
   let id: unknown;
   try {
-    if (existsSync(arquivo)) id = JSON.parse(readFileSync(arquivo, "utf8"))?.perfilRoteador;
+    if (existsSync(arquivo)) id = JSON.parse(lerTexto(arquivo))?.perfilRoteador;
   } catch {
     console.error("config/voz.json inválido; usando o primeiro perfil logado.");
   }
@@ -172,7 +199,7 @@ const ARQUIVO_VOZ = () => join(DADOS, "config", "voz.json");
 
 export function lerConfigVoz(): ConfigVoz {
   try {
-    return existsSync(ARQUIVO_VOZ()) ? (JSON.parse(readFileSync(ARQUIVO_VOZ(), "utf8")) ?? {}) : {};
+    return existsSync(ARQUIVO_VOZ()) ? (JSON.parse(lerTexto(ARQUIVO_VOZ())) ?? {}) : {};
   } catch {
     return {};
   }
@@ -187,12 +214,8 @@ export function salvarConfigVoz(mudanca: Partial<ConfigVoz>): void {
 const ARQUIVO_JARVIS = () => join(DADOS, "data", "jarvis.json");
 
 export function lerHistoricoJarvis<T>(): T[] {
-  try {
-    const h = JSON.parse(readFileSync(ARQUIVO_JARVIS(), "utf8"))?.historico;
-    return Array.isArray(h) ? h : [];
-  } catch {
-    return [];
-  }
+  const h = (lerJsonDeDados(ARQUIVO_JARVIS()) as { historico?: unknown } | null | undefined)?.historico;
+  return Array.isArray(h) ? h : [];
 }
 
 export function salvarHistoricoJarvis(historico: unknown[]): void {

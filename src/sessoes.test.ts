@@ -402,3 +402,98 @@ test("status do projeto: agente trabalhando vem antes de pausado e em espera; pe
   assert.equal(caso("trabalhando", "aguardando_permissao"), "aguardando_permissao");
   assert.equal(caso("pausado_limite", "pronto"), "pausado_limite");
 });
+
+test("R3-01: depois do aviso de limite o turno segue contando; Parar + nova mensagem não abre 2º turno", async () => {
+  let soltar!: () => void;
+  const { m, turnos } = motorFalso("codex", [
+    async (op) => {
+      op.eventos.limite({ recusado: true, renovaEm: Date.now() + 3_600_000 });
+      await new Promise<void>((r) => (soltar = r)); // o motor ainda não devolveu o turno
+      return { ok: false, erro: "limite", limiteAtingido: true };
+    },
+  ]);
+  const p = projetoCodex();
+  const s = new Sessao(p, p.agentes[0], contaCodex, m, {}, { agendar: () => () => {} });
+  const turno1 = s.enviar("um");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(s.status, "pausado_limite");
+  assert.equal(s.ocupado, true, "o turno ainda roda");
+  assert.throws(() => s.trocarPerfil({ ...contaCodex, id: "codex-b", nome: "Codex B" }), /Pare o projeto antes/);
+  s.parar();
+  assert.equal(s.ocupado, true);
+  await s.enviar("dois");
+  assert.equal(turnos.length, 1, "nada de turno simultâneo");
+  assert.throws(() => s.trocarPerfil({ ...contaCodex, id: "codex-b", nome: "Codex B" }), /Pare o projeto antes/);
+  soltar();
+  await turno1;
+  assert.deepEqual(
+    turnos.map((t) => [t.texto, t.conta.id]),
+    [
+      ["um", "codex-a"],
+      ["dois", "codex-a"],
+    ],
+  );
+  assert.equal(s.status, "pronto", "o fim do turno antigo não pisa no estado do novo");
+  assert.equal(s.ocupado, false);
+});
+
+test("R3-03: pausa sem horário é salva, sobrevive ao reinício e Retomar segue a fila na MESMA conta", async () => {
+  const { m } = motorFalso("antigravity", [async () => ({ ok: false, erro: "sem cota", limiteAtingido: true })]);
+  const conta: Perfil = { ...contaCodex, provedor: "antigravity" };
+  const p: Projeto = { ...projetoCodex(), agentes: [{ provedor: "antigravity", perfil: "codex-a" }] };
+  const agendados: (() => void)[] = [];
+  const antes = new Sessao(p, p.agentes[0], conta, m, {}, { agendar: (fn) => (agendados.push(fn), () => {}) });
+  let salvo = antes.estadoSalvo();
+  antes.on("persistir", () => (salvo = antes.estadoSalvo()));
+  await antes.enviar("faz o checkout");
+  await antes.enviar("e o carrinho");
+  assert.equal(antes.status, "pausado_limite");
+  assert.deepEqual(salvo.pausa, { ate: 0, fila: [MENSAGEM_RETOMADA, "e o carrinho"] });
+  assert.throws(() => new Sessao(p, p.agentes[0], conta, m).retomar(), /não está pausado/);
+
+  // Reinício: volta pausado, sem agendar nada.
+  const depois = motorFalso("antigravity");
+  const s = new Sessao(p, p.agentes[0], conta, depois.m, JSON.parse(JSON.stringify(salvo)), { agendar: (fn) => (agendados.push(fn), () => {}) });
+  assert.equal(s.status, "pausado_limite");
+  assert.equal(agendados.length, 0);
+  let ultimo = s.estadoSalvo();
+  s.on("persistir", () => (ultimo = s.estadoSalvo()));
+  s.retomar();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(
+    depois.turnos.map((t) => [t.texto, t.conta.id]),
+    [
+      [MENSAGEM_RETOMADA, "codex-a"],
+      ["e o carrinho", "codex-a"],
+    ],
+  );
+  assert.equal(s.perfil.id, "codex-a");
+  assert.equal(s.status, "pronto");
+  assert.equal(ultimo.pausa, undefined);
+
+  // Parar a pausa sem horário também tira a pausa salva.
+  const q = new Sessao(p, p.agentes[0], conta, depois.m, JSON.parse(JSON.stringify(salvo)));
+  let doQ = q.estadoSalvo();
+  q.on("persistir", () => (doQ = q.estadoSalvo()));
+  q.parar();
+  assert.equal(doQ.pausa, undefined);
+});
+
+test("R4-08: depois de um erro a fila fica parada e segue, na ordem, com a próxima mensagem", async () => {
+  const { m, turnos } = motorFalso("codex", [async () => ({ ok: false, erro: "Erro: caiu" })]);
+  const p = projetoCodex();
+  const s = new Sessao(p, p.agentes[0], contaCodex, m);
+  const turno = s.enviar("primeira");
+  await s.enviar("segunda");
+  await turno;
+  assert.equal(s.status, "erro");
+  assert.deepEqual(s.filaAtual, ["segunda"]);
+  assert.equal(turnos.length, 1);
+  await s.enviar("terceira");
+  assert.deepEqual(
+    turnos.map((t) => t.texto),
+    ["primeira", "segunda", "terceira"],
+  );
+  assert.equal(s.status, "pronto");
+});

@@ -35,7 +35,9 @@ function montar() {
   const eventos: EventoWs[] = [];
   const logins: string[] = [];
   const terminar: (() => void)[] = []; // o aoTerminar de cada janela aberta
+  const chavesApagadas: string[] = []; // cofre falso: o teste não toca no Gerenciador de Credenciais
   const g = criarGestao({
+    apagarChave: (id, provedor) => (chavesApagadas.push(`${id}:${provedor}`), true),
     perfis,
     sessoes,
     abrirSessao: (projeto) => {
@@ -50,7 +52,7 @@ function montar() {
     reavaliar: () => {},
     abrirLogin: (p, _c, _aoLogar, aoTerminar) => (logins.push(`abrir:${p.id}`), terminar.push(aoTerminar), () => void logins.push(`cancelar:${p.id}`)),
   });
-  return { g, perfis, sessoes, eventos, logins, terminar };
+  return { g, perfis, sessoes, eventos, logins, terminar, chavesApagadas };
 }
 
 const status = (fn: () => unknown) => {
@@ -168,11 +170,14 @@ test("comando de login: janela explícita, env limpo, CLAUDE_CONFIG_DIR da conta
   assert.match(c.linha, /^-NoProfile -NonInteractive -EncodedCommand [A-Za-z0-9+/=]+$/);
   const externo = Buffer.from(c.linha.split(" ").at(-1)!, "base64").toString("utf16le");
   // a janela visível vem do Start-Process; `cmd /c start` com windowsHide deixava o login invisível
-  const interno = externo.match(/^Start-Process powershell\.exe -Wait -ArgumentList '-NoProfile','-NoExit','-EncodedCommand','([A-Za-z0-9+/=]+)'$/)![1];
+  // WaitForExit espera só a janela; -Wait esperaria também o navegador aberto pelo login
+  const interno = externo.match(/^\$p = Start-Process powershell\.exe -PassThru -ArgumentList '-NoProfile','-NoExit','-EncodedCommand','([A-Za-z0-9+/=]+)'; \$p\.WaitForExit\(\)$/)![1];
   assert.equal(Buffer.from(interno, "base64").toString("utf16le"), scriptLogin("Casa d'Ana", "C:\\x\\claude.exe"));
   assert.match(c.script, /WindowTitle = 'codefuse: entrar na conta Casa d''Ana'/);
   assert.match(c.script, /codefuse: entrar na conta Casa d''Ana\. O navegador vai abrir; entre com a conta Claude que deve ficar em Casa d''Ana\. Esta janela fecha sozinha quando terminar\./);
   assert.match(c.script, /& 'C:\\x\\claude\.exe' auth login --claudeai/);
+  // o PowerShell também fecha a string em ‘ ’ ‚ ‛: todas dobradas
+  assert.match(scriptLogin("Casa d\u2019Ana \u2018\u201A\u201B", "x"), /WindowTitle = 'codefuse: entrar na conta Casa d\u2019\u2019Ana \u2018\u2018\u201A\u201A\u201B\u201B'/);
 });
 
 test("login: simular só devolve o comando; abrir de novo cancela a janela anterior; cancelar", () => {
@@ -280,4 +285,34 @@ test("fim do login: avisa quando a janela fecha, não ao cancelar nem ao reabrir
   g.cancelarLogin("janela");
   atual();
   assert.equal(fins().length, 1);
+});
+
+test("R2-04: nome de conta repetido no mesmo provedor é recusado (sem diferenciar maiúsculas); em outro provedor, aceito", () => {
+  const { g } = montar();
+  g.criarPerfil({ nome: "Repetida", pasta: join(DADOS, "contas", "repetida") });
+  assert.equal(status(() => g.criarPerfil({ nome: "repetida", pasta: join(DADOS, "contas", "repetida-2") })), "409 Já existe a conta Repetida do Claude.");
+  assert.equal(g.criarPerfil({ nome: "Repetida", provedor: "codex" }).provedor, "codex");
+  g.criarPerfil({ nome: "Outra repetida", pasta: join(DADOS, "contas", "outra-repetida") });
+  assert.equal(status(() => g.editarPerfil("outra-repetida", { nome: "REPETIDA" })), "409 Já existe a conta Repetida do Claude.");
+  assert.equal(status(() => g.editarPerfil("repetida", { nome: "Repetida" })), "ok", "o próprio nome não conta");
+});
+
+test("R4-06: remover o projeto esquece as chaves de API dele no cofre, de todos os provedores", () => {
+  const { g, chavesApagadas } = montar();
+  g.criarPerfil({ nome: "Cofre", pasta: join(DADOS, "contas", "cofre") });
+  g.criarProjeto({ nome: "Com chave", pasta: mkdtempSync(join(tmpdir(), "projeto-")), perfil: "cofre" });
+  g.removerProjeto("com-chave");
+  assert.deepEqual(chavesApagadas, ["com-chave:claude", "com-chave:codex", "com-chave:antigravity"]);
+});
+
+test("R5-11: perfis.json com BOM (Bloco de Notas, PowerShell 5.1) é lido", async () => {
+  const { lerConfig } = await import("./config.js");
+  const arquivo = join(DADOS, "config", "perfis.json");
+  const antes = readFileSync(arquivo, "utf8");
+  try {
+    writeFileSync(arquivo, String.fromCharCode(0xfeff) + antes);
+    assert.deepEqual(lerConfig("perfis.json"), JSON.parse(antes));
+  } finally {
+    writeFileSync(arquivo, antes);
+  }
 });

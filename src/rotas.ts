@@ -137,6 +137,15 @@ export function registrarRotas(app: express.Express, d: DepsRotas): void {
     res.json({ ok: true });
   });
 
+  // RF-12: sai da pausa por limite e segue a fila na MESMA conta (a pausa sem horário só sai por aqui).
+  app.post(nasDuas("retomar"), (req, res) => {
+    const s = obterAgente(req, res);
+    if (!s) return;
+    if (s.status !== "pausado_limite") return void res.status(409).json({ erro: "O projeto não está pausado por limite." });
+    s.retomar();
+    res.json({ ok: true });
+  });
+
   // RF-17: "Rodar mesmo assim". Vale até o uso da conta cair abaixo de 80%.
   app.post(nasDuas("liberar"), (req, res) => {
     const s = obterAgente(req, res);

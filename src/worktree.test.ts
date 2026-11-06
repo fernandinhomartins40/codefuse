@@ -36,7 +36,7 @@ test("cópia isolada: cria do HEAD, junta sem conflito, conflito devolve 409 e d
   assert.equal(copia, pastaDaCopia(pasta, "loja", "codex"));
   assert.equal(resolve(copia), resolve(pasta, "..", ".codefuse-worktrees", "loja-codex"));
   assert.equal(readFileSync(join(copia, "a.txt"), "utf8"), "um\n");
-  assert.equal(git(copia, "branch", "--show-current"), "codefuse/codex");
+  assert.equal(git(copia, "branch", "--show-current"), "codefuse/loja-codex");
   assert.equal(await criarCopia(pasta, "loja", "codex"), copia, "reaproveita a mesma cópia");
 
   // Trabalho do agente sem commit: juntar salva na cópia e faz o merge na principal.
@@ -68,9 +68,9 @@ test("cópia isolada: cria do HEAD, junta sem conflito, conflito devolve 409 e d
   assert.equal(existsSync(join(pasta, ".git", "MERGE_HEAD")), false);
   assert.equal(readFileSync(join(pasta, "a.txt"), "utf8"), "principal\n");
 
-  await descartarCopia(pasta, copia, "codex");
+  await descartarCopia(pasta, copia, "loja", "codex");
   assert.equal(existsSync(copia), false);
-  assert.equal(git(pasta, "branch", "--list", "codefuse/codex"), "");
+  assert.equal(git(pasta, "branch", "--list", "codefuse/loja-codex"), "");
   assert.equal(await criarCopia(mkdtempSync(join(tmpdir(), "sem-git-")), "x", "codex"), undefined, "fora de um repositório");
 });
 
@@ -183,4 +183,28 @@ test("fora de um repositório git ou com isolar false: avisa no log e segue na m
     codex.soltar();
     await Promise.all([t1, t2]);
   }
+});
+
+test("R3-04: dois projetos em subpastas do mesmo repositório isolam em branches próprios; cópia antiga segue no branch dela", async () => {
+  const pasta = repo();
+  for (const sub of ["web", "api"]) {
+    mkdirSync(join(pasta, sub));
+    writeFileSync(join(pasta, sub, "x.txt"), `${sub}\n`);
+  }
+  git(pasta, "add", "-A");
+  git(pasta, "commit", "-q", "-m", "subpastas");
+  const web = (await criarCopia(join(pasta, "web"), "web", "codex"))!;
+  const api = (await criarCopia(join(pasta, "api"), "api", "codex"))!;
+  assert.equal(git(web, "branch", "--show-current"), "codefuse/web-codex");
+  assert.equal(git(api, "branch", "--show-current"), "codefuse/api-codex");
+  await descartarCopia(join(pasta, "web"), web, "web", "codex");
+  assert.ok(git(pasta, "rev-parse", "--verify", "refs/heads/codefuse/api-codex"), "descartar um não apaga o branch do outro");
+
+  // Cópia criada antes da mudança (branch codefuse/<provedor>): juntar e descartar usam o branch dela.
+  const antiga = pastaDaCopia(pasta, "loja", "claude");
+  git(pasta, "worktree", "add", "-b", "codefuse/claude", antiga, "HEAD");
+  writeFileSync(join(antiga, "velho.txt"), "antigo\n");
+  assert.deepEqual((await juntarCopia(pasta, antiga, "claude")).arquivos, ["velho.txt"]);
+  await descartarCopia(pasta, antiga, "loja", "claude");
+  assert.equal(git(pasta, "branch", "--list", "codefuse/claude"), "");
 });

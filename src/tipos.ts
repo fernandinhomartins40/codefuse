@@ -43,7 +43,7 @@ export interface AgenteResumo {
   cobranca: Cobranca;
   temChave: boolean;
   pasta: string; // onde o agente trabalha: a cópia isolada ou a pasta do projeto
-  isolado: boolean; // trabalha numa cópia isolada (git worktree, branch codefuse/<provedor>)
+  isolado: boolean; // trabalha numa cópia isolada (git worktree, branch codefuse/<projeto>-<provedor>)
 }
 
 /**

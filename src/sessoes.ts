@@ -6,7 +6,7 @@ import type { AgenteProjeto, EstadoProjetoSalvo, Perfil, Projeto } from "./confi
 import type { AgenteResumo, EntradaLog, ProjetoResumo, Status } from "./tipos.js";
 import { NOME_PROVEDOR, type InfoLimite, type Motor, type Provedor, type RespostaPermissao } from "./motores/contrato.js";
 import { lerChave as lerChaveDoCofre } from "./chaves.js";
-import { criarCopia } from "./worktree.js";
+import { branchDa, criarCopia } from "./worktree.js";
 
 interface PermissaoPendente {
   id: string;
@@ -57,6 +57,7 @@ export class Sessao extends EventEmitter {
   private abort?: AbortController;
   private cancelarTimer?: () => void;
   private limiteAtingidoNesteTurno = false;
+  private emTurno = false; // executarTurno ainda não voltou, mesmo com o status já em pausado_limite ou parado
   private agendar: Agendar;
   private lerChave: (projetoId: string, provedor: Provedor) => string | undefined;
   private antesDoTurno?: (s: Sessao) => Promise<void>;
@@ -82,7 +83,8 @@ export class Sessao extends EventEmitter {
       // Servidor reiniciado durante a pausa por limite: volta a pausar e retoma na mesma conta.
       this.fila = pausa.fila.filter((t) => typeof t === "string");
       if (this.fila[0] !== MENSAGEM_RETOMADA) this.fila.unshift(MENSAGEM_RETOMADA);
-      this.agendarRetomada(pausa.ate);
+      if (pausa.ate > 0) this.agendarRetomada(pausa.ate);
+      else this.definirStatus("pausado_limite", "Limite atingido"); // sem horário: espera o Retomar
     }
   }
 
@@ -107,7 +109,7 @@ export class Sessao extends EventEmitter {
 
   /** O que vai para data/estado.json (RF-08). */
   estadoSalvo(): EstadoProjetoSalvo {
-    const pausa = this.status === "pausado_limite" && this.pausadoAte ? { ate: this.pausadoAte, fila: [...this.fila] } : undefined;
+    const pausa = this.status === "pausado_limite" ? { ate: this.pausadoAte ?? 0, fila: [...this.fila] } : undefined;
     return { sessionId: this.sessionId, log: this.log.slice(-30), pausa, copia: this.copia };
   }
 
@@ -119,8 +121,9 @@ export class Sessao extends EventEmitter {
     return this.agente.cobranca === "api" ? "api" : "assinatura";
   }
 
+  /** Inclui o turno que ainda roda depois do aviso de limite ou do Parar: um turno por agente, sempre. */
   get ocupado(): boolean {
-    return this.status === "trabalhando" || this.status === "aguardando_permissao";
+    return this.emTurno || this.status === "trabalhando" || this.status === "aguardando_permissao";
   }
 
   resumo(): AgenteResumo {
@@ -176,7 +179,23 @@ export class Sessao extends EventEmitter {
     if (this.status === "pausado_limite" || this.status === "em_espera") {
       this.cancelarRetomada();
       this.definirStatus("parado", "Interrompido.");
+      this.emit("persistir"); // já parado: a pausa salva (com ou sem horário) sai do estado.json
     } else this.mudou();
+  }
+
+  /**
+   * RF-12: sai da pausa por limite antes do horário (ou quando não há horário) e segue a fila com "Continue de onde
+   * parou", SEMPRE na mesma conta. Se a conta ainda estiver no limite, o turno pausa de novo.
+   */
+  retomar(): void {
+    if (this.status !== "pausado_limite") throw new Error("O projeto não está pausado por limite.");
+    this.cancelarTimer?.();
+    this.cancelarTimer = undefined;
+    this.pausadoAte = undefined;
+    this.registrar("sistema", `Retomado à mão, na mesma conta (${this.perfil.nome}).`);
+    this.definirStatus("parado", "");
+    this.emit("persistir"); // a pausa salva sai do estado.json
+    void this.processarFila(); // com um turno ainda rodando, a fila segue quando ele terminar
   }
 
   /** Esquece o ID da conversa. Só com o agente parado. */
@@ -226,12 +245,24 @@ export class Sessao extends EventEmitter {
   }
 
   private async processarFila(): Promise<void> {
-    if (this.fila.length === 0) return;
+    if (this.emTurno || this.fila.length === 0) return; // turno rodando: a fila segue quando ele terminar
     if (this.espera) {
       if (this.status !== "em_espera") this.registrar("sistema", `${this.espera}. A fila continua quando o uso cair ou a conta renovar.`);
       return this.definirStatus("em_espera", this.espera);
     }
     const texto = this.fila.shift()!;
+    this.emTurno = true;
+    try {
+      await this.turno(texto);
+    } finally {
+      this.emTurno = false;
+    }
+    // Depois de um erro a fila fica parada: o erro tende a se repetir (sem login, sem chave, pasta sumida) e a
+    // mensagem seguinte pode depender da que falhou. Ela segue, na ordem, quando o usuário mandar outra mensagem.
+    if (this.status !== "pausado_limite" && this.status !== "erro" && this.fila.length > 0) return this.processarFila();
+  }
+
+  private async turno(texto: string): Promise<void> {
     this.limiteAtingidoNesteTurno = false;
     this.definirStatus("trabalhando", "Pensando");
     const abort = (this.abort = new AbortController());
@@ -302,8 +333,7 @@ export class Sessao extends EventEmitter {
       this.definirStatus("erro", ultimaLinha(texto));
     }
 
-    if (this.ocupado) this.definirStatus("pronto", primeiraLinha(this.ultimoResumo) || "Pronto");
-    if (this.status !== "pausado_limite" && this.status !== "erro" && this.fila.length > 0) return this.processarFila();
+    if (this.status === "trabalhando" || this.status === "aguardando_permissao") this.definirStatus("pronto", primeiraLinha(this.ultimoResumo) || "Pronto");
   }
 
   /** RF-11: uso em % para exibição; pausa só quando a conta recusa (o motor já descontou o excedente liberado). */
@@ -326,8 +356,8 @@ export class Sessao extends EventEmitter {
       this.agendarRetomada(ms);
       this.registrar("sistema", `Limite atingido. Retoma sozinho às ${hora(ms)}, na mesma conta.`);
     } else {
-      this.registrar("sistema", "Limite atingido. Horário de renovação desconhecido. Retome manualmente.");
-      this.definirStatus("pausado_limite", "Limite atingido");
+      this.definirStatus("pausado_limite", "Limite atingido"); // antes do registrar: o "persistir" dele já salva a pausa
+      this.registrar("sistema", "Limite atingido. Horário de renovação desconhecido. Use Retomar quando a conta renovar, na mesma conta.");
     }
   }
 
@@ -519,7 +549,7 @@ export class ProjetoSessoes extends EventEmitter {
 
   /**
    * IAs em paralelo: se outro agente já trabalha na mesma pasta, este passa para uma cópia isolada (git worktree,
-   * branch codefuse/<provedor>), criada uma vez e guardada. Sem git ou fora de um repositório: avisa e segue junto.
+   * branch codefuse/<projeto>-<provedor>), criada uma vez e guardada. Sem git ou fora de um repositório: avisa e segue junto.
    */
   private async antesDoTurno(s: Sessao): Promise<void> {
     if (s.copia) return;
@@ -531,7 +561,7 @@ export class ProjetoSessoes extends EventEmitter {
       const copia = await criarCopia(this.projeto.pasta, this.projeto.id, s.provedor);
       if (!copia) return s.registrar("sistema", `A pasta não é um repositório git. ${aviso}`);
       s.copia = copia;
-      s.registrar("sistema", `Cópia isolada em ${copia}, no branch codefuse/${s.provedor}. Use Juntar para trazer o trabalho.`);
+      s.registrar("sistema", `Cópia isolada em ${copia}, no branch ${branchDa(this.projeto.id, s.provedor)}. Use Juntar para trazer o trabalho.`);
     } catch (e) {
       s.registrar("sistema", `${(e as Error).message} ${aviso}`);
     }

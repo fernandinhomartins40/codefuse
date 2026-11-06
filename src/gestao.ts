@@ -6,6 +6,7 @@ import { expandirCaminho, gravarConfig, lerConfig, salvarNoAgente, type AgentePr
 import { abrirLogin, comandoLogin, type ComandoLogin } from "./gestao-login.js";
 import type { ProjetoSessoes, Sessao } from "./sessoes.js";
 import { ErroCopia, descartarCopia as descartarNoGit, juntarCopia } from "./worktree.js";
+import { apagarChave } from "./chaves.js";
 import { NOME_PROVEDOR, PROVEDORES, type Motor, type Provedor } from "./motores/contrato.js";
 import type { EventoWs, ListaPastas, NovoAgente, NovoPerfil, NovoProjeto, PerfilResumo, ProjetoResumo } from "./tipos.js";
 
@@ -32,6 +33,7 @@ export interface DepsGestao {
   reavaliar(): void;
   persistir?(s: Sessao): void; // estado.json depois de trocar a conta ou descartar a cópia
   abrirLogin?: typeof abrirLogin; // injeção para testes
+  apagarChave?: typeof apagarChave; // injeção para testes: sem tocar no cofre real
 }
 
 const ehProvedor = (p: unknown): p is Provedor => PROVEDORES.includes(p as Provedor);
@@ -204,10 +206,21 @@ export function criarGestao(d: DepsGestao) {
     return s.resumo();
   }
 
-  /** Tira do painel. A pasta, a conversa salva e a chave de API ficam: recriar com o mesmo id retoma. */
+  /**
+   * Tira do painel. A pasta e a conversa salva ficam: recriar com o mesmo id retoma. As chaves de API do projeto saem
+   * do cofre, senão um projeto novo com o mesmo id as herdaria sem aviso.
+   */
   function removerProjeto(id: string): void {
     const s = sessao(id);
     if (s.ocupado) throw new ErroGestao(409, "Pare o projeto antes de remover.");
+    // Todos os provedores: um agente removido antes também pode ter deixado a chave.
+    for (const provedor of PROVEDORES) {
+      try {
+        (d.apagarChave ?? apagarChave)(id, provedor);
+      } catch {
+        throw new ErroGestao(500, "Falha no Gerenciador de Credenciais do Windows. O projeto não foi removido.");
+      }
+    }
     s.removeAllListeners(); // o "mudou" do parar() não pode reenviar o projeto removido
     s.parar(); // cancela a retomada agendada de uma pausa
     d.sessoes.delete(id);
@@ -280,7 +293,7 @@ export function criarGestao(d: DepsGestao) {
   async function descartarCopia(id: string, provedor: string): Promise<void> {
     const a = copiaDe(id, provedor);
     try {
-      await descartarNoGit(a.projeto.pasta, a.copia!, a.provedor);
+      await descartarNoGit(a.projeto.pasta, a.copia!, a.projeto.id, a.provedor);
     } catch (e) {
       throw doGit(e);
     }
@@ -289,9 +302,17 @@ export function criarGestao(d: DepsGestao) {
     d.persistir?.(a);
   }
 
+  /** O seletor do projeto (troca manual, regra 1) mostra o nome: dois iguais no mesmo provedor confundem. */
+  function nomeLivre(nome: string, provedor: Provedor, exceto?: string): void {
+    const igual = (x: string) => x.toLocaleLowerCase("pt-BR") === nome.toLocaleLowerCase("pt-BR");
+    const outra = d.perfis.find((p) => p.id !== exceto && p.provedor === provedor && igual(p.nome));
+    if (outra) throw new ErroGestao(409, `Já existe a conta ${outra.nome} do ${NOME_PROVEDOR[provedor]}.`);
+  }
+
   function criarPerfil(novo: NovoPerfil): PerfilResumo {
     const nome = exigirNome(novo?.nome, "da conta");
     const provedor = novo.provedor === undefined ? "claude" : exigirMotor(novo.provedor);
+    nomeLivre(nome, provedor);
     const lista = lerConfig<Perfil>("perfis.json");
     const id = escolherId(novo.id, nome, (x) => d.perfis.some((p) => p.id === x) || lista.some((p) => p.id === x), "uma conta");
     let guardada = provedor === "claude" ? `%USERPROFILE%\\.claude-${id}` : d.motor(provedor)!.pastaPadrao(id);
@@ -316,6 +337,7 @@ export function criarGestao(d: DepsGestao) {
   function editarPerfil(id: string, mudanca: { nome?: unknown }): PerfilResumo {
     const p = perfil(id);
     const nome = exigirNome(mudanca?.nome, "da conta");
+    nomeLivre(nome, p.provedor, id);
     const lista = lerConfig<Perfil>("perfis.json");
     for (const x of lista) if (x.id === id) x.nome = nome;
     gravarConfig("perfis.json", lista);

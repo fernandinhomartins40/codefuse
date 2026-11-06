@@ -1,5 +1,6 @@
 // Cópias isoladas (git worktree) para IAs em paralelo no mesmo projeto. Usa o git do sistema (Git for Windows).
-// Cada agente isolado trabalha em <pasta>\..\.codefuse-worktrees\<projeto>-<provedor>, no branch codefuse/<provedor>.
+// Cada agente isolado trabalha em <pasta>\..\.codefuse-worktrees\<projeto>-<provedor>, no branch codefuse/<projeto>-<provedor>.
+// Cópias antigas (branch codefuse/<provedor>) seguem no branch delas: juntar e descartar leem o branch da própria cópia.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
@@ -36,7 +37,13 @@ const ultima = (r: Saida) => linhas(r.erro || r.saida).pop() ?? `git saiu com ${
 /** Arquivos de `git status --porcelain`: "XY caminho". */
 const doStatus = (t: string) => t.split(/\r?\n/).filter(Boolean).map((l) => l.slice(3).trim());
 
-export const branchDa = (provedor: Provedor) => `codefuse/${provedor}`;
+/** Por projeto: dois projetos no mesmo repositório (subpastas) não disputam o mesmo branch. */
+export const branchDa = (projetoId: string, provedor: Provedor) => `codefuse/${projetoId}-${provedor}`;
+
+/** Branch em uso na cópia; vazio se a cópia não existe ou está sem branch. */
+async function branchDaCopia(raizCopia: string | undefined): Promise<string> {
+  return raizCopia ? (await git(["branch", "--show-current"], raizCopia)).saida.trim() : "";
+}
 
 /** Raiz do repositório que contém a pasta; undefined fora de um repositório. Lança ErroCopia sem git. */
 export async function raizGit(pasta: string): Promise<string | undefined> {
@@ -63,7 +70,7 @@ export async function criarCopia(pasta: string, projetoId: string, provedor: Pro
   if (!raiz) return undefined;
   const dir = pastaDaCopia(raiz, projetoId, provedor);
   if (!existsSync(join(dir, ".git"))) {
-    const branch = branchDa(provedor);
+    const branch = branchDa(projetoId, provedor);
     const existe = (await git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], raiz)).codigo === 0;
     const r = await git(existe ? ["worktree", "add", dir, branch] : ["worktree", "add", "-b", branch, dir, "HEAD"], raiz);
     if (r.codigo !== 0) throw new ErroCopia(500, `Não deu para criar a cópia isolada: ${ultima(r)}.`);
@@ -81,7 +88,8 @@ export async function juntarCopia(pasta: string, copia: string, provedor: Proved
   const raizCopia = existsSync(copia) ? await raizGit(copia) : undefined;
   if (!raiz || !raizCopia) throw new ErroCopia(400, "A cópia isolada não existe mais.");
   const nome = NOME_PROVEDOR[provedor];
-  const branch = branchDa(provedor);
+  const branch = await branchDaCopia(raizCopia);
+  if (!branch) throw new ErroCopia(400, "A cópia isolada está sem branch.");
 
   if ((await git(["status", "--porcelain"], raizCopia)).saida.trim()) {
     await git(["add", "-A"], raizCopia);
@@ -110,12 +118,14 @@ export async function juntarCopia(pasta: string, copia: string, provedor: Proved
 }
 
 /** Remove a cópia isolada e o branch dela. O que não foi juntado se perde: é o "Descartar". */
-export async function descartarCopia(pasta: string, copia: string, provedor: Provedor): Promise<void> {
+export async function descartarCopia(pasta: string, copia: string, projetoId: string, provedor: Provedor): Promise<void> {
   const raiz = await raizGit(pasta);
   if (!raiz) throw new ErroCopia(400, "A pasta do projeto não é um repositório git.");
-  const dir = (existsSync(copia) && (await raizGit(copia))) || copia;
+  const raizCopia = existsSync(copia) ? await raizGit(copia) : undefined;
+  const dir = raizCopia || copia;
+  const branch = (await branchDaCopia(raizCopia)) || branchDa(projetoId, provedor);
   const r = await git(["worktree", "remove", "--force", dir], raiz);
   if (r.codigo !== 0 && existsSync(dir)) throw new ErroCopia(500, `Não deu para remover a cópia: ${ultima(r)}.`);
   await git(["worktree", "prune"], raiz);
-  await git(["branch", "-D", branchDa(provedor)], raiz);
+  await git(["branch", "-D", branch], raiz);
 }
