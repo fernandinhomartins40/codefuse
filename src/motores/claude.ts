@@ -1,0 +1,100 @@
+// Motor do Claude: Claude Agent SDK. Extraído da Sessao (antes só Claude); o comportamento é o mesmo.
+import { homedir } from "node:os";
+import { join } from "node:path";
+import {
+  query as queryDoSdk,
+  type PermissionResult,
+  type SDKMessage,
+  type SDKRateLimitInfo,
+} from "@anthropic-ai/claude-agent-sdk";
+import type { InfoLimite, Motor, OpcoesTurno, ResultadoTurno } from "./contrato.js";
+import { ambienteDoPerfil, copiarHistoricoDaSessao } from "../perfis.js";
+import { acharClaude } from "../gestao-login.js";
+import { resumirEntrada } from "../sessoes.js";
+
+/** utilization vem em 0-1 ou 0-100; resetsAt em segundos ou ms. Pausa só se recusou e não há excedente liberado. */
+export function infoDoLimite(info: SDKRateLimitInfo): InfoLimite {
+  const creditosExtras = info.overageStatus === "allowed" || info.overageStatus === "allowed_warning";
+  return {
+    recusado: info.status === "rejected" && !creditosExtras,
+    usoPercentual: typeof info.utilization === "number" ? Math.round(info.utilization <= 1 ? info.utilization * 100 : info.utilization) : undefined,
+    renovaEm: info.resetsAt ? (info.resetsAt < 1e12 ? info.resetsAt * 1000 : info.resetsAt) : undefined,
+  };
+}
+
+/** query injetável para os testes. */
+export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Motor {
+  async function executarTurno(op: OpcoesTurno): Promise<ResultadoTurno> {
+    const abort = new AbortController();
+    const aoParar = () => abort.abort();
+    if (op.sinal.aborted) abort.abort();
+    op.sinal.addEventListener("abort", aoParar, { once: true });
+    let resultado: ResultadoTurno = { ok: true };
+    let limiteAtingido = false;
+    try {
+      const conversa = consultar({
+        prompt: op.texto,
+        options: {
+          cwd: op.pasta,
+          resume: op.sessaoId,
+          env: ambienteDoPerfil(op.conta, op.chaveApi),
+          abortController: abort,
+          permissionMode: "acceptEdits", // sem isto o SDK usa 'auto' (RF-09)
+          settingSources: ["user", "project", "local"],
+          // Opcional: usar o Claude Code instalado na máquina em vez do binário do SDK.
+          pathToClaudeCodeExecutable: process.env.CLAUDE_EXECUTAVEL || undefined,
+          canUseTool: async (ferramenta, entrada, { signal, suggestions }): Promise<PermissionResult> => {
+            const r = await op.eventos.pedirPermissao(
+              { ferramenta, resumo: resumirEntrada(entrada), podeSempre: (suggestions?.length ?? 0) > 0 },
+              signal,
+            );
+            if (op.sinal.aborted) return { behavior: "deny", message: "Sessão interrompida.", interrupt: true };
+            if (!r.permitir) return { behavior: "deny", message: "Negado pelo usuário no painel." };
+            if (r.sempre && suggestions?.length) return { behavior: "allow", updatedPermissions: suggestions };
+            return { behavior: "allow" };
+          },
+        },
+      });
+      for await (const msg of conversa as AsyncIterable<SDKMessage>) {
+        if ("session_id" in msg && msg.session_id) op.eventos.sessao(msg.session_id);
+        if (msg.type === "assistant") {
+          for (const bloco of msg.message.content) {
+            if (bloco.type === "text" && bloco.text.trim()) op.eventos.texto(bloco.text);
+            if (bloco.type === "tool_use") op.eventos.ferramenta(bloco.name, bloco.input);
+          }
+        } else if (msg.type === "rate_limit_event") {
+          const info = infoDoLimite(msg.rate_limit_info);
+          if (info.recusado) limiteAtingido = true;
+          op.eventos.limite(info);
+        } else if (msg.type === "result") {
+          if (msg.subtype === "success" && !msg.is_error) resultado = { ok: true, resumo: msg.result };
+          else {
+            const detalhe = msg.subtype === "success" ? msg.result : msg.errors?.join("\n") || msg.subtype;
+            resultado = { ok: false, erro: `O turno terminou com erro: ${detalhe}` };
+          }
+        }
+      }
+    } catch (erro) {
+      resultado = { ok: false, erro: abort.signal.aborted ? "Interrompido." : `Erro: ${(erro as Error)?.message ?? String(erro)}` };
+    } finally {
+      op.sinal.removeEventListener("abort", aoParar);
+    }
+    return { ...resultado, limiteAtingido };
+  }
+
+  return {
+    provedor: "claude",
+    executarTurno,
+    arquivoLogin: (conta) => join(conta.pasta, ".credentials.json"),
+    comandoLogin(conta) {
+      const exe = acharClaude();
+      if (!exe) throw new Error("Claude Code não encontrado. Reinstale o codefuse.");
+      // ambienteDoPerfil: sem ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN e CLAUDE_CODE_OAUTH_TOKEN, com CLAUDE_CONFIG_DIR da conta.
+      return { exe, args: ["auth", "login", "--claudeai"], env: ambienteDoPerfil(conta) };
+    },
+    copiarConversa: (sessaoId, de, para) => copiarHistoricoDaSessao(sessaoId, de, para),
+    pastaPadrao: (id) => join(process.env.USERPROFILE || homedir(), `.claude-${id}`),
+  };
+}
+
+export const motorClaude: Motor = criarMotorClaude();
