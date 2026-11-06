@@ -72,6 +72,9 @@ export function ProjetoAberto({
   const nomePerfil = (id: string) => perfis.find((x) => x.id === id)?.nome ?? id;
   const contas = perfis.filter((x) => x.provedor === a.provedor);
   const contaExiste = contas.some((x) => x.id === a.perfil);
+  const contaSemLogin = contas.find((x) => x.id === a.perfil)?.logado === false;
+  // Os motores avisam "Conta ... sem login. Clique em Entrar na conta." no fim do turno com erro.
+  const erroSemLogin = a.status === "erro" && (contaSemLogin || a.log.slice(-3).some((x) => x.texto.includes("sem login")));
   const outros = p.agentes.filter((x) => x !== a);
   const juntos = naMesmaPasta(p);
   const proximo = primeiroPedido(p, a.provedor);
@@ -166,6 +169,12 @@ export function ProjetoAberto({
           <button type="button" className="border-0 bg-transparent p-0 text-[13px] text-accent underline" onClick={onContas}>
             Conectar conta {nomeIa}
           </button>
+        )}
+        {/* Escolher de novo a conta já marcada não dispara onChange: o login dela fica neste botão. */}
+        {contaSemLogin && !travado && !erroSemLogin && onEntrar && (
+          <Button className="px-2.5 py-1 text-xs" onClick={() => onEntrar(a.perfil)}>
+            Entrar na conta
+          </Button>
         )}
         {travado && (
           <Button onClick={() => post(`${base}/parar`)} title="Ctrl .">
@@ -373,11 +382,15 @@ export function ProjetoAberto({
               {proximo?.provedor === o.provedor && <span className="dica">Enter permite · Esc nega</span>}
             </div>
           ))}
-        {a.status === "pausado_limite" && a.pausadoAte && (
-          <p className="dica text-[13px]">
-            Retoma sozinho às {hora(a.pausadoAte)} com "Continue de onde parou". Para seguir antes, ative créditos extras na conta ou use
-            uma chave de API neste projeto.
-          </p>
+        {a.status === "pausado_limite" && (
+          <div className="flex flex-col items-start gap-2 text-[13px]">
+            <p className="dica m-0 text-[13px]">
+              {a.pausadoAte
+                ? `Retoma sozinho às ${hora(a.pausadoAte)} com "Continue de onde parou". Para seguir antes, ative créditos extras na conta ou use uma chave de API neste projeto.`
+                : `Limite atingido sem horário de renovação. Quando a conta renovar, use Retomar: segue com "Continue de onde parou" na conta ${nomePerfil(a.perfil)}.`}
+            </p>
+            <Button onClick={() => post(`${base}/retomar`)}>Retomar</Button>
+          </div>
         )}
         {a.status === "em_espera" && (
           <div className="flex flex-col items-start gap-2 text-[13px]">
@@ -390,9 +403,15 @@ export function ProjetoAberto({
         )}
         {a.status === "erro" && (
           <div className="flex flex-wrap gap-2">
-            <Button variant="solido" onClick={() => enviar("Corrija o erro e continue.")}>
-              Pedir para corrigir
-            </Button>
+            {erroSemLogin && onEntrar ? (
+              <Button variant="solido" onClick={() => onEntrar(a.perfil)}>
+                Entrar na conta {nomePerfil(a.perfil)}
+              </Button>
+            ) : (
+              <Button variant="solido" onClick={() => enviar("Corrija o erro e continue.")}>
+                Pedir para corrigir
+              </Button>
+            )}
             {!logCompleto && <Button onClick={() => setLogCompleto(true)}>Ver log completo</Button>}
           </div>
         )}

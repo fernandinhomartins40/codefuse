@@ -31,7 +31,7 @@ export function falarNoNavegador(texto: string) {
 }
 
 export function notificar(texto: string) {
-  if ("Notification" in window && Notification.permission === "granted") new Notification("Painel", { body: texto });
+  if ("Notification" in window && Notification.permission === "granted") new Notification("codefuse", { body: texto });
 }
 
 /** Pede permissão de notificação no primeiro clique (navegadores exigem gesto do usuário). */

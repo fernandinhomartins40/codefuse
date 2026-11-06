@@ -114,11 +114,30 @@ export function PainelAssistente({
 }) {
   const [prefs, setPrefs] = useState(false);
   const [chave, setChave] = useState("");
+  const [erroPrefs, setErroPrefs] = useState<string | null>(null);
   const lista = useRef<HTMLOListElement>(null);
+  const campoChave = useRef<HTMLInputElement>(null);
+  const semChaveAgora = !!a.estado?.cerebro && !a.estado.temChaveDeepSeek;
   useEffect(() => {
     const l = lista.current;
     if (l) l.scrollTop = l.scrollHeight;
-  }, [a.falas.length]);
+    // Sem chave, o recado de erro leva ao campo da chave.
+    if (semChaveAgora && a.falas.at(-1)?.erro) {
+      setPrefs(true);
+      setTimeout(() => campoChave.current?.focus());
+    }
+  }, [a.falas.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Campos de texto salvam ao sair; valor inválido volta ao salvo com o motivo (as regras são as do servidor).
+  function salvarAoSair(campo: HTMLInputElement, salvo: string, valido: boolean, motivo: string, salvar: () => void) {
+    if (campo.value.trim() === salvo) return setErroPrefs(null);
+    if (!valido) {
+      campo.value = salvo;
+      return setErroPrefs(motivo);
+    }
+    setErroPrefs(null);
+    salvar();
+  }
 
   if (!cheio && !a.aberto && !a.conversa && a.fase === "parado") return null;
   const rotulo = a.fase === "parado" && a.escuta ? `Diga "${palavraDe(a)}"` : ROTULO_FASE[a.fase];
@@ -199,6 +218,7 @@ export function PainelAssistente({
             <p className="m-0 basis-full text-fg-2">O assistente usa a API do DeepSeek, cobrada à parte, e não gasta o limite das contas Claude.</p>
           )}
           <input
+            ref={campoChave}
             type="password"
             className="campo min-w-0 flex-1"
             aria-label="Chave do DeepSeek"
@@ -260,9 +280,12 @@ export function PainelAssistente({
               className="campo w-28 py-1"
               defaultValue={e.preferencias.palavraAtivacao}
               maxLength={30}
+              onKeyDown={(ev) => ev.key === "Enter" && ev.currentTarget.blur()}
               onBlur={(ev) => {
                 const p = ev.target.value.trim();
-                if (p.length >= 2 && p !== e.preferencias.palavraAtivacao) void a.salvarPreferencias({ palavraAtivacao: p });
+                salvarAoSair(ev.target, e.preferencias.palavraAtivacao, /^[\p{L}' -]{2,30}$/u.test(p), "A palavra de ativação deve ter de 2 a 30 letras.", () =>
+                  void a.salvarPreferencias({ palavraAtivacao: p }),
+                );
               }}
             />
           </label>
@@ -273,14 +296,23 @@ export function PainelAssistente({
               className="campo w-16 py-1"
               min={5}
               max={120}
-              value={e.preferencias.janelaConversaS}
-              onChange={(ev) => {
+              key={e.preferencias.janelaConversaS}
+              defaultValue={e.preferencias.janelaConversaS}
+              onKeyDown={(ev) => ev.key === "Enter" && ev.currentTarget.blur()}
+              onBlur={(ev) => {
                 const s = Number(ev.target.value);
-                if (s >= 5 && s <= 120) void a.salvarPreferencias({ janelaConversaS: s });
+                salvarAoSair(ev.target, String(e.preferencias.janelaConversaS), ev.target.value.trim() !== "" && s >= 5 && s <= 120, "O tempo de conversa deve ficar entre 5 e 120 segundos.", () =>
+                  void a.salvarPreferencias({ janelaConversaS: s }),
+                );
               }}
             />
             s
           </label>
+          {erroPrefs && (
+            <p role="alert" className="m-0 basis-full text-[13px] text-err">
+              {erroPrefs}
+            </p>
+          )}
         </div>
       )}
 

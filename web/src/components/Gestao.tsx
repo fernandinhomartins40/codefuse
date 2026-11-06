@@ -95,20 +95,24 @@ export function EstadoLogin({ login, perfis }: { login: Login; perfis: PerfilRes
   const nome = (id: string) => perfis.find((p) => p.id === id)?.nome ?? id;
   if (login.aguardando)
     return (
-      <div role="status" className="flex flex-col gap-2 rounded-xl border border-accent bg-accent-bg px-4 py-3 text-[13px]">
-        <span className="flex items-center gap-2 font-semibold text-accent">
-          <span className="dot s-trabalhando mt-0" aria-hidden="true" />
-          Aguardando o login de {nome(login.aguardando)}…
-        </span>
-        <span className="text-fg-2">
-          Uma janela de login abriu. Entre com a conta que deve ficar em {nome(login.aguardando)}. Use uma janela anônima se o navegador já
-          estiver logado em outra conta.
-        </span>
-        <span className="flex gap-2">
-          <Button onClick={() => login.entrar(login.aguardando!)}>Abrir de novo</Button>
-          <Button onClick={login.cancelar}>Cancelar</Button>
-        </span>
-      </div>
+      <>
+        <div role="status" className="flex flex-col gap-2 rounded-xl border border-accent bg-accent-bg px-4 py-3 text-[13px]">
+          <span className="flex items-center gap-2 font-semibold text-accent">
+            <span className="dot s-trabalhando mt-0" aria-hidden="true" />
+            Aguardando o login de {nome(login.aguardando)}…
+          </span>
+          <span className="text-fg-2">
+            Uma janela de login abriu. Entre com a conta que deve ficar em {nome(login.aguardando)}. Use uma janela anônima se o navegador já
+            estiver logado em outra conta.
+          </span>
+          <span className="flex gap-2">
+            <Button onClick={() => login.entrar(login.aguardando!)}>Abrir de novo</Button>
+            <Button onClick={login.cancelar}>Cancelar</Button>
+          </span>
+        </div>
+        {/* Erro de outra ação (ex.: criar outra conta) não some atrás da espera. */}
+        <Erro texto={login.erro} />
+      </>
     );
   if (login.conectada && perfis.find((p) => p.id === login.conectada)?.logado === null)
     return (
@@ -143,6 +147,7 @@ export function Contas({
 }) {
   const [nova, setNova] = useState<Provedor | null>(null);
   const [renomeando, setRenomeando] = useState<string | null>(null);
+  const [removendo, setRemovendo] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
   async function chamar(metodo: string, rota: string, corpo?: unknown) {
@@ -223,11 +228,28 @@ export function Contas({
                       <Button
                         disabled={usam.length > 0}
                         title={usam.length ? `Usada por ${usam.map((x) => x.nome).join(", ")}` : undefined}
-                        onClick={() => chamar("DELETE", `/perfis/${p.id}`)}
+                        onClick={() => setRemovendo(p.id)}
                       >
                         Remover
                       </Button>
                     </span>
+                    {removendo === p.id && (
+                      <div className="basis-full rounded-lg border border-line px-3 py-2.5 text-[13px] text-fg-2" role="group" aria-label="Confirmar remoção da conta">
+                        Remover a conta {p.nome} do codefuse? O login continua na pasta <span className="font-mono text-xs">{p.pasta}</span>.
+                        <div className="mt-2 flex gap-2">
+                          <Button
+                            variant="solido"
+                            autoFocus
+                            onClick={async () => {
+                              if (await chamar("DELETE", `/perfis/${p.id}`)) setRemovendo(null);
+                            }}
+                          >
+                            Remover conta
+                          </Button>
+                          <Button onClick={() => setRemovendo(null)}>Cancelar</Button>
+                        </div>
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -305,12 +327,14 @@ export function FormProjeto({
   onPronto,
   onCancelar,
   onContas,
+  login,
 }: {
   projeto?: ProjetoResumo;
   perfis: PerfilResumo[];
   onPronto: (id: string) => void;
   onCancelar: () => void;
   onContas: () => void;
+  login?: Login;
 }) {
   const [nome, setNome] = useState(projeto?.nome ?? "");
   const [pasta, setPasta] = useState(projeto?.pasta ?? "");
@@ -418,6 +442,17 @@ export function FormProjeto({
                   Conectar conta {NOME_PROVEDOR[provedor]}
                 </button>
               )}
+              {contas.find((p) => p.id === perfil)?.logado === false && login?.aguardando !== perfil && (
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="dica">Esta conta ainda não entrou. Entre antes de mandar mensagens.</span>
+                  {login && (
+                    <Button className="px-2.5 py-1 text-xs" onClick={() => void login.entrar(perfil)}>
+                      Entrar agora
+                    </Button>
+                  )}
+                </span>
+              )}
+              {login && <EstadoLogin login={login} perfis={perfis} />}
             </div>
           </>
         )}
