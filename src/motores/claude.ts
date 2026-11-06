@@ -12,6 +12,9 @@ import { ambienteDoPerfil, copiarHistoricoDaSessao } from "../perfis.js";
 import { acharClaude } from "../gestao-login.js";
 import { resumirEntrada } from "../sessoes.js";
 
+export const MSG_SEM_LOGIN = "Conta Claude sem login. Clique em Entrar na conta.";
+export const semLogin = (detalhe: string) => /not logged in|please run \/login/i.test(detalhe);
+
 /** utilization vem em 0-1 ou 0-100; resetsAt em segundos ou ms. Pausa só se recusou e não há excedente liberado. */
 export function infoDoLimite(info: SDKRateLimitInfo): InfoLimite {
   const creditosExtras = info.overageStatus === "allowed" || info.overageStatus === "allowed_warning";
@@ -70,12 +73,13 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
           if (msg.subtype === "success" && !msg.is_error) resultado = { ok: true, resumo: msg.result };
           else {
             const detalhe = msg.subtype === "success" ? msg.result : msg.errors?.join("\n") || msg.subtype;
-            resultado = { ok: false, erro: `O turno terminou com erro: ${detalhe}` };
+            resultado = { ok: false, erro: semLogin(detalhe) ? MSG_SEM_LOGIN : `O turno terminou com erro: ${detalhe}` };
           }
         }
       }
     } catch (erro) {
-      resultado = { ok: false, erro: abort.signal.aborted ? "Interrompido." : `Erro: ${(erro as Error)?.message ?? String(erro)}` };
+      const detalhe = (erro as Error)?.message ?? String(erro);
+      resultado = { ok: false, erro: abort.signal.aborted ? "Interrompido." : semLogin(detalhe) ? MSG_SEM_LOGIN : `Erro: ${detalhe}` };
     } finally {
       op.sinal.removeEventListener("abort", aoParar);
     }

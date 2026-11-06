@@ -22,6 +22,8 @@ let saindo = false;
 let encerrado = false;
 let servidor: { encerrar?: () => Promise<void> } | null = null;
 let avisouBandeja = false;
+let janelaPronta = false;
+const ESPERA_JANELA_MS = 20_000;
 
 // PAINEL_DADOS definido (testes, instalação portátil) leva também janela.json, cache e trava de instância única para lá.
 if (process.env.PAINEL_DADOS) app.setPath("userData", process.env.PAINEL_DADOS);
@@ -162,7 +164,12 @@ function criarJanela(visivel: boolean): void {
     webPreferences: { preload: join(RAIZ_APP, "electron", "preload.cjs"), backgroundThrottling: false, contextIsolation: true, sandbox: true, autoplayPolicy: "no-user-gesture-required" },
   });
   if (e.maximizada) janela.maximize();
-  janela.once("ready-to-show", () => visivel && janela?.show());
+  janela.once("ready-to-show", () => {
+    janelaPronta = true;
+    if (visivel) janela?.show();
+  });
+  // O Controle Inteligente de Aplicativos pode bloquear o ffmpeg.dll sem assinatura: o servidor sobe, mas a janela nunca aparece.
+  if (visivel) setTimeout(avisarSemJanela, ESPERA_JANELA_MS);
   // Mantém o título fixo em vez do <title> da página.
   janela.on("page-title-updated", (ev) => ev.preventDefault());
 
@@ -195,8 +202,23 @@ function criarJanela(visivel: boolean): void {
   void janela.loadURL(ORIGEM);
 }
 
+function avisarSemJanela(): void {
+  if (janelaPronta || saindo) return;
+  void shell.openExternal(ORIGEM);
+  void dialog.showMessageBox({
+    type: "warning",
+    title: "codefuse",
+    message: "A janela do codefuse não abriu. O painel foi aberto no navegador.",
+    detail:
+      "O Windows pode estar bloqueando o app por falta de assinatura digital (Controle Inteligente de Aplicativos, em Segurança do Windows). Os projetos funcionam normalmente pelo navegador, em " +
+      ORIGEM +
+      ", e o codefuse continua na bandeja.",
+  });
+}
+
 function mostrar(): void {
   if (!janela) return;
+  if (!janelaPronta) return void shell.openExternal(ORIGEM); // sem janela (ver avisarSemJanela), o navegador é o caminho
   if (janela.isMinimized()) janela.restore();
   janela.show();
   janela.focus();

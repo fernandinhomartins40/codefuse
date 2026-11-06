@@ -12,7 +12,7 @@
     "build": "vite build --config web/vite.config.ts",
     "start": "tsx src/servidor.ts",
     "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p web/tsconfig.json && tsc --noEmit -p electron/tsconfig.json",
-    "test": "tsx --test src/**/*.test.ts",
+    "test": "tsx --test src/**/*.test.ts electron/**/*.test.ts",
     "build:electron": "esbuild src/servidor.ts electron/main.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outdir=dist --entry-names=[name]",
     "app": "npm run build && npm run build:electron && electron .",
     "dist": "npm run build && npm run build:electron && electron-builder --win nsis --x64"

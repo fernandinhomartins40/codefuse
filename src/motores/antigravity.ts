@@ -195,6 +195,8 @@ export function criarMotorAntigravity(comando: () => ComandoBase = () => ({ exe:
     arquivoLogin: () => undefined,
     comandoLogin(conta) {
       const base = comando();
+      // acharAgy devolve o nome puro quando não acha: a janela de login só mostraria um erro genérico do PowerShell.
+      if (base.exe === "agy" || base.exe === "agy.exe") throw new Error(MSG_SEM_AGY);
       // `agy acp --login`: login interativo com código colado no terminal, depois sai.
       return { exe: base.exe, args: [...base.args, ...argsConta(conta), "--login"], env: ambienteAntigravity() as Record<string, string> };
     },
