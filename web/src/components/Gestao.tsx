@@ -49,6 +49,13 @@ export function useLogin(perfis: PerfilResumo[], recarregar: () => Promise<void>
     }
   }, [aguardando, fim, perfis]);
 
+  // O recado de sucesso não fica na tela para sempre.
+  useEffect(() => {
+    if (!conectada) return;
+    const t = setTimeout(() => setConectada(null), 10_000);
+    return () => clearTimeout(t);
+  }, [conectada]);
+
   async function entrar(id: string) {
     setErro(null);
     setConectada(null);
