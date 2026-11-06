@@ -1,5 +1,5 @@
 // App do Windows (RF-20): sobe o servidor no próprio processo e mostra o painel numa janela com bandeja.
-import { app, BrowserWindow, Menu, Tray, dialog, screen, session, shell, type Rectangle } from "electron";
+import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, screen, session, shell, type Rectangle } from "electron";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
@@ -62,6 +62,11 @@ async function iniciar(): Promise<void> {
   }
 
   permitirSoOrigemLocal();
+  ipcMain.handle("escolher-pasta", async (ev) => {
+    if (!janela || !ehLocal(ev.senderFrame?.url ?? "")) return null;
+    const r = await dialog.showOpenDialog(janela, { properties: ["openDirectory"] });
+    return r.canceled ? null : (r.filePaths[0] ?? null);
+  });
   criarBandeja();
   criarJanela(!process.argv.includes(ARG_OCULTO));
   iniciarAtalhoGlobal();
@@ -145,7 +150,7 @@ function criarJanela(visivel: boolean): void {
     backgroundColor: "#0E1013",
     autoHideMenuBar: true,
     // A voz do assistente e os avisos tocam sem esperar um clique na página.
-    webPreferences: { backgroundThrottling: false, contextIsolation: true, sandbox: true, autoplayPolicy: "no-user-gesture-required" },
+    webPreferences: { preload: join(RAIZ_APP, "electron", "preload.cjs"), backgroundThrottling: false, contextIsolation: true, sandbox: true, autoplayPolicy: "no-user-gesture-required" },
   });
   if (e.maximizada) janela.maximize();
   janela.once("ready-to-show", () => visivel && janela?.show());
