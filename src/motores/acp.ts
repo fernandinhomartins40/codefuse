@@ -1,6 +1,6 @@
 // Cliente genérico do Agent Client Protocol (https://agentclientprotocol.com): JSON-RPC 2.0, uma mensagem por linha, por stdio.
 // Serve qualquer agente ACP (agy acp, gemini --acp, ...). Sem dependências: o protocolo é pequeno.
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
 export class ErroRpc extends Error {
   constructor(
@@ -89,7 +89,7 @@ export class ClienteAcp {
     if (!this.encerrado) {
       this.proc.stdin.end();
       if (process.platform === "win32" && this.proc.pid)
-        spawnSync("taskkill", ["/pid", String(this.proc.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+        spawn("taskkill", ["/pid", String(this.proc.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => this.proc.kill()); // assíncrono: spawnSync travava o servidor ~600 ms a cada turno
       else this.proc.kill();
     }
     return this.saida;
