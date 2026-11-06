@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
+import { migrarDados } from "./migracao.js";
 
 const PORTA = Number(process.env.PORTA ?? 4777);
 const ORIGEM = `http://127.0.0.1:${PORTA}`;
@@ -42,6 +43,14 @@ function falhar(mensagem: string): void {
 
 async function iniciar(): Promise<void> {
   const dados = app.getPath("userData");
+  // Com PAINEL_DADOS (testes, portátil) só migra de PAINEL_DADOS_ANTIGOS: a pasta antiga do usuário fica fora.
+  const antiga = process.env.PAINEL_DADOS_ANTIGOS ?? (process.env.PAINEL_DADOS ? undefined : join(app.getPath("appData"), "Painel Claude"));
+  try {
+    if (antiga) await migrarDados(antiga, dados);
+  } catch (e) {
+    // Seguir criaria uma config/ com os exemplos, e a migração não rodaria mais.
+    return falhar(`Não deu para copiar os dados de ${antiga}: ${(e as Error).message}`);
+  }
   process.env.PAINEL_DADOS = dados; // o mesmo valor quando já veio definido (setPath acima)
   process.env.PAINEL_MODELOS ??= join(dados, "modelos");
   // O SDK não sabe sair do asar: aponta para o claude.exe desempacotado (CLAUDE_EXECUTAVEL já é lido em sessoes.ts).
