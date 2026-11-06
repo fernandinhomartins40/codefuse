@@ -1,5 +1,7 @@
 // Contrato entre servidor (src/) e painel (web/). Só tipos: o painel importa com `import type`.
 import type { VozPiper } from "./jarvis/contratos.js";
+import type { Provedor } from "./motores/contrato.js";
+export type { Provedor };
 
 export type Status =
   | "parado" // nunca rodou ou foi interrompido
@@ -13,7 +15,7 @@ export type Status =
 export type Cobranca = "assinatura" | "api"; // RF-16
 
 export interface EntradaLog {
-  tipo: "voce" | "claude" | "ferramenta" | "sistema";
+  tipo: "voce" | "claude" | "ferramenta" | "sistema"; // "claude" = resposta do agente, de qualquer provedor
   texto: string;
   quando: number; // epoch ms
 }
@@ -22,9 +24,32 @@ export interface PermissaoResumo {
   id: string;
   ferramenta: string; // ex.: "Bash"
   resumo: string; // comando ou caminho, para ler antes de aprovar
-  podeSempre: boolean; // o SDK mandou suggestions: dá para "Sempre neste projeto"
+  podeSempre: boolean; // o motor sabe lembrar: dá para "Sempre neste projeto"
 }
 
+/** Uma IA do projeto (Claude, Codex ou Antigravity), com conta, conversa, fila e permissões próprias. */
+export interface AgenteResumo {
+  provedor: Provedor;
+  perfil: string; // id da conta, do mesmo provedor
+  status: Status;
+  atividade: string;
+  ultimoResumo: string;
+  atualizadoEm: number;
+  permissoes: PermissaoResumo[];
+  log: EntradaLog[]; // últimas 30
+  filaPendente: number;
+  pausadoAte?: number;
+  sessionId?: string;
+  cobranca: Cobranca;
+  temChave: boolean;
+  pasta: string; // onde o agente trabalha: a cópia isolada ou a pasta do projeto
+  isolado: boolean; // trabalha numa cópia isolada (git worktree, branch codefuse/<provedor>)
+}
+
+/**
+ * Campos antigos (perfil, sessionId, log, filaPendente, pausadoAte, cobranca, temChave, ultimoResumo) vêm do
+ * agente principal (o primeiro). status é o mais urgente entre os agentes; atividade e permissoes juntam todos.
+ */
 export interface ProjetoResumo {
   id: string;
   nome: string;
@@ -43,12 +68,15 @@ export interface ProjetoResumo {
   cobranca: Cobranca;
   temChave: boolean; // há chave de API no Gerenciador de Credenciais; a chave nunca sai do servidor
   externa?: { evento: "Stop" | "Notification"; mensagem: string; quando: number }; // RF-15: sessão aberta no VS Code
+  agentes: AgenteResumo[];
 }
 
 export interface PerfilResumo {
   id: string;
   nome: string;
-  logado: boolean;
+  provedor: Provedor;
+  pasta: string;
+  logado: boolean | null; // null: o provedor não tem arquivo de login para conferir
   usoPercentual?: number; // 0-100; só exibição, nunca usado para escolher conta
 }
 
@@ -64,7 +92,7 @@ export type EventoWs =
   | ({ tipo: "estado" } & EstadoCompleto) // enviado ao conectar
   | { tipo: "projeto"; projeto: ProjetoResumo }
   | { tipo: "perfis"; perfis: PerfilResumo[] }
-  | { tipo: "atencao"; projetoId: string; motivo: MotivoAtencao; texto: string }
+  | { tipo: "atencao"; projetoId: string; motivo: MotivoAtencao; texto: string; provedor?: Provedor } // provedor: agente que pediu
   | { tipo: "voz"; modelo: EstadoModeloVoz } // RF-18: progresso do download do modelo
   | { tipo: "assistente"; estado: EstadoAssistente }; // assistente de voz: downloads e preferências
 
@@ -141,6 +169,14 @@ export type MensagemVozServidor =
  * POST /api/projetos/:id/nova-conversa                   (409 se trabalhando)
  * POST /api/projetos/:id/cobranca           { modo: Cobranca, chave?: string, esquecer?: boolean }  (409 se trabalhando)
  * POST /api/projetos/:id/liberar                         "Rodar mesmo assim" (409 se não está em espera)
+ *   As rotas acima agem no agente principal. Por agente: /api/projetos/:id/agentes/:provedor/<mensagem|permissao/:pid|
+ *   parar|perfil|nova-conversa|cobranca|liberar>. A troca de conta só aceita conta do mesmo provedor (400).
+ * POST   /api/projetos/:id/agentes          NovoAgente -> ProjetoResumo  (409 se o provedor já está no projeto)
+ * DELETE /api/projetos/:id/agentes/:provedor                (409 se trabalhando; 400 se for o único agente)
+ * POST   /api/projetos/:id/agentes/:provedor/juntar         git merge do branch da cópia isolada na pasta principal
+ *                                           -> { ok, arquivos }  (409 { erro, arquivos } se a pasta principal tem
+ *                                           mudanças ou há conflito; o merge é desfeito, nada fica pela metade)
+ * POST   /api/projetos/:id/agentes/:provedor/descartar-copia   remove a cópia isolada e o branch (409 se trabalhando)
  * POST /api/hooks                           JSON dos hooks Stop e Notification do Claude Code (sessões externas)
  * GET  /api/voz/estado                      -> EstadoModeloVoz
  * POST /api/voz/baixar                      baixa o modelo (~490 MB); progresso no evento WebSocket "voz"
@@ -158,11 +194,12 @@ export type MensagemVozServidor =
  * PATCH  /api/projetos/:id                  Partial<NovoProjeto> sem perfil (troca de conta segue em /perfil) (409 se trabalhando)
  * DELETE /api/projetos/:id                  remove do painel; não apaga a pasta nem a conversa (409 se trabalhando)
  * GET    /api/pastas?caminho=<abs>          -> ListaPastas   navegador de pastas para quem usa o painel no navegador
- * POST   /api/perfis                        NovoPerfil -> PerfilResumo      cria a pasta da conta
+ * POST   /api/perfis                        NovoPerfil -> PerfilResumo      cria a pasta da conta (provedor padrão "claude")
  * PATCH  /api/perfis/:id                    { nome }
- * DELETE /api/perfis/:id                    remove do painel (409 se algum projeto usa); não apaga a pasta
- * POST   /api/perfis/:id/login              abre o login OAuth da conta (claude auth login com CLAUDE_CONFIG_DIR); o status
- *                                           muda sozinho no evento "perfis" quando .credentials.json aparecer.
+ * DELETE /api/perfis/:id                    remove do painel (409 se algum agente usa); não apaga a pasta
+ * POST   /api/perfis/:id/login              abre o login da conta com o comando do motor do provedor (ex.: claude auth
+ *                                           login com CLAUDE_CONFIG_DIR); o status muda sozinho no evento "perfis" quando o
+ *                                           arquivo de login do motor aparecer (sem arquivo: quando a janela fechar).
  *                                           ?simular=1 só devolve { exe, comando } sem abrir a janela
  * POST   /api/perfis/:id/login/cancelar     fecha a janela de login aberta e para de observar -> { ok, cancelado }
  */
@@ -170,15 +207,23 @@ export type MensagemVozServidor =
 export interface NovoProjeto {
   nome: string;
   pasta: string; // caminho absoluto existente
-  perfil: string; // id de um perfil existente; escolhido pelo usuário
+  perfil: string; // id de um perfil existente; escolhido pelo usuário. O provedor do primeiro agente é o da conta
+  provedor?: Provedor; // opcional; se vier, tem de ser o da conta
   prioridade?: number; // padrão: última + 1
   id?: string; // padrão: gerado do nome
 }
 
+export interface NovoAgente {
+  provedor: Provedor;
+  perfil: string; // conta do mesmo provedor
+  isolar?: boolean; // padrão true: cópia isolada quando outro agente trabalha na mesma pasta
+}
+
 export interface NovoPerfil {
   nome: string; // ex.: "Pessoal"
+  provedor?: Provedor; // padrão "claude"
   id?: string; // padrão: gerado do nome
-  pasta?: string; // padrão: %USERPROFILE%\.claude-<id>
+  pasta?: string; // padrão: a do motor, ex.: %USERPROFILE%\.claude-<id>, %USERPROFILE%\.codex-<id>
 }
 
 export interface ListaPastas {

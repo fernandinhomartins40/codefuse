@@ -3,31 +3,70 @@ import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Cobranca, EntradaLog } from "./tipos.js";
+import { PROVEDORES, type Provedor } from "./motores/contrato.js";
 
 export const RAIZ = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** Onde ficam config/ e data/. O app do Windows (RF-20) aponta para %APPDATA%\codefuse. */
 export const DADOS = process.env.PAINEL_DADOS || RAIZ;
 
+/** Uma conta de um provedor: a pasta com o login próprio (CLAUDE_CONFIG_DIR, CODEX_HOME, ...). */
 export interface Perfil {
   id: string;
   nome: string;
   pasta: string;
+  provedor: Provedor; // padrão "claude" (perfis.json antigo)
+}
+
+/** Uma IA trabalhando no projeto, com conta, conversa, fila e permissões próprias. */
+export interface AgenteProjeto {
+  provedor: Provedor;
+  perfil: string; // id de uma conta do mesmo provedor; escolhida pelo usuário
+  cobranca?: Cobranca; // RF-16; padrão assinatura
+  isolar?: boolean; // false: nunca cria cópia isolada (worktree) quando outro agente trabalha na mesma pasta
 }
 
 export interface Projeto {
   id: string;
   nome: string;
   pasta: string;
-  perfil: string;
   prioridade: number;
-  cobranca?: Cobranca; // RF-16; padrão assinatura
+  agentes: AgenteProjeto[]; // o primeiro é o principal (rotas antigas e campos antigos do resumo)
 }
 
-/** O que sobrevive a reinícios do servidor, por projeto (RF-08). */
+/** O que sobrevive a reinícios do servidor, por agente de cada projeto (RF-08). */
 export interface EstadoProjetoSalvo {
   sessionId?: string;
   log?: EntradaLog[]; // últimas 30
   pausa?: { ate: number; fila: string[] }; // RF-12: pausa por limite com horário, para a retomada sobreviver ao reinício
+  copia?: string; // pasta da cópia isolada (git worktree) em uso por este agente
+}
+
+/** data/estado.json: projeto -> provedor -> estado. */
+export type EstadoSalvo = Record<string, Partial<Record<Provedor, EstadoProjetoSalvo>>>;
+
+const ehProvedor = (p: unknown): p is Provedor => PROVEDORES.includes(p as Provedor);
+
+/** perfis.json antigo não tinha provedor: todas as contas eram do Claude. */
+export function migrarPerfil(p: Perfil): Perfil {
+  return { ...p, provedor: ehProvedor(p.provedor) ? p.provedor : "claude" };
+}
+
+/** projetos.json antigo tinha perfil e cobranca no projeto: vira um agente claude com eles. */
+export function migrarProjeto(p: Projeto & { perfil?: string; cobranca?: Cobranca }): Projeto {
+  if (Array.isArray(p.agentes)) return p;
+  const { perfil, cobranca, ...resto } = p;
+  return { ...resto, agentes: [{ provedor: "claude", perfil: perfil ?? "", ...(cobranca && { cobranca }) }] };
+}
+
+/** estado.json antigo guardava o estado direto no projeto: era o do Claude. */
+export function migrarEstado(bruto: unknown): EstadoSalvo {
+  const saida: EstadoSalvo = {};
+  if (!bruto || typeof bruto !== "object") return saida;
+  for (const [id, e] of Object.entries(bruto as Record<string, any>)) {
+    if (!e || typeof e !== "object") continue;
+    saida[id] = Object.keys(e).some(ehProvedor) ? e : { claude: e };
+  }
+  return saida;
 }
 
 /** Expande %VARIAVEL% (Windows), $VARIAVEL e ~ no início do caminho. */
@@ -59,7 +98,8 @@ export function lerConfig<T>(nome: ArquivoConfig): T[] {
   if (!existsSync(arquivo)) return [];
   const lista = JSON.parse(readFileSync(arquivo, "utf8"));
   if (!Array.isArray(lista)) throw new Error(`config/${nome} deve ser uma lista.`);
-  return lista as T[];
+  // Migração automática do formato antigo: quem lê já recebe o novo, e a próxima gravação o fixa no arquivo.
+  return (nome === "perfis.json" ? lista.map(migrarPerfil) : lista.map(migrarProjeto)) as T[];
 }
 
 export function gravarConfig(nome: ArquivoConfig, lista: unknown[]): void {
@@ -76,28 +116,28 @@ export function carregarProjetos(): Projeto[] {
     .sort((a, b) => a.prioridade - b.prioridade);
 }
 
-/** Grava a conta (RF-10) ou o modo de cobrança (RF-16) de um projeto de volta no projetos.json. */
-export function salvarNoProjeto(projetoId: string, mudanca: Partial<Omit<Projeto, "id">>): void {
+/** Grava a conta (RF-10) ou o modo de cobrança (RF-16) de um agente de volta no projetos.json. */
+export function salvarNoAgente(projetoId: string, provedor: Provedor, mudanca: Partial<Omit<AgenteProjeto, "provedor">>): void {
   const lista = lerConfig<Projeto>("projetos.json");
-  const projeto = lista.find((p) => p.id === projetoId);
-  if (!projeto) return;
-  Object.assign(projeto, mudanca);
+  const agente = lista.find((p) => p.id === projetoId)?.agentes.find((a) => a.provedor === provedor);
+  if (!agente) return;
+  Object.assign(agente, mudanca);
   gravarConfig("projetos.json", lista);
 }
 
 const ARQUIVO_ESTADO = join(DADOS, "data", "estado.json");
 
-export function lerEstadoSalvo(): Record<string, EstadoProjetoSalvo> {
+export function lerEstadoSalvo(): EstadoSalvo {
   if (!existsSync(ARQUIVO_ESTADO)) return {};
   try {
-    return JSON.parse(readFileSync(ARQUIVO_ESTADO, "utf8"));
+    return migrarEstado(JSON.parse(readFileSync(ARQUIVO_ESTADO, "utf8")));
   } catch {
     return {};
   }
 }
 
 /** Nunca lança: chamado no meio dos turnos, uma falha de disco não pode derrubar a sessão. */
-export function salvarEstado(estado: Record<string, EstadoProjetoSalvo>): void {
+export function salvarEstado(estado: EstadoSalvo): void {
   try {
     gravarAtomico(ARQUIVO_ESTADO, JSON.stringify(estado, null, 2));
   } catch (e) {

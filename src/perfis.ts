@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, mkdirSync, copyFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Perfil } from "./config.js";
+/** Só a pasta importa aqui: serve para Perfil e para ContaMotor. */
+type ComPasta = { pasta: string };
 
 /**
  * Ambiente do processo do Claude Code para um perfil (RF-02, RF-06).
@@ -9,7 +10,7 @@ import type { Perfil } from "./config.js";
  * - Variáveis de chave e token são removidas para a cobrança ficar na assinatura.
  * - Só em modo api (RF-16) entra ANTHROPIC_API_KEY, com a chave do projeto lida do Gerenciador de Credenciais.
  */
-export function ambienteDoPerfil(perfil: Perfil, chaveApi?: string): Record<string, string> {
+export function ambienteDoPerfil(perfil: ComPasta, chaveApi?: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [chave, valor] of Object.entries(process.env)) {
     if (valor !== undefined) env[chave] = valor;
@@ -27,7 +28,7 @@ export function ambienteDoPerfil(perfil: Perfil, chaveApi?: string): Record<stri
  * Indica se o perfil parece logado (RF-04). No Windows o login fica em
  * .credentials.json na pasta do perfil. Só verifica a existência; nunca lê o conteúdo.
  */
-export function perfilLogado(perfil: Perfil): boolean {
+export function perfilLogado(perfil: ComPasta): boolean {
   return existsSync(join(perfil.pasta, ".credentials.json"));
 }
 
@@ -37,7 +38,7 @@ export function perfilLogado(perfil: Perfil): boolean {
  * de um projeto, copiamos esse arquivo para o novo perfil para a conversa
  * continuar de onde parou (RF-10).
  */
-export function copiarHistoricoDaSessao(sessionId: string, de: Perfil, para: Perfil): boolean {
+export function copiarHistoricoDaSessao(sessionId: string, de: ComPasta, para: ComPasta): boolean {
   const origemProjetos = join(de.pasta, "projects");
   if (!existsSync(origemProjetos)) return false;
   for (const subpasta of readdirSync(origemProjetos)) {

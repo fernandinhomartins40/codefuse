@@ -1,32 +1,41 @@
 import { Entry } from "@napi-rs/keyring";
+import type { Provedor } from "./motores/contrato.js";
 
 /**
  * Chaves de API por projeto no Gerenciador de Credenciais do Windows (RF-16).
  * A chave só sai daqui para o env da sessão na hora do turno: nunca vai para arquivo, log, estado.json, WebSocket ou HTTP.
  */
 const SERVICO = "codefuse";
-const entrada = (projetoId: string) => new Entry(SERVICO, `api:${projetoId}`);
+// Claude mantém o nome antigo (api:<projeto>); os outros provedores ganham o sufixo.
+const entrada = (projetoId: string, provedor: Provedor) =>
+  new Entry(SERVICO, provedor === "claude" ? `api:${projetoId}` : `api:${projetoId}:${provedor}`);
 
-export function lerChave(projetoId: string): string | undefined {
+export function lerChave(projetoId: string, provedor: Provedor = "claude"): string | undefined {
   try {
-    return entrada(projetoId).getPassword() ?? undefined;
+    return entrada(projetoId, provedor).getPassword() ?? undefined;
   } catch {
     return undefined;
   }
 }
 
-export function gravarChave(projetoId: string, chave: string): void {
-  entrada(projetoId).setPassword(chave);
+export function gravarChave(projetoId: string, chave: string, provedor: Provedor = "claude"): void {
+  entrada(projetoId, provedor).setPassword(chave);
 }
 
 /** Devolve false se não havia chave. Lança se o cofre falhar, para não mostrar "sem chave" com a chave ainda lá. */
-export function apagarChave(projetoId: string): boolean {
-  return entrada(projetoId).deletePassword();
+export function apagarChave(projetoId: string, provedor: Provedor = "claude"): boolean {
+  return entrada(projetoId, provedor).deletePassword();
 }
 
-/** Formato básico de uma chave da Anthropic. Não confirma que a chave funciona. */
-export function chaveValida(chave: unknown): chave is string {
-  return typeof chave === "string" && /^sk-ant-[A-Za-z0-9_-]{20,300}$/.test(chave);
+/** Formato básico da chave de cada provedor (Anthropic, OpenAI, Gemini). Não confirma que a chave funciona. */
+export const FORMATO_CHAVE: Record<Provedor, { regex: RegExp; dica: string }> = {
+  claude: { regex: /^sk-ant-[A-Za-z0-9_-]{20,300}$/, dica: "Ela começa com sk-ant-." },
+  codex: { regex: /^sk-[A-Za-z0-9_-]{20,300}$/, dica: "Ela começa com sk-." },
+  antigravity: { regex: /^AIza[A-Za-z0-9_-]{30,60}$/, dica: "Ela começa com AIza." },
+};
+
+export function chaveValida(chave: unknown, provedor: Provedor = "claude"): chave is string {
+  return typeof chave === "string" && FORMATO_CHAVE[provedor].regex.test(chave);
 }
 
 // Assistente de voz: chave do DeepSeek no mesmo cofre. Mesmas regras: nunca sai do servidor.
