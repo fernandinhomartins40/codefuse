@@ -5,7 +5,7 @@ import type { ProjetoResumo, Status } from "../tipos.js";
 
 const p = (id: string, prioridade: number, status: Status, atualizadoEm = 0, permissoes: ProjetoResumo["permissoes"] = []): ProjetoResumo => ({
   id, nome: id[0].toUpperCase() + id.slice(1), pasta: "", prioridade, perfil: "x", status, atividade: "", ultimoResumo: "",
-  atualizadoEm, filaPendente: 0, permissoes, log: [], cobranca: "assinatura", temChave: false,
+  atualizadoEm, filaPendente: 0, permissoes, log: [], cobranca: "assinatura", temChave: false, agentes: [],
 });
 const bash = [{ id: "1", ferramenta: "Bash", resumo: "npm test", podeSempre: false }];
 

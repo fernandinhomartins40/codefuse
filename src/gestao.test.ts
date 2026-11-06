@@ -5,31 +5,46 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Perfil, Projeto } from "./config.js";
 import type { EventoWs } from "./tipos.js";
+import type { Motor, Provedor } from "./motores/contrato.js";
 
 // config.ts lê PAINEL_DADOS ao carregar: define antes do import (cada arquivo de teste roda no seu processo).
 const DADOS = mkdtempSync(join(tmpdir(), "painel-gestao-"));
 process.env.PAINEL_DADOS = DADOS;
 const { criarGestao, ErroGestao, listarPastas } = await import("./gestao.js");
 const { acharClaude, comandoLogin, scriptLogin } = await import("./gestao-login.js");
-const { Sessao } = await import("./sessoes.js");
+const { ProjetoSessoes } = await import("./sessoes.js");
+const { motorClaude } = await import("./motores/claude.js");
 const { criarFerramentas } = await import("./jarvis/ferramentas.js");
 
 const ler = (nome: string) => JSON.parse(readFileSync(join(DADOS, "config", nome), "utf8"));
 
+/** Motor falso do Codex: só o que a gestão usa (pasta padrão, login, cópia da conversa). */
+const motorCodex: Motor = {
+  provedor: "codex",
+  executarTurno: async () => ({ ok: true }),
+  arquivoLogin: () => undefined,
+  comandoLogin: (c) => ({ exe: "C:\\x\\codex.exe", args: ["login"], env: { CODEX_HOME: c.pasta } }),
+  copiarConversa: () => true,
+  pastaPadrao: (id) => join(DADOS, "contas", `.codex-${id}`),
+};
+const motores: Partial<Record<Provedor, Motor>> = { claude: motorClaude, codex: motorCodex };
+
 function montar() {
   const perfis: Perfil[] = [];
-  const sessoes = new Map<string, InstanceType<typeof Sessao>>();
+  const sessoes = new Map<string, InstanceType<typeof ProjetoSessoes>>();
   const eventos: EventoWs[] = [];
   const logins: string[] = [];
   const g = criarGestao({
     perfis,
     sessoes,
-    abrirSessao: (projeto, perfil) => {
-      const s = new Sessao(projeto, perfil, {});
+    abrirSessao: (projeto) => {
+      const s = new ProjetoSessoes(projeto, { perfil: (id) => perfis.find((p) => p.id === id), motor: (p) => motores[p] });
       sessoes.set(projeto.id, s);
       return s;
     },
-    resumoPerfis: () => perfis.map((p) => ({ id: p.id, nome: p.nome, logado: false })),
+    motor: (p) => motores[p],
+    logado: () => false,
+    resumoPerfis: () => perfis.map((p) => ({ id: p.id, nome: p.nome, provedor: p.provedor, pasta: p.pasta, logado: false })),
     transmitir: (e) => void eventos.push(e),
     reavaliar: () => {},
     abrirLogin: (p) => (logins.push(`abrir:${p.id}`), () => void logins.push(`cancelar:${p.id}`)),
@@ -54,7 +69,7 @@ test("criar, editar e remover projeto e conta, com as validações", () => {
   assert.match(status(() => g.criarProjeto({ nome: "Loja", pasta, perfil: "pessoal" })), /^400 Cadastre uma conta/);
 
   const conta = g.criarPerfil({ nome: "Pessoal", pasta: join(DADOS, "contas", "pessoal") });
-  assert.deepEqual(conta, { id: "pessoal", nome: "Pessoal", logado: false });
+  assert.deepEqual(conta, { id: "pessoal", nome: "Pessoal", provedor: "claude", pasta: join(DADOS, "contas", "pessoal"), logado: false });
   assert.ok(existsSync(join(DADOS, "contas", "pessoal")));
   assert.equal(ler("perfis.json")[0].id, "pessoal");
   assert.match(status(() => g.criarPerfil({ nome: "Outra", id: "pessoal" })), /^409 /);
@@ -69,7 +84,7 @@ test("criar, editar e remover projeto e conta, com as validações", () => {
   const p = g.criarProjeto({ nome: "Loja Virtual", pasta, perfil: "pessoal" });
   assert.equal(p.id, "loja-virtual");
   assert.equal(p.prioridade, 1);
-  assert.equal(sessoes.get("loja-virtual")?.perfil, perfis[0]);
+  assert.equal(sessoes.get("loja-virtual")?.principal.perfil, perfis[0]);
   assert.deepEqual(eventos.at(-1), { tipo: "projeto", projeto: sessoes.get("loja-virtual")!.resumo() });
   assert.equal((ler("projetos.json") as Projeto[])[0].pasta, pasta);
   assert.match(status(() => g.criarProjeto({ nome: "Outro", pasta, perfil: "pessoal" })), /^409 Essa pasta já é o projeto Loja Virtual/);
@@ -101,7 +116,7 @@ test("remover ou editar projeto trabalhando dá 409", () => {
   const { g, sessoes } = montar();
   g.criarPerfil({ nome: "Ocupada", pasta: join(DADOS, "contas", "ocupada") });
   g.criarProjeto({ nome: "Ativo", pasta: mkdtempSync(join(tmpdir(), "projeto-")), perfil: "ocupada" });
-  sessoes.get("ativo")!.status = "trabalhando";
+  sessoes.get("ativo")!.principal.status = "trabalhando";
   assert.match(status(() => g.removerProjeto("ativo")), /^409 Pare o projeto/);
   assert.match(status(() => g.editarProjeto("ativo", { nome: "x" })), /^409 /);
   assert.ok(sessoes.has("ativo"));
@@ -137,8 +152,14 @@ test("acharClaude: CLAUDE_EXECUTAVEL, depois PATH, depois o claude.exe do SDK", 
 
 test("comando de login: janela explícita, env limpo, CLAUDE_CONFIG_DIR da conta", () => {
   process.env.ANTHROPIC_API_KEY = "sk-ant-teste";
-  const perfil = { id: "casa", nome: "Casa d'Ana", pasta: join(DADOS, "contas", "casa") };
-  const c = comandoLogin(perfil, "C:\\x\\claude.exe");
+  const exe = join(DADOS, "claude.exe");
+  writeFileSync(exe, "");
+  const perfil: Perfil = { id: "casa", nome: "Casa d'Ana", pasta: join(DADOS, "contas", "casa"), provedor: "claude" };
+  process.env.CLAUDE_EXECUTAVEL = exe;
+  const doMotor = motorClaude.comandoLogin(perfil); // claude.exe auth login --claudeai, env sem as 3 variáveis
+  delete process.env.CLAUDE_EXECUTAVEL;
+  assert.deepEqual([doMotor.exe, ...doMotor.args], [exe, "auth", "login", "--claudeai"]);
+  const c = comandoLogin(perfil, { ...doMotor, exe: "C:\\x\\claude.exe" });
   delete process.env.ANTHROPIC_API_KEY;
   assert.equal(c.env.CLAUDE_CONFIG_DIR, perfil.pasta);
   for (const v of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]) assert.equal(c.env[v], undefined);
@@ -175,4 +196,62 @@ test("ferramenta criarProjeto usa a mesma gestão e devolve erro em texto", () =
   assert.deepEqual(criarFerramentas({ sessoes: new Map(), perfis: () => [], liberar: () => {}, gestao: () => undefined }).criarProjeto({ nome: "x", pasta, perfil: "voz" }), {
     erro: "A gestão de projetos não está disponível agora.",
   });
+});
+
+test("contas e agentes por provedor: conta do Codex, agente novo, troca só no mesmo provedor", async () => {
+  const { g, sessoes, perfis } = montar();
+  const claude = g.criarPerfil({ nome: "Claude A", pasta: join(DADOS, "contas", "claude-a") });
+  const claudeB = g.criarPerfil({ nome: "Claude B", pasta: join(DADOS, "contas", "claude-b") });
+  const codex = g.criarPerfil({ nome: "Codex A", provedor: "codex" });
+  assert.equal(codex.provedor, "codex");
+  assert.equal(codex.pasta, join(DADOS, "contas", ".codex-codex-a"), "pasta padrão vem do motor");
+  assert.ok(existsSync(codex.pasta));
+  assert.equal((ler("perfis.json") as Perfil[]).find((p) => p.id === "codex-a")?.provedor, "codex");
+  assert.match(status(() => g.criarPerfil({ nome: "X", provedor: "antigravity" })), /^400 O Antigravity não está disponível/);
+  assert.match(status(() => g.criarPerfil({ nome: "X", provedor: "gpt" as never })), /^400 IA desconhecida/);
+
+  const pasta = mkdtempSync(join(tmpdir(), "projeto-"));
+  assert.match(status(() => g.criarProjeto({ nome: "Duas", pasta, perfil: claude.id, provedor: "codex" })), /^400 A conta Claude A é do Claude, não do Codex/);
+  const p = g.criarProjeto({ nome: "Duas", pasta, perfil: claude.id });
+  assert.deepEqual(p.agentes.map((a) => a.provedor), ["claude"]);
+
+  assert.match(status(() => g.adicionarAgente("duas", { provedor: "codex", perfil: claude.id })), /^400 A conta Claude A é do Claude/);
+  assert.match(status(() => g.adicionarAgente("duas", { provedor: "claude", perfil: claudeB.id })), /^409 O Claude já está/);
+  const r = g.adicionarAgente("duas", { provedor: "codex", perfil: codex.id, isolar: false });
+  assert.deepEqual(r.agentes.map((a) => [a.provedor, a.perfil]), [["claude", "claude-a"], ["codex", "codex-a"]]);
+  assert.deepEqual((ler("projetos.json") as Projeto[]).find((x) => x.id === "duas")?.agentes, [
+    { provedor: "claude", perfil: "claude-a" },
+    { provedor: "codex", perfil: "codex-a", isolar: false },
+  ]);
+
+  // Troca manual de conta: nunca entre provedores diferentes.
+  assert.match(status(() => g.trocarConta("duas", "codex", claudeB.id)), /^400 A conta Claude B é do Claude; este agente é do Codex/);
+  assert.match(status(() => g.trocarConta("duas", undefined, codex.id)), /^400 A conta Codex A é do Codex; este agente é do Claude/);
+  g.trocarConta("duas", undefined, claudeB.id);
+  assert.equal(sessoes.get("duas")!.principal.perfil.id, "claude-b");
+  assert.equal((ler("projetos.json") as Projeto[]).find((x) => x.id === "duas")?.agentes[0].perfil, "claude-b");
+  assert.equal(sessoes.get("duas")!.agente("codex")!.perfil.id, "codex-a", "o outro agente não muda");
+
+  assert.match(status(() => g.removerPerfil("codex-a")), /^409 A conta está em uso por Duas/);
+  sessoes.get("duas")!.agente("codex")!.status = "trabalhando";
+  assert.match(status(() => g.removerAgente("duas", "codex")), /^409 Pare o agente/);
+  sessoes.get("duas")!.agente("codex")!.status = "parado";
+  g.removerAgente("duas", "codex");
+  assert.match(status(() => g.removerAgente("duas", "claude")), /^400 O projeto precisa de pelo menos um agente/);
+  assert.equal((ler("projetos.json") as Projeto[]).find((x) => x.id === "duas")?.agentes.length, 1);
+  assert.equal(perfis.length, 3);
+  await assert.rejects(g.juntar("duas", "claude"), /não tem cópia isolada/);
+});
+
+test("projetos.json e perfis.json antigos são lidos no formato novo", async () => {
+  const { lerConfig } = await import("./config.js");
+  writeFileSync(join(DADOS, "config", "perfis.json"), JSON.stringify([{ id: "velha", nome: "Velha", pasta: "C:\\x" }]));
+  writeFileSync(
+    join(DADOS, "config", "projetos.json"),
+    JSON.stringify([{ id: "antigo", nome: "Antigo", pasta: "C:\\y", perfil: "velha", prioridade: 1, cobranca: "api" }]),
+  );
+  assert.deepEqual(lerConfig("perfis.json"), [{ id: "velha", nome: "Velha", pasta: "C:\\x", provedor: "claude" }]);
+  assert.deepEqual(lerConfig("projetos.json"), [
+    { id: "antigo", nome: "Antigo", pasta: "C:\\y", prioridade: 1, agentes: [{ provedor: "claude", perfil: "velha", cobranca: "api" }] },
+  ]);
 });

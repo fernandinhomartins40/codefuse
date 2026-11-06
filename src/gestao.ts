@@ -2,29 +2,39 @@
 // Nada aqui escolhe conta: a conta de um projeto é sempre a que o usuário informou.
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { expandirCaminho, gravarConfig, lerConfig, type Perfil, type Projeto } from "./config.js";
-import { abrirLogin, acharClaude, comandoLogin, type ComandoLogin } from "./gestao-login.js";
-import type { Sessao } from "./sessoes.js";
-import type { EventoWs, ListaPastas, NovoPerfil, NovoProjeto, PerfilResumo, ProjetoResumo } from "./tipos.js";
+import { expandirCaminho, gravarConfig, lerConfig, salvarNoAgente, type AgenteProjeto, type Perfil, type Projeto } from "./config.js";
+import { abrirLogin, comandoLogin, type ComandoLogin } from "./gestao-login.js";
+import type { ProjetoSessoes, Sessao } from "./sessoes.js";
+import { ErroCopia, descartarCopia as descartarNoGit, juntarCopia } from "./worktree.js";
+import { NOME_PROVEDOR, PROVEDORES, type Motor, type Provedor } from "./motores/contrato.js";
+import type { EventoWs, ListaPastas, NovoAgente, NovoPerfil, NovoProjeto, PerfilResumo, ProjetoResumo } from "./tipos.js";
 
-/** Erro com o status HTTP da resposta; a mensagem vai para a tela como está. */
+/** Erro com o status HTTP da resposta; a mensagem vai para a tela como está. arquivos: conflito ao juntar. */
 export class ErroGestao extends Error {
-  constructor(public status: number, mensagem: string) {
+  constructor(public status: number, mensagem: string, public arquivos?: string[]) {
     super(mensagem);
   }
 }
 
-export type SessaoGestao = Pick<Sessao, "projeto" | "perfil" | "ocupado" | "resumo" | "parar" | "removeAllListeners" | "emit">;
+export type SessaoGestao = Pick<
+  ProjetoSessoes,
+  "projeto" | "agentes" | "agente" | "adicionar" | "remover" | "ocupado" | "resumo" | "parar" | "removeAllListeners" | "emit"
+>;
 
 export interface DepsGestao {
   perfis: Perfil[]; // a mesma lista do servidor, alterada no lugar
   sessoes: Map<string, SessaoGestao>;
-  abrirSessao(projeto: Projeto, perfil: Perfil): SessaoGestao; // cria, liga os eventos e põe no mapa
+  abrirSessao(projeto: Projeto): SessaoGestao; // cria, liga os eventos e põe no mapa
+  motor(provedor: Provedor): Motor | undefined;
+  logado(perfil: Perfil): boolean | null; // pelo arquivo de login do motor
   resumoPerfis(): PerfilResumo[];
   transmitir(e: EventoWs): void;
   reavaliar(): void;
+  persistir?(s: Sessao): void; // estado.json depois de trocar a conta ou descartar a cópia
   abrirLogin?: typeof abrirLogin; // injeção para testes
 }
+
+const ehProvedor = (p: unknown): p is Provedor => PROVEDORES.includes(p as Provedor);
 
 const ID_VALIDO = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
@@ -118,6 +128,32 @@ export function criarGestao(d: DepsGestao) {
     if (!p) throw new ErroGestao(404, "Conta não encontrada.");
     return p;
   }
+  function exigirMotor(provedor: unknown): Provedor {
+    if (!ehProvedor(provedor)) throw new ErroGestao(400, `IA desconhecida: ${String(provedor ?? "")}. Use ${PROVEDORES.join(", ")}.`);
+    if (!d.motor(provedor)) throw new ErroGestao(400, `O ${NOME_PROVEDOR[provedor]} não está disponível nesta versão do codefuse.`);
+    return provedor;
+  }
+  /** Conta escolhida pelo usuário, do provedor do agente. */
+  function contaDoProvedor(id: unknown, provedor: Provedor): Perfil {
+    const conta = d.perfis.find((p) => p.id === id);
+    const doProvedor = d.perfis.filter((p) => p.provedor === provedor).map((p) => p.id);
+    if (!conta) throw new ErroGestao(400, `Conta desconhecida: ${String(id ?? "")}. Contas: ${doProvedor.join(", ") || `nenhuma do ${NOME_PROVEDOR[provedor]}`}.`);
+    if (conta.provedor !== provedor) throw new ErroGestao(400, `A conta ${conta.nome} é do ${NOME_PROVEDOR[conta.provedor]}, não do ${NOME_PROVEDOR[provedor]}.`);
+    return conta;
+  }
+  function agenteDe(id: string, provedor?: string): Sessao {
+    const s = sessao(id).agente(provedor as Provedor | undefined);
+    if (!s) throw new ErroGestao(404, "Agente não encontrado neste projeto.");
+    return s;
+  }
+  function gravarAgentes(s: SessaoGestao): void {
+    const lista = lerConfig<Projeto>("projetos.json");
+    const salvo = lista.find((p) => p.id === s.projeto.id);
+    if (salvo) salvo.agentes = s.projeto.agentes;
+    else lista.push(s.projeto);
+    gravarConfig("projetos.json", lista);
+  }
+
   function pastaLivre(pasta: string, exceto?: string): void {
     const outro = [...d.sessoes.values()].find((s) => s.projeto.id !== exceto && mesmoCaminho(s.projeto.pasta, pasta));
     if (outro) throw new ErroGestao(409, `Essa pasta já é o projeto ${outro.projeto.nome}.`);
@@ -129,14 +165,16 @@ export function criarGestao(d: DepsGestao) {
     if (d.perfis.length === 0) throw new ErroGestao(400, "Cadastre uma conta antes de criar o projeto.");
     const conta = d.perfis.find((p) => p.id === novo.perfil);
     if (!conta) throw new ErroGestao(400, `Conta desconhecida: ${String(novo.perfil ?? "")}. Contas: ${d.perfis.map((p) => p.id).join(", ")}.`);
+    contaDoProvedor(conta.id, novo.provedor === undefined ? conta.provedor : exigirMotor(novo.provedor));
+    exigirMotor(conta.provedor);
     const lista = lerConfig<Projeto>("projetos.json");
     const id = escolherId(novo.id, nome, (x) => d.sessoes.has(x) || lista.some((p) => p.id === x), "um projeto");
     pastaLivre(pasta);
     const prioridade =
       novo.prioridade === undefined ? Math.max(0, ...[...d.sessoes.values()].map((s) => s.projeto.prioridade)) + 1 : exigirPrioridade(novo.prioridade);
-    const projeto: Projeto = { id, nome, pasta, perfil: conta.id, prioridade };
+    const projeto: Projeto = { id, nome, pasta, prioridade, agentes: [{ provedor: conta.provedor, perfil: conta.id }] };
     gravarConfig("projetos.json", [...lista, projeto]);
-    const s = d.abrirSessao({ ...projeto }, conta);
+    const s = d.abrirSessao(structuredClone(projeto));
     d.transmitir({ tipo: "projeto", projeto: s.resumo() });
     d.reavaliar();
     return s.resumo();
@@ -178,11 +216,85 @@ export function criarGestao(d: DepsGestao) {
     d.reavaliar();
   }
 
+  /** Agente novo no projeto: a IA e a conta são as que o usuário escolheu. */
+  function adicionarAgente(id: string, novo: NovoAgente): ProjetoResumo {
+    const s = sessao(id);
+    const provedor = exigirMotor(novo?.provedor);
+    if (s.agente(provedor)) throw new ErroGestao(409, `O ${NOME_PROVEDOR[provedor]} já está neste projeto.`);
+    const conta = contaDoProvedor(novo.perfil, provedor);
+    if (novo.isolar !== undefined && typeof novo.isolar !== "boolean") throw new ErroGestao(400, "isolar deve ser verdadeiro ou falso.");
+    const agente: AgenteProjeto = { provedor, perfil: conta.id, ...(novo.isolar === false && { isolar: false }) };
+    s.adicionar(agente);
+    gravarAgentes(s);
+    d.reavaliar();
+    return s.resumo();
+  }
+
+  function removerAgente(id: string, provedor: string): ProjetoResumo {
+    const s = sessao(id);
+    const a = agenteDe(id, provedor);
+    if (s.agentes.length === 1) throw new ErroGestao(400, "O projeto precisa de pelo menos um agente. Remova o projeto.");
+    if (a.ocupado) throw new ErroGestao(409, "Pare o agente antes de remover.");
+    s.remover(a.provedor);
+    gravarAgentes(s);
+    d.reavaliar();
+    return s.resumo();
+  }
+
+  /** Troca manual de conta (RF-10), só entre contas do mesmo provedor. */
+  function trocarConta(id: string, provedor: string | undefined, perfilId: unknown): void {
+    const a = agenteDe(id, provedor);
+    const conta = d.perfis.find((p) => p.id === perfilId);
+    if (!conta) throw new ErroGestao(400, "Perfil desconhecido.");
+    if (conta.provedor !== a.provedor) {
+      throw new ErroGestao(400, `A conta ${conta.nome} é do ${NOME_PROVEDOR[conta.provedor]}; este agente é do ${NOME_PROVEDOR[a.provedor]}.`);
+    }
+    if (a.ocupado) throw new ErroGestao(409, "Pare o projeto antes de trocar a conta.");
+    a.trocarPerfil(conta);
+    salvarNoAgente(id, a.provedor, { perfil: conta.id });
+    d.persistir?.(a);
+    d.reavaliar();
+  }
+
+  function copiaDe(id: string, provedor: string): Sessao {
+    const a = agenteDe(id, provedor);
+    if (!a.copia) throw new ErroGestao(400, "Este agente não tem cópia isolada.");
+    if (a.ocupado) throw new ErroGestao(409, "Pare o agente antes.");
+    return a;
+  }
+  const doGit = (e: unknown) => (e instanceof ErroCopia ? new ErroGestao(e.status, e.message, e.arquivos) : e);
+
+  /** git merge do branch da cópia na pasta principal. Conflito: 409 com os arquivos e o merge desfeito. */
+  async function juntar(id: string, provedor: string): Promise<{ ok: true; arquivos: string[] }> {
+    const a = copiaDe(id, provedor);
+    try {
+      const { arquivos } = await juntarCopia(a.projeto.pasta, a.copia!, a.provedor);
+      a.registrar("sistema", arquivos.length ? `Trabalho juntado na pasta principal: ${arquivos.length} arquivo(s).` : "Nada novo para juntar.");
+      return { ok: true, arquivos };
+    } catch (e) {
+      throw doGit(e);
+    }
+  }
+
+  /** Remove a cópia isolada e o branch; o agente volta para a pasta do projeto. */
+  async function descartarCopia(id: string, provedor: string): Promise<void> {
+    const a = copiaDe(id, provedor);
+    try {
+      await descartarNoGit(a.projeto.pasta, a.copia!, a.provedor);
+    } catch (e) {
+      throw doGit(e);
+    }
+    a.copia = undefined;
+    a.registrar("sistema", "Cópia isolada descartada. O agente volta para a pasta do projeto.");
+    d.persistir?.(a);
+  }
+
   function criarPerfil(novo: NovoPerfil): PerfilResumo {
     const nome = exigirNome(novo?.nome, "da conta");
+    const provedor = novo.provedor === undefined ? "claude" : exigirMotor(novo.provedor);
     const lista = lerConfig<Perfil>("perfis.json");
     const id = escolherId(novo.id, nome, (x) => d.perfis.some((p) => p.id === x) || lista.some((p) => p.id === x), "uma conta");
-    let guardada = `%USERPROFILE%\\.claude-${id}`;
+    let guardada = provedor === "claude" ? `%USERPROFILE%\\.claude-${id}` : d.motor(provedor)!.pastaPadrao(id);
     if (novo.pasta !== undefined) {
       if (typeof novo.pasta !== "string" || !isAbsolute(expandirCaminho(novo.pasta.trim()))) throw new ErroGestao(400, "Use o caminho completo da pasta da conta.");
       guardada = novo.pasta.trim();
@@ -195,8 +307,8 @@ export function criarGestao(d: DepsGestao) {
     } catch {
       throw new ErroGestao(400, `Não deu para criar a pasta ${pasta}.`);
     }
-    gravarConfig("perfis.json", [...lista, { id, nome, pasta: guardada }]);
-    d.perfis.push({ id, nome, pasta });
+    gravarConfig("perfis.json", [...lista, { id, nome, pasta: guardada, provedor }]);
+    d.perfis.push({ id, nome, pasta, provedor });
     avisarPerfis();
     return d.resumoPerfis().find((p) => p.id === id)!;
   }
@@ -214,7 +326,7 @@ export function criarGestao(d: DepsGestao) {
 
   function removerPerfil(id: string): void {
     perfil(id);
-    const usando = [...d.sessoes.values()].filter((s) => s.perfil.id === id || s.projeto.perfil === id);
+    const usando = [...d.sessoes.values()].filter((s) => s.agentes.some((a) => a.perfil.id === id || a.agente.perfil === id));
     if (usando.length) throw new ErroGestao(409, `A conta está em uso por ${usando.map((s) => s.projeto.nome).join(", ")}. Troque a conta desses projetos antes.`);
     cancelarLogin(id);
     gravarConfig("perfis.json", lerConfig<Perfil>("perfis.json").filter((p) => p.id !== id));
@@ -225,17 +337,29 @@ export function criarGestao(d: DepsGestao) {
   /** Abre a janela de login da conta. Com simular, só devolve o comando (testes e diagnóstico). */
   function login(id: string, simular = false): { exe: string; comando: Omit<ComandoLogin, "env"> } {
     const p = perfil(id);
-    const exe = acharClaude();
-    if (!exe) throw new ErroGestao(500, "Claude Code não encontrado. Reinstale o codefuse.");
-    const c = comandoLogin(p, exe);
+    const motor = d.motor(p.provedor);
+    if (!motor) throw new ErroGestao(400, `O ${NOME_PROVEDOR[p.provedor]} não está disponível nesta versão do codefuse.`);
+    let doMotor;
+    try {
+      doMotor = motor.comandoLogin(p);
+    } catch (e) {
+      throw new ErroGestao(500, (e as Error).message);
+    }
+    const c = comandoLogin(p, doMotor);
     if (!simular) {
       cancelarLogin(id);
-      const cancelar = (d.abrirLogin ?? abrirLogin)(p, c, avisarPerfis, () => {
-        if (logins.get(id) === cancelar) logins.delete(id);
-      });
+      const cancelar = (d.abrirLogin ?? abrirLogin)(
+        p,
+        c,
+        avisarPerfis,
+        () => {
+          if (logins.get(id) === cancelar) logins.delete(id);
+        },
+        () => d.logado(p),
+      );
       logins.set(id, cancelar);
     }
-    return { exe, comando: { arquivo: c.arquivo, linha: c.linha, script: c.script } };
+    return { exe: doMotor.exe, comando: { arquivo: c.arquivo, linha: c.linha, script: c.script } };
   }
 
   function cancelarLogin(id: string): boolean {
@@ -245,7 +369,22 @@ export function criarGestao(d: DepsGestao) {
     return cancelar !== undefined;
   }
 
-  return { criarProjeto, editarProjeto, removerProjeto, criarPerfil, editarPerfil, removerPerfil, login, cancelarLogin, listarPastas };
+  return {
+    criarProjeto,
+    editarProjeto,
+    removerProjeto,
+    adicionarAgente,
+    removerAgente,
+    trocarConta,
+    juntar,
+    descartarCopia,
+    criarPerfil,
+    editarPerfil,
+    removerPerfil,
+    login,
+    cancelarLogin,
+    listarPastas,
+  };
 }
 
 export type Gestao = ReturnType<typeof criarGestao>;

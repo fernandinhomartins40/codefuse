@@ -9,18 +9,19 @@ import {
   carregarProjetos,
   lerEstadoSalvo,
   salvarEstado,
-  salvarNoProjeto,
   type Perfil,
   type Projeto,
 } from "./config.js";
-import { perfilLogado } from "./perfis.js";
-import { Sessao } from "./sessoes.js";
-import { apagarChave, chaveValida, gravarChave, lerChave } from "./chaves.js";
+import { ProjetoSessoes, type Sessao } from "./sessoes.js";
+import { lerChave } from "./chaves.js";
 import { lerHook, sessaoDoHook } from "./hooks.js";
 import { reavaliarEspera } from "./prioridade.js";
 import { rotasDeVoz } from "./voz/rotas.js";
 import { montarJarvis } from "./jarvis/montagem.js";
-import { ErroGestao, criarGestao, registrarGestao } from "./gestao.js";
+import { criarGestao, registrarGestao } from "./gestao.js";
+import { registrarRotas } from "./rotas.js";
+import { contaLogada, motorDe } from "./motores/index.js";
+import type { Provedor } from "./motores/contrato.js";
 import { hostLocal, origemLocal, pedidoLocal } from "./origem.js";
 import type { EstadoCompleto, EventoWs, MotivoAtencao, PerfilResumo } from "./tipos.js";
 
@@ -33,21 +34,29 @@ process.on("uncaughtException", (erro) => console.error("Exceção não tratada:
 
 const perfis = carregarPerfis(); // pode estar vazio no primeiro uso: as contas são criadas pela tela
 const estadoSalvo = lerEstadoSalvo();
-const sessoes = new Map<string, Sessao>();
+const sessoes = new Map<string, ProjetoSessoes>(); // um por projeto, com os agentes dentro
 const usoPorPerfil = new Map<string, number>();
 const cancelarRenovacao = new Map<string, () => void>();
-const liberados = new Set<string>(); // RF-17: "Rodar mesmo assim"
+const liberados = new Set<string>(); // RF-17: "Rodar mesmo assim", por agente ("<projeto>:<provedor>")
 
-const reavaliar = () => reavaliarEspera([...sessoes.values()], usoPorPerfil, liberados);
+const reavaliar = () => reavaliarEspera([...sessoes.values()].flatMap((p) => p.agentes), usoPorPerfil, liberados);
 
+/** estado.json por (projeto, provedor). */
 function persistir(s: Sessao): void {
-  estadoSalvo[s.projeto.id] = s.estadoSalvo();
+  estadoSalvo[s.projeto.id] = { ...estadoSalvo[s.projeto.id], [s.provedor]: s.estadoSalvo() };
   salvarEstado(estadoSalvo);
 }
 
-function abrirSessao(projeto: Projeto, perfil: Perfil): Sessao {
-  const sessao = new Sessao(projeto, perfil, estadoSalvo[projeto.id]);
-  sessao.temChave = lerChave(projeto.id) !== undefined;
+const logado = (p: Perfil) => contaLogada(p.provedor, p);
+
+function abrirSessao(projeto: Projeto): ProjetoSessoes {
+  const sessao = new ProjetoSessoes(projeto, {
+    perfil: (id) => perfis.find((p) => p.id === id),
+    motor: motorDe,
+    salvo: (provedor) => estadoSalvo[projeto.id]?.[provedor],
+  });
+  for (const a of sessao.agentes) a.temChave = lerChave(projeto.id, a.provedor) !== undefined;
+  sessao.on("agente", (a: Sessao) => (a.temChave = lerChave(projeto.id, a.provedor) !== undefined));
   // Uma ação dispara vários "mudou" no mesmo ciclo (log + status): manda um resumo só, com o estado final.
   let agendado = false;
   sessao.on("mudou", () => {
@@ -58,9 +67,9 @@ function abrirSessao(projeto: Projeto, perfil: Perfil): Sessao {
       transmitir({ tipo: "projeto", projeto: sessao.resumo() });
     });
   });
-  sessao.on("persistir", () => persistir(sessao));
-  sessao.on("atencao", (motivo: MotivoAtencao, texto: string) =>
-    transmitir({ tipo: "atencao", projetoId: projeto.id, motivo, texto }),
+  sessao.on("persistir", (a: Sessao) => persistir(a));
+  sessao.on("atencao", (motivo: MotivoAtencao, texto: string, provedor?: Provedor) =>
+    transmitir({ tipo: "atencao", projetoId: projeto.id, motivo, texto, ...(provedor && { provedor }) }),
   );
   // O uso nunca decide a conta de um projeto: só exibe e segura a fila na mesma conta (RF-17).
   sessao.on("uso", (perfilId: string, percentual: number, renovaEm?: number) => {
@@ -84,14 +93,18 @@ function abrirSessao(projeto: Projeto, perfil: Perfil): Sessao {
   return sessao;
 }
 
-for (const projeto of carregarProjetos()) {
-  const perfil = perfis.find((p) => p.id === projeto.perfil) ?? perfis[0];
-  if (!perfil) console.error(`Projeto ${projeto.nome} ignorado: não há conta cadastrada.`);
-  else abrirSessao(projeto, perfil);
-}
+// Conta ausente não vira outra conta: o agente fica parado com o aviso até o usuário escolher.
+for (const projeto of carregarProjetos()) abrirSessao(projeto);
 
 function resumoPerfis(): PerfilResumo[] {
-  return perfis.map((p) => ({ id: p.id, nome: p.nome, logado: perfilLogado(p), usoPercentual: usoPorPerfil.get(p.id) }));
+  return perfis.map((p) => ({
+    id: p.id,
+    nome: p.nome,
+    provedor: p.provedor,
+    pasta: p.pasta,
+    logado: logado(p),
+    usoPercentual: usoPorPerfil.get(p.id),
+  }));
 }
 
 function estadoCompleto(): EstadoCompleto {
@@ -111,128 +124,25 @@ app.get("/api/estado", (_req, res) => {
   res.json(estadoCompleto());
 });
 
-const gestao = criarGestao({ perfis, sessoes, abrirSessao, resumoPerfis, transmitir: (e) => transmitir(e), reavaliar });
+const gestao = criarGestao({
+  perfis,
+  sessoes,
+  abrirSessao,
+  motor: motorDe,
+  logado,
+  resumoPerfis,
+  transmitir: (e) => transmitir(e),
+  reavaliar,
+  persistir,
+});
 registrarGestao(gestao);
+registrarRotas(app, { gestao, sessoes, persistir, reavaliar, liberar });
 
-/** Rota da gestão: ErroGestao vira { erro } com o status dele. */
-function gerir(acao: (req: express.Request) => unknown) {
-  return (req: express.Request, res: express.Response) => {
-    try {
-      res.json(acao(req) ?? { ok: true });
-    } catch (e) {
-      if (e instanceof ErroGestao) return void res.status(e.status).json({ erro: e.message });
-      throw e;
-    }
-  };
-}
-const texto = (v: unknown) => (typeof v === "string" ? v : "");
-
-app.post("/api/projetos", gerir((req) => gestao.criarProjeto(req.body ?? {})));
-app.patch("/api/projetos/:id", gerir((req) => gestao.editarProjeto(texto(req.params.id), req.body ?? {})));
-app.delete("/api/projetos/:id", gerir((req) => gestao.removerProjeto(texto(req.params.id))));
-app.get("/api/pastas", gerir((req) => gestao.listarPastas(texto(req.query.caminho))));
-app.post("/api/perfis", gerir((req) => gestao.criarPerfil(req.body ?? {})));
-app.patch("/api/perfis/:id", gerir((req) => gestao.editarPerfil(texto(req.params.id), req.body ?? {})));
-app.delete("/api/perfis/:id", gerir((req) => gestao.removerPerfil(texto(req.params.id))));
-// ?simular=1 devolve o comando sem abrir a janela (teste e diagnóstico).
-app.post("/api/perfis/:id/login", gerir((req) => gestao.login(texto(req.params.id), req.query.simular === "1")));
-app.post("/api/perfis/:id/login/cancelar", gerir((req) => ({ ok: true, cancelado: gestao.cancelarLogin(texto(req.params.id)) })));
-
-function obterSessao(id: string, res: express.Response): Sessao | undefined {
-  const s = sessoes.get(id);
-  if (!s) res.status(404).json({ erro: "Projeto não encontrado." });
-  return s;
-}
-
-app.post("/api/projetos/:id/mensagem", (req, res) => {
-  const s = obterSessao(req.params.id, res);
-  if (!s) return;
-  const texto = req.body?.texto;
-  if (typeof texto !== "string" || !texto.trim()) return void res.status(400).json({ erro: "Mensagem vazia." });
-  void s.enviar(texto.trim());
-  res.json({ ok: true });
-});
-
-app.post("/api/projetos/:id/permissao/:pid", (req, res) => {
-  const s = obterSessao(req.params.id, res);
-  if (!s) return;
-  const { permitir, sempre } = req.body ?? {};
-  if (typeof permitir !== "boolean" || (sempre !== undefined && typeof sempre !== "boolean")) {
-    return void res.status(400).json({ erro: "Informe permitir como verdadeiro ou falso." });
-  }
-  if (!s.responderPermissao(req.params.pid, permitir, sempre === true)) {
-    return void res.status(404).json({ erro: "Pedido não encontrado." });
-  }
-  res.json({ ok: true });
-});
-
-app.post("/api/projetos/:id/parar", (req, res) => {
-  const s = obterSessao(req.params.id, res);
-  if (!s) return;
-  s.parar();
-  res.json({ ok: true });
-});
-
-app.post("/api/projetos/:id/perfil", (req, res) => {
-  const s = obterSessao(req.params.id, res);
-  if (!s) return;
-  const perfil = perfis.find((p) => p.id === req.body?.perfil);
-  if (!perfil) return void res.status(400).json({ erro: "Perfil desconhecido." });
-  if (s.ocupado) return void res.status(409).json({ erro: "Pare o projeto antes de trocar a conta." });
-  s.trocarPerfil(perfil);
-  salvarNoProjeto(s.projeto.id, { perfil: perfil.id });
-  persistir(s);
-  reavaliar();
-  res.json({ ok: true });
-});
-
-app.post("/api/projetos/:id/nova-conversa", (req, res) => {
-  const s = obterSessao(req.params.id, res);
-  if (!s) return;
-  if (s.ocupado) return void res.status(409).json({ erro: "Pare o projeto antes." });
-  s.novaConversa();
-  persistir(s);
-  res.json({ ok: true });
-});
-
-// RF-16. A chave vai direto para o Gerenciador de Credenciais; nunca é logada nem devolvida.
-app.post("/api/projetos/:id/cobranca", (req, res) => {
-  const s = obterSessao(req.params.id, res);
-  if (!s) return;
-  const { modo, chave, esquecer } = req.body ?? {};
-  if (modo !== "assinatura" && modo !== "api") return void res.status(400).json({ erro: "Modo inválido. Use assinatura ou api." });
-  if (esquecer !== undefined && typeof esquecer !== "boolean") return void res.status(400).json({ erro: "esquecer deve ser verdadeiro ou falso." });
-  if (chave !== undefined && !chaveValida(chave)) return void res.status(400).json({ erro: "Chave em formato inválido. Ela começa com sk-ant-." });
-  if (esquecer && (modo === "api" || chave !== undefined)) return void res.status(400).json({ erro: "Para esquecer a chave, use o modo assinatura." });
-  if (modo === "api" && chave === undefined && !s.temChave) return void res.status(400).json({ erro: "Informe a chave de API." });
-  if (s.ocupado) return void res.status(409).json({ erro: "Pare o projeto antes de mudar a cobrança." });
-  try {
-    if (chave !== undefined) gravarChave(s.projeto.id, chave);
-    if (esquecer) apagarChave(s.projeto.id);
-  } catch {
-    return void res.status(500).json({ erro: "Falha no Gerenciador de Credenciais do Windows." });
-  }
-  if (chave !== undefined) s.temChave = true;
-  if (esquecer) s.temChave = false;
-  s.projeto.cobranca = modo;
-  salvarNoProjeto(s.projeto.id, { cobranca: modo });
-  reavaliar();
-  s.emit("mudou");
-  res.json({ ok: true });
-});
-
-// RF-17: "Rodar mesmo assim". Vale até o uso da conta cair abaixo de 80%.
-app.post("/api/projetos/:id/liberar", (req, res) => {
-  const s = obterSessao(req.params.id, res);
-  if (!s) return;
-  if (s.status !== "em_espera") return void res.status(409).json({ erro: "O projeto não está em espera." });
-  liberar(s.projeto.id);
-  res.json({ ok: true });
-});
-
-function liberar(projetoId: string): void {
-  if (sessoes.get(projetoId)?.status !== "em_espera") throw new Error("O projeto não está em espera.");
-  liberados.add(projetoId);
+/** "Rodar mesmo assim". Sem provedor: todos os agentes em espera do projeto. Lança se nenhum está em espera. */
+function liberar(projetoId: string, provedor?: Provedor): void {
+  const alvos = (sessoes.get(projetoId)?.agentes ?? []).filter((a) => (!provedor || a.provedor === provedor) && a.status === "em_espera");
+  if (!alvos.length) throw new Error("O projeto não está em espera.");
+  for (const a of alvos) liberados.add(a.id);
   reavaliar();
 }
 
@@ -311,7 +221,10 @@ wss.on("connection", (ws) => {
 
 servidorHttp.listen(PORTA, "127.0.0.1", () => {
   console.log(`Painel em http://localhost:${PORTA}${DEV ? " (dev)" : ""}`);
-  for (const p of perfis) console.log(`  perfil ${p.nome}: ${perfilLogado(p) ? "logado" : "sem login"} (${p.pasta})`);
+  for (const p of perfis) {
+    const l = logado(p);
+    console.log(`  perfil ${p.nome} (${p.provedor}): ${l === null ? "login desconhecido" : l ? "logado" : "sem login"} (${p.pasta})`);
+  }
 });
 
 /** "Sair" do app do Windows (RF-20): interrompe os turnos em andamento e fecha o servidor. */

@@ -3,7 +3,7 @@ import express from "express";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { perfilDoRoteador, type Perfil } from "../config.js";
 import { ambienteDoPerfil, perfilLogado } from "../perfis.js";
-import type { Sessao } from "../sessoes.js";
+import type { ProjetoSessoes } from "../sessoes.js";
 import type { EventoWs, IntencaoVoz, RespostaVoz } from "../tipos.js";
 import { criarTranscritor } from "./transcricao.js";
 import { criarRoteador } from "./roteador.js";
@@ -14,7 +14,7 @@ const MAX_BYTES = MAX_SEGUNDOS * TAXA * 4; // Float32 mono
 
 export function rotasDeVoz(
   app: express.Express,
-  d: { sessoes: Map<string, Sessao>; perfis: Perfil[]; transmitir: (e: EventoWs) => void },
+  d: { sessoes: Map<string, ProjetoSessoes>; perfis: Perfil[]; transmitir: (e: EventoWs) => void },
 ): { transcritor: ReturnType<typeof criarTranscritor> } {
   const transcritor = criarTranscritor();
   // Pré-aquece sem travar a subida: a primeira fala não paga o carregamento.
@@ -24,7 +24,8 @@ export function rotasDeVoz(
   const roteador = criarRoteador({
     query,
     ambiente: () => {
-      const p = perfilDoRoteador(d.perfis, perfilLogado);
+      // O roteador usa o Haiku: só contas do Claude.
+      const p = perfilDoRoteador(d.perfis.filter((x) => x.provedor === "claude"), perfilLogado);
       return p && perfilLogado(p) ? ambienteDoPerfil(p) : undefined;
     },
   });
