@@ -4,8 +4,8 @@ import { ListaProjetos } from "@/components/ListaProjetos";
 import { ProjetoAberto, responder } from "@/components/ProjetoAberto";
 import { CommandDialog, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { aoErro, post, useEstado } from "@/lib/socket";
-import { falar, notificar, pedirNotificacaoNoPrimeiroClique } from "@/lib/avisos";
-import { ocupado, ordenar } from "@/lib/projetos";
+import { falar, notificar, pedirNotificacaoNoPrimeiroClique, textoFalado } from "@/lib/avisos";
+import { agenteAberto, agenteOcupado, ordenar, primeiroPedido, rotaAgente } from "@/lib/projetos";
 import { Button } from "@/components/ui/button";
 import { BotaoMicCampo, FaixaVoz } from "@/components/Voz";
 import { useVoz } from "@/lib/voz";
@@ -14,6 +14,7 @@ import { useAssistente } from "@/lib/assistente";
 import { pararAudio } from "@/lib/reprodutor";
 import { BotaoConversa, CampoAssistente, IndicadorEscuta, PainelAssistente, pendencias } from "@/components/Assistente";
 import { BoasVindas, Contas, FormProjeto, useLogin } from "@/components/Gestao";
+import type { Provedor } from "../../src/tipos";
 
 const campoDeTexto = (el: Element | null) =>
   el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el as HTMLElement | null)?.isContentEditable;
@@ -22,6 +23,7 @@ export default function App() {
   const [voz, setVoz] = useState(() => localStorage.getItem("voz") !== "off");
   const [temaClaro, setTemaClaro] = useState(() => localStorage.getItem("tema") === "light");
   const [selecionado, setSelecionado] = useState<string>();
+  const [abas, setAbas] = useState<Record<string, Provedor>>({}); // aba aberta por projeto
   const [busca, setBusca] = useState(false);
   // Gestão na coluna direita: contas, novo projeto ou edição de um projeto.
   const [tela, setTela] = useState<null | "contas" | { projeto?: string }>(null);
@@ -48,8 +50,9 @@ export default function App() {
   const { estado, conectado, recarregar } = useEstado(
     (ev) => {
       // Permissão e erro são falados pela fila de atenção, um por vez (RF-19).
-      if (voz && ev.motivo !== "permissao" && ev.motivo !== "erro") falar(ev.texto);
-      if (document.hidden) notificar(ev.texto);
+      const texto = textoFalado(ev.texto, ev.provedor);
+      if (voz && ev.motivo !== "permissao" && ev.motivo !== "erro") falar(texto);
+      if (document.hidden) notificar(texto);
     },
     (ev) => gravador.aoEventoModelo(ev.modelo),
     (ev) => assistente.aoEventoEstado(ev.estado),
@@ -86,8 +89,12 @@ export default function App() {
   const projetos = useMemo(() => ordenar(estado?.projetos ?? []), [estado]);
   const aberto = projetos.find((p) => p.id === selecionado) ?? projetos[0];
   const login = useLogin(estado?.perfis ?? [], recarregar);
-  const boasVindas = !!estado && !selecionado && (projetos.length === 0 || !estado.perfis.some((p) => p.logado));
+  const boasVindas = !!estado && !selecionado && (projetos.length === 0 || !estado.perfis.some((p) => p.logado !== false)); // login desconhecido não é sem login
   const abrir = (id?: string) => {
+    // Quem chega por um pedido cai na aba do pedido.
+    const p = projetos.find((x) => x.id === id);
+    const pede = p?.agentes.find((a) => a.permissoes.length);
+    if (p && pede) setAbas((x) => ({ ...x, [p.id]: pede.provedor }));
     setSelecionado(id);
     setTela(null);
   };
@@ -124,11 +131,11 @@ export default function App() {
   }, [erro]);
 
   // Atalhos do PRD. Lidos via ref para não religar o listener a cada evento do servidor.
-  const atual = useRef({ projetos, aberto, busca });
-  atual.current = { projetos, aberto, busca };
+  const atual = useRef({ projetos, aberto, busca, abas, abrir });
+  atual.current = { projetos, aberto, busca, abas, abrir };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const { projetos, aberto, busca } = atual.current;
+      const { projetos, aberto, busca, abas, abrir } = atual.current;
       if (e.ctrlKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setBusca((b) => !b);
@@ -139,14 +146,16 @@ export default function App() {
         const p = projetos[Number(e.key) - 1];
         if (p) {
           e.preventDefault();
-          setSelecionado(p.id);
-          setTela(null);
+          abrir(p.id);
         }
         return;
       }
       if (e.ctrlKey && e.key === ".") {
         e.preventDefault();
-        if (aberto && ocupado(aberto)) void post(`/projetos/${aberto.id}/parar`);
+        if (!aberto) return;
+        const naAba = agenteAberto(aberto, abas[aberto.id]);
+        const alvo = agenteOcupado(naAba) ? naAba : aberto.agentes.find(agenteOcupado);
+        if (alvo) void post(`${rotaAgente(aberto.id, alvo.provedor)}/parar`);
         return;
       }
       if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -156,15 +165,20 @@ export default function App() {
       if (e.repeat || campoDeTexto(foco) || foco?.closest("[role=menu]")) return;
       if (e.key === "Enter" && !(foco instanceof HTMLButtonElement)) {
         const alvo = aberto?.permissoes.length ? aberto : projetos.find((p) => p.permissoes.length);
-        if (alvo) {
+        const q = alvo && primeiroPedido(alvo, abas[alvo.id]);
+        if (alvo && q) {
           e.preventDefault();
-          void responder(alvo.id, alvo.permissoes[0].id, true);
+          void responder(alvo.id, q.provedor, q.pedido.id, true);
         }
       }
       if (e.key === "Escape" && aberto?.permissoes.length) {
-        const pid = foco?.closest<HTMLElement>("[data-pid]")?.dataset.pid ?? aberto.permissoes[0].id;
+        // Pedido em foco primeiro; ele pode não ser o primeiro da aba.
+        const emFoco = foco?.closest<HTMLElement>("[data-pid]")?.dataset.pid;
+        const dono = aberto.agentes.find((a) => a.permissoes.some((x) => x.id === emFoco));
+        const q = primeiroPedido(aberto, abas[aberto.id]);
         e.preventDefault();
-        void responder(aberto.id, pid, false);
+        if (dono && emFoco) void responder(aberto.id, dono.provedor, emFoco, false);
+        else if (q) void responder(aberto.id, q.provedor, q.pedido.id, false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -204,7 +218,7 @@ export default function App() {
           <span className="flex-1">{resumo.aviso.texto}</span>
           <Button
             onClick={() => {
-              setSelecionado(resumo.aviso!.projetoId);
+              abrir(resumo.aviso!.projetoId);
               resumo.dispensar();
             }}
           >
@@ -253,8 +267,11 @@ export default function App() {
           </main>
         ) : aberto ? (
           <ProjetoAberto
-            key={aberto.id}
+            key={`${aberto.id}:${agenteAberto(aberto, abas[aberto.id]).provedor}`}
             projeto={aberto}
+            agente={agenteAberto(aberto, abas[aberto.id])}
+            onAba={(provedor) => setAbas((x) => ({ ...x, [aberto.id]: provedor }))}
+            onContas={() => setTela("contas")}
             perfis={estado?.perfis ?? []}
             faixaVoz={
               <>
@@ -312,7 +329,7 @@ export default function App() {
               key={p.id}
               value={`${p.nome} ${p.id}`}
               onSelect={() => {
-                setSelecionado(p.id);
+                abrir(p.id);
                 setBusca(false);
               }}
             >

@@ -1,8 +1,16 @@
-import type { PermissaoResumo } from "../../../src/tipos";
+import type { PermissaoResumo, Provedor } from "../../../src/tipos";
 import { Button } from "@/components/ui/button";
+
+/** Cada motor nomeia a ferramenta do seu jeito: Bash, shell e apply_patch; o Antigravity manda um título pronto. */
+function titulo(ferramenta: string, provedor: Provedor) {
+  if (ferramenta === "Bash" || ferramenta === "shell") return "Quer rodar um comando";
+  if (ferramenta === "apply_patch") return "Quer alterar arquivos";
+  return provedor === "antigravity" ? ferramenta : `Quer usar ${ferramenta}`;
+}
 
 export function PedidoPermissao(props: {
   pedido: PermissaoResumo;
+  provedor: Provedor;
   principal: boolean; // só o primeiro pedido tem o botão sólido
   onResponder: (permitir: boolean, sempre?: boolean) => void;
 }) {
@@ -15,7 +23,7 @@ export function PedidoPermissao(props: {
       className="flex max-w-[560px] flex-col gap-2.5 rounded-xl border border-need bg-need-bg px-3.5 py-3"
     >
       <div className="text-[13px] font-medium text-need">
-        {pedido.ferramenta === "Bash" ? "Quer rodar um comando" : `Quer usar ${pedido.ferramenta}`}
+        {titulo(pedido.ferramenta, props.provedor)}
       </div>
       <div className="cmd">{pedido.resumo}</div>
       <div className="flex flex-wrap items-center gap-2">
