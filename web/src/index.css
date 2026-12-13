@@ -1,7 +1,4 @@
 @import "tailwindcss";
-@import "@fontsource/geist/400.css";
-@import "@fontsource/geist/500.css";
-@import "@fontsource/geist/600.css";
 @import "@fontsource/geist-mono/400.css";
 @import "@fontsource/geist-mono/500.css";
 @import "@fontsource/sora/300.css";
@@ -11,7 +8,7 @@
 @import "@fontsource/inter/600.css";
 @import "./central.css" layer(components);
 
-/* Tokens do PRD (seção Interface). Escuro é o padrão; claro via [data-theme="light"]. */
+/* Tokens do PRD (seção Interface). Escuro é o padrão; sempre. */
 :root {
   --bg: #0e1013; --panel: #15181d; --raised: #1b1f25; --line: #262b33; --line-strong: #353b45;
   --fg: #e8eaed; --fg-2: #a3a9b3; --fg-3: #838a95; /* proposta: #6e7581, clareado para AA (4.5:1) sobre --raised */
@@ -23,17 +20,6 @@
   --ia-claude: #e8a07a; --ia-codex: #5fcbb8; --ia-antigravity: #7fb0ff; --ia-coordenador: #c9a2ff;
   color-scheme: dark;
 }
-:root[data-theme="light"] {
-  --bg: #f5f6f8; --panel: #ffffff; --raised: #f0f2f5; --line: #e3e6eb; --line-strong: #cdd2da;
-  --fg: #15181d; --fg-2: #555c68; --fg-3: #646b76; /* proposta: #7a818c, escurecido para AA (4.5:1) sobre --raised */
-  --accent: #3f55d9; --accent-bg: rgba(63, 85, 217, 0.09);
-  --need: #9a5b00; --need-bg: rgba(214, 138, 22, 0.13);
-  --work: #3f55d9; --done: #1e7a47; --done-bg: rgba(30, 122, 71, 0.1);
-  --err: #b3352d; --err-bg: rgba(179, 53, 45, 0.09); --paused: #6e7581;
-  --ia-claude: #a4501f; --ia-codex: #0f7365; --ia-antigravity: #2a62c4; --ia-coordenador: #7340c2;
-  color-scheme: light;
-}
-
 @theme inline {
   --color-bg: var(--bg);
   --color-panel: var(--panel);
@@ -56,7 +42,7 @@
   --color-ia-codex: var(--ia-codex);
   --color-ia-antigravity: var(--ia-antigravity);
   --color-ia-coordenador: var(--ia-coordenador);
-  --font-sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
 }
 
@@ -73,7 +59,7 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: 0.55; }
 /* Peças da proposta visual (docs/design/proposta-visual.html). */
 @layer components {
 .kbd { font: 500 11px var(--font-mono); white-space: nowrap; border: 1px solid var(--line-strong); border-radius: 4px; padding: 0 5px; color: var(--fg-3); }
-.rotulo { font: 500 11px var(--font-mono); color: var(--fg-3); letter-spacing: 0.06em; text-transform: uppercase; }
+.rotulo { font: 500 12.5px var(--font-sans); color: var(--fg-3); }
 .dica { font-size: 12px; color: var(--fg-3); }
 .iconbtn { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--fg-2); }
 .iconbtn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
@@ -93,19 +79,11 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: 0.55; }
   @keyframes respira { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
 }
 
-.row { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px 16px; border: 0; border-left: 2px solid transparent; background: transparent; text-align: left; width: 100%; }
-.row:hover { background: var(--raised); }
-.row[aria-current="true"] { background: var(--raised); border-left-color: var(--fg); }
-.row-sub { font-size: 12.5px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.row.aguardando_permissao .row-sub { color: var(--need); }
-.row.erro .row-sub { color: var(--err); }
-
-.msg { max-width: 68ch; font-size: 14.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg.voce { align-self: flex-end; background: var(--raised); padding: 8px 12px; border-radius: 12px 12px 4px 12px; max-width: min(52ch, 88%); }
-.msg.sistema { font-size: 13px; color: var(--fg-3); font-family: var(--font-mono); }
-.cmd { font: 13px var(--font-mono); background: var(--bg); border: 1px solid var(--line); padding: 7px 10px; border-radius: 6px; overflow-x: auto; white-space: pre; }
+.msg { max-width: 68ch; font-size: 15.5px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.voce { align-self: flex-end; background: rgba(255, 255, 255, .1); padding: 10px 16px; border-radius: 22px 22px 6px 22px; max-width: min(52ch, 88%); }
+.msg.sistema { font-size: 13px; line-height: 1.5; color: var(--fg-3); }
 /* RF-18: faixa de voz acima do campo, como .listening da proposta. */
-.listening { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-top: 1px solid var(--line); background: var(--accent-bg); font-size: 13px; color: var(--accent); }
+.listening { display: flex; align-items: center; gap: 10px; padding: 9px 18px; border-radius: 20px; background: rgba(142, 162, 255, .14); font-size: 13.5px; color: var(--accent); }
 .listening.erro { background: var(--err-bg); color: var(--err); }
 .wave { display: flex; gap: 3px; align-items: center; height: 16px; }
 .wave i { width: 3px; border-radius: 2px; background: var(--accent); height: 6px; }
@@ -116,7 +94,9 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: 0.55; }
   .wave i:nth-child(4) { animation-delay: 0.45s; }
   @keyframes onda { 0%, 100% { height: 5px; } 50% { height: 16px; } }
 }
-.campo { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; font-size: 14px; }
+.campo { background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 9px 14px; font-size: 14px; }
+.campo.liso { border-color: transparent; background: transparent; }
+.campo.liso:hover { background: rgba(255, 255, 255, .05); }
 /* Assistente de voz: faixa expansível acima do campo, no tom da .listening. Na camada para os utilitários poderem sobrescrever. */
 .assistente { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); background: var(--raised); }
 /* Celular: alvos de toque de 44 px. */

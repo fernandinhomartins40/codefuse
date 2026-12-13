@@ -13,6 +13,7 @@ import path from "node:path";
 import { NOME_MCP, type AcessoMcp, type ContaMotor, type InfoLimite, type Motor, type OpcoesTurno, type PedidoPermissao, type ResultadoTurno } from "./contrato.js";
 import type * as P from "./codex-protocolo.js";
 import { ambienteLimpo } from "../perfis.js";
+import type { ModeloIa } from "../tipos.js";
 import { edicaoLivre } from "./edicao.js";
 
 export const SEM_LOGIN = "Conta ChatGPT sem login. Clique em Entrar na conta.";
@@ -41,6 +42,8 @@ export const argsMcp = (mcp: AcessoMcp) => [
   "-c", `mcp_servers.${NOME_MCP}.default_tools_approval_mode="approve"`,
 ];
 const POLITICA = { approvalPolicy: "untrusted", sandbox: "workspace-write" } as const;
+// O dono liberou tudo em Ajustes: sem pedidos e sem caixa de areia (no Windows sem ela configurada, o Codex só leria).
+const POLITICA_LIVRE = { approvalPolicy: "never", sandbox: "danger-full-access" } as const;
 
 /** Caminho do codex.exe: CODEX_EXECUTAVEL, ou o binário do pacote @openai/codex-win32-x64 (fora do app.asar). */
 export function executavelCodex(): string {
@@ -254,7 +257,7 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
         () => {},
       );
     }
-    const base: P.ThreadStartParams = { cwd: op.pasta, ...POLITICA };
+    const base: P.ThreadStartParams = { cwd: op.pasta, ...(op.semPedir ? POLITICA_LIVRE : POLITICA), ...(op.modelo && { model: op.modelo }) };
     let t: P.ThreadStartResponse | undefined;
     // conversa não achada nesta conta: começa outra (mesmo combinado de copiarConversa = false)
     if (op.sessaoId) t = await pedir<P.ThreadStartResponse>("thread/resume", { threadId: op.sessaoId, ...base }, PRAZO.partidaMs).catch(() => undefined);
@@ -262,7 +265,7 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
     threadId = t.thread.id;
     op.eventos.sessao(threadId);
     const input: P.UserInputText[] = [{ type: "text", text: op.texto, text_elements: [] }];
-    const r = await pedir<P.TurnStartResponse>("turn/start", { threadId, input } satisfies P.TurnStartParams, PRAZO.partidaMs);
+    const r = await pedir<P.TurnStartResponse>("turn/start", { threadId, input, ...(op.modelo && { model: op.modelo }), ...(op.esforco && { effort: op.esforco }) } satisfies P.TurnStartParams, PRAZO.partidaMs);
     turnId = r.turn.id;
     if (op.sinal.aborted) parar();
   })().catch((e) => fim({ ok: false, erro: `Codex: ${curto(String(e?.message ?? e))}` }));
@@ -281,7 +284,19 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
 }
 
 /** account/read num app-server só para isso: o Codex diz o e-mail e o plano da conta ChatGPT. */
-function identidade(conta: ContaMotor): Promise<{ email?: string; plano?: string; semLogin?: true } | null> {
+async function identidade(conta: ContaMotor): Promise<{ email?: string; plano?: string; semLogin?: true } | null> {
+  const r = await perguntar<P.GetAccountResponse>(conta, "account/read", { refreshToken: false });
+  return r.account ? { email: r.account.email || undefined, plano: r.account.planType || undefined } : r.requiresOpenaiAuth ? { semLogin: true } : null;
+}
+
+async function modelos(conta: ContaMotor): Promise<ModeloIa[]> {
+  type Linha = { id: string; displayName?: string; hidden?: boolean; isDefault?: boolean; supportedReasoningEfforts?: { reasoningEffort: string }[] };
+  const r = await perguntar<{ data?: Linha[] }>(conta, "model/list", {});
+  return (r.data ?? []).filter((m) => !m.hidden).map((m) => ({ id: m.id, nome: m.displayName || m.id, esforcos: (m.supportedReasoningEfforts ?? []).map((e) => e.reasoningEffort), padrao: m.isDefault }));
+}
+
+/** Uma pergunta só, num app-server aberto para isso. */
+function perguntar<T>(conta: ContaMotor, metodo: string, params: object): Promise<T> {
   const exe = executavelCodex();
   const opcoes = { cwd: conta.pasta, env: ambienteCodex(conta), windowsHide: true };
   const args = ["app-server", ...ARGS_CONTA];
@@ -289,7 +304,7 @@ function identidade(conta: ContaMotor): Promise<{ email?: string; plano?: string
   const escrever = (m: object) => proc.stdin.writable && proc.stdin.write(`${JSON.stringify(m)}\n`);
   proc.stdin.on("error", () => {});
   proc.stderr.on("data", () => {});
-  return new Promise<{ email?: string; plano?: string; semLogin?: true } | null>((ok, falha) => {
+  return new Promise<T>((ok, falha) => {
     const timer = setTimeout(() => falha(new Error("Codex sem resposta.")), 30_000);
     proc.on("error", falha);
     proc.on("close", () => falha(new Error("Codex saiu.")));
@@ -302,12 +317,11 @@ function identidade(conta: ContaMotor): Promise<{ email?: string; plano?: string
       }
       if (m.id === 1) {
         escrever({ method: "initialized" });
-        escrever({ id: 2, method: "account/read", params: { refreshToken: false } });
+        escrever({ id: 2, method: metodo, params });
       } else if (m.id === 2) {
         clearTimeout(timer);
-        if (m.error) return falha(new Error("account/read falhou."));
-        const a = (m.result as P.GetAccountResponse).account;
-        ok(a ? { email: a.email || undefined, plano: a.planType || undefined } : (m.result as P.GetAccountResponse).requiresOpenaiAuth ? { semLogin: true } : null);
+        if (m.error) return falha(new Error(`${metodo} falhou.`));
+        ok(m.result as T);
       }
     });
     escrever({ id: 1, method: "initialize", params: { clientInfo: { name: "codefuse", title: "codefuse", version: "1.0.0" }, capabilities: null } });
@@ -329,6 +343,7 @@ function identidade(conta: ContaMotor): Promise<{ email?: string; plano?: string
 
 export const motorCodex: Motor = {
   identidade,
+  modelos,
   provedor: "codex",
   executarTurno: (op) => turno(op).catch((e) => ({ ok: false, erro: `Codex: ${curto(String(e?.message ?? e))}` })),
   arquivoLogin: (conta) => path.join(conta.pasta, "auth.json"),

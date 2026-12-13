@@ -23,12 +23,16 @@ import { criarVad } from "../voz/vad.js";
 import { criarLocutor, rotasDoLocutor } from "../voz/locutor.js";
 import { consumoIa } from "../voz/consumo.js";
 import { FUSAI } from "../ia.js";
-import type { Coordenador } from "../coordenador.js";
+import type { Coordenador, Pensar } from "../coordenador.js";
 import { criarCerebro, retrato } from "./cerebro.js";
 import { criarComandos, criarFuseco } from "./comandos.js";
 import { criarFerramentas, type SessaoFerramentas } from "./ferramentas.js";
 import { criarFluxos } from "./fluxos.js";
+import type { Memoria } from "../memoria.js";
+import { DADOS_DO_AGENTE, FIM_DADOS } from "./cerebro.js";
 import { gestaoDoServidor } from "../gestao.js";
+import { criarCorretor } from "../voz/corrigir.js";
+import { criarCredito, custo } from "../voz/credito.js";
 import { chaveTranscricaoValida, transcreverNaNuvem } from "../voz/nuvem.js";
 import { atenderVoz, quadroDeAudio } from "./conversa.js";
 
@@ -42,6 +46,8 @@ export interface DepsJarvis {
   transmitir: (e: EventoWs) => void;
   transcritor: Transcritor;
   coordenador: Coordenador;
+  pensar: () => Pensar | undefined; // a IA barata, para consertar a fala
+  memoria: Memoria;
 }
 
 /** Preferências válidas do voz.json; valores estranhos voltam ao padrão. */
@@ -76,6 +82,8 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
   };
   const fluxos = criarFluxos({ projetos: ferramentas.projetos, perfis: d.resumoPerfis, gestao: gestaoDoServidor, pedir: (id, t) => ferramentas.pedirAoCoordenador!(id, t) });
   ferramentas.fluxos = fluxos;
+  ferramentas.sobre = d.memoria.sobre;
+  ferramentas.lembrar = d.memoria.lembrar;
   const conversas = new Set<ReturnType<typeof atenderVoz>>();
   function aoPlano(projetoId: string, tarefas: Tarefa[], aguardando: boolean): void {
     if (!aguardando || !esperandoPlano.delete(projetoId)) return;
@@ -95,9 +103,16 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       preferencias: preferencias(),
       locutor: locutor.estado(),
       chamadasIaHoje: consumoIa().hoje(),
+      credito: credito.estado(),
     };
   }
-  const avisar = () => d.transmitir({ tipo: "assistente", estado: estado() });
+  const avisar = () => {
+    d.transmitir({ tipo: "assistente", estado: estado() });
+    void credito.atualizar(); // depois de gastar, o saldo muda; no máximo uma leitura por minuto
+  };
+  const credito = criarCredito({ chave: lerChaveDeepSeek, consumo: consumoIa, aoMudar: () => d.transmitir({ tipo: "assistente", estado: estado() }) });
+  void credito.atualizar();
+  let naTela: string | undefined; // projeto aberto no painel
   const registrar = (onde: string) => (e: Error) => console.error(`[jarvis] ${onde}: ${e.message}`);
 
   const novoCerebro = () =>
@@ -105,9 +120,17 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       ferramentas,
       chave: lerChaveDeepSeek, // lida a cada chamada; nunca logada
       reserva: { ...FUSAI, chave: lerChaveFusai }, // só sem a chave do DeepSeek
-      contexto: () => [retrato(ferramentas), ultimasLocais().length ? `Últimas falas resolvidas no painel:\n${ultimasLocais().join("\n")}` : ""].filter(Boolean).join("\n"),
+      contexto: () => [
+        retrato(ferramentas),
+        naTela ? `Projeto aberto na tela: id=${naTela}. Pedido sem nome de projeto é para ele.` : "",
+        naTela && d.memoria.cartao(naTela) ? `${DADOS_DO_AGENTE}\nO que se sabe dele:\n${d.memoria.cartao(naTela)}\n${FIM_DADOS}` : "",
+        ultimasLocais().length ? `Últimas falas resolvidas no painel:\n${ultimasLocais().join("\n")}` : ""].filter(Boolean).join("\n"),
       aoChamar: () => {
         consumoIa().registrar();
+        avisar();
+      },
+      aoGastar: (uso) => {
+        consumoIa().somar(custo(uso));
         avisar();
       },
       modelo: preferencias().modeloAssistente,
@@ -124,6 +147,8 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       pedir: ferramentas.pedirAoCoordenador!,
       responderPermissao: ferramentas.responderPermissao,
       parar: ferramentas.parar,
+      lembrar: d.memoria.lembrar,
+      naTela: () => naTela,
       fluxos,
     }),
     fluxos,
@@ -144,6 +169,7 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
   }
 
   app.get("/api/jarvis/estado", (_req, res) => {
+    void credito.atualizar();
     res.json(estado());
   });
 
@@ -196,8 +222,15 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
     } catch {
       return void res.status(500).json({ erro: "Falha no Gerenciador de Credenciais do Windows." });
     }
+    void credito.atualizar(true);
     avisar();
     res.json({ ok: true });
+  });
+
+  // Voltou do site do DeepSeek: lê o saldo na hora.
+  app.post("/api/jarvis/credito", async (_req, res) => {
+    await credito.atualizar(true);
+    res.json(credito.estado());
   });
 
   // Chave da Fusai (reserva, só sem a do DeepSeek): as mesmas regras, direto para o cofre.
@@ -259,7 +292,8 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
   });
 
   /** Nomes que a transcrição precisa acertar: os projetos do painel e as pastas do computador. */
-  const vocabulario = () => ["Fuseco", "Claude", "Codex", "Antigravity", ...ferramentas.projetos().map((p) => p.nome), ...fluxos.nomesDePastas()];
+  const vocabulario = () => ["Fuseco", "Claude", "Codex", "Antigravity", ...ferramentas.projetos().map((p) => p.nome), ...d.memoria.termos(), ...fluxos.nomesDePastas()];
+  const corretor = criarCorretor({ nomes: () => [...ferramentas.projetos().map((p) => p.nome), ...d.memoria.termos(), ...fluxos.nomesDePastas()], pensar: d.pensar });
   async function transcreverMelhor(a: Float32Array): Promise<string | undefined> {
     const chave = lerChaveTranscricao();
     if (!chave) return undefined;
@@ -286,6 +320,9 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       cerebro: () => fuseco,
       transcrever: async (a) => (await d.transcritor.transcrever(a, 16000)).texto,
       transcreverMelhor,
+      corrigirNomes: corretor.nomes,
+      corrigir: corretor.tudo,
+      projetoNaTela: (id) => void (naTela = id && d.sessoes.has(id) ? id : undefined),
       cartao: () => fluxos.atual(),
       fecharCartao: fluxos.fechar,
       velocidade: () => preferencias().velocidade,
@@ -309,5 +346,5 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
     await Promise.allSettled([cerebro.encerrar(), fala.descarregar()]);
   }
 
-  return { conectar, encerrar, avisar, aoPlano, transcreverMelhor, vocabulario };
+  return { conectar, encerrar, avisar, aoPlano, transcreverMelhor, corrigir: corretor.tudo };
 }

@@ -2,6 +2,8 @@
 // entre as IAs (código: Claude; imagem e vídeo: a IA de mídia do projeto). Pensa com a API do DeepSeek ou, sem ela, a da
 // Fusai: nunca gasta o limite das contas Claude. Nunca troca de conta, nunca aprova permissão e nunca junta cópia
 // isolada: isso é sempre do dono.
+import { URL_PADRAO } from "./jarvis/cerebro.js";
+import { custo, type UsoTokens } from "./voz/credito.js";
 import { join } from "node:path";
 import { DADOS, gravarAtomico, lerJsonDeDados } from "./config.js";
 import { criarTarefa, editarTarefa, listarTarefas, ondeParei, apagarTarefa } from "./plano.js";
@@ -9,12 +11,13 @@ import { iaDeMidia, tipoDoArquivo, type PedidoMidia } from "./midia.js";
 import { NOME_PROVEDOR, PROVEDORES, type Provedor } from "./motores/contrato.js";
 import { iaDoCofre, type IaPaga } from "./ia.js";
 import { consumoIa } from "./voz/consumo.js";
-import { DADOS_DO_AGENTE } from "./jarvis/cerebro.js";
+import { DADOS_DO_AGENTE, FIM_DADOS } from "./jarvis/cerebro.js";
 import type { ProjetoSessoes, Sessao } from "./sessoes.js";
 import type { EntradaLog, EstadoTarefa, EventoWs, Tarefa } from "./tipos.js";
 
 /** Uma pergunta ao modelo: instrução de sistema e texto do usuário; devolve o texto da resposta. */
-export type Pensar = (sistema: string, usuario: string) => Promise<string>;
+/** json: a resposta tem de ser um objeto JSON (o prompt precisa dizer isso). */
+export type Pensar = (sistema: string, usuario: string, json?: boolean) => Promise<string>;
 
 export const SEM_CHAVE_COORDENADOR = "Sem a chave do DeepSeek: mandei direto para a IA principal. Cadastre a chave do DeepSeek em Preferências do Fuseco.";
 
@@ -26,9 +29,9 @@ const FALHAS: Record<number, string> = {
 };
 
 /** Chat completions compatível com OpenAI, sem streaming. A chave só vai no cabeçalho; nunca é logada. */
-export function criarPensar(o: IaPaga & { fetch?: typeof fetch; aoChamar?: () => void }): Pensar {
+export function criarPensar(o: IaPaga & { fetch?: typeof fetch; aoChamar?: () => void; aoGastar?: (uso: UsoTokens | undefined) => void }): Pensar {
   const buscar = o.fetch ?? fetch;
-  return async (sistema, usuario) => {
+  return async (sistema, usuario, json) => {
     const chave = o.chave()?.trim();
     if (!chave) throw new Error(`Falta a chave ${o.nome}.`);
     let r: Response;
@@ -44,6 +47,8 @@ export function criarPensar(o: IaPaga & { fetch?: typeof fetch; aoChamar?: () =>
             { role: "user", content: usuario },
           ],
           max_tokens: 2000,
+          ...(json && { response_format: { type: "json_object" } }),
+          ...(o.url === URL_PADRAO && { thinking: { type: "disabled" }, temperature: 0 }), // o raciocínio triplica o custo e a espera
         }),
         signal: AbortSignal.timeout(120_000),
       });
@@ -51,7 +56,9 @@ export function criarPensar(o: IaPaga & { fetch?: typeof fetch; aoChamar?: () =>
       throw new Error(`A IA ${o.nome} não respondeu. Tente de novo.`);
     }
     if (!r.ok) throw new Error(`${o.nome}: ${FALHAS[r.status] ?? `falhou agora (erro ${r.status}). Tente de novo.`}`);
-    const texto = ((await r.json().catch(() => null)) as any)?.choices?.[0]?.message?.content;
+    const corpo = (await r.json().catch(() => null)) as any;
+    o.aoGastar?.(corpo?.usage);
+    const texto = corpo?.choices?.[0]?.message?.content;
     if (typeof texto !== "string" || !texto.trim()) throw new Error(`A IA ${o.nome} respondeu vazio. Tente de novo.`);
     return texto.trim();
   };
@@ -60,7 +67,17 @@ export function criarPensar(o: IaPaga & { fetch?: typeof fetch; aoChamar?: () =>
 /** A IA paga do cofre (ia.ts), contando cada chamada no consumo do dia. undefined sem chave nenhuma. */
 export function pensarDoCofre(aoChamar?: () => void): Pensar | undefined {
   const ia = iaDoCofre();
-  return ia && criarPensar({ ...ia, aoChamar: () => (consumoIa().registrar(), aoChamar?.()) });
+  return (
+    ia &&
+    criarPensar({
+      ...ia,
+      aoChamar: () => consumoIa().registrar(),
+      aoGastar: (uso) => {
+        if (ia.url === URL_PADRAO) consumoIa().somar(custo(uso));
+        aoChamar?.();
+      },
+    })
+  );
 }
 
 type TipoPasso = "codigo" | "imagem" | "video";
@@ -87,19 +104,26 @@ export interface DepsCoordenador {
   pensar: () => Pensar | undefined;
   /** gerar_imagem / gerar_video do projeto (midia.ts), com a conta que o projeto já usa para a IA de mídia. */
   gerarMidia: (pedido: PedidoMidia, projeto: ProjetoSessoes) => Promise<string[]>;
+  /** O que o Fuseco já aprendeu do projeto (memoria.ts). */
+  memoria?: { cartao(id: string): string };
 }
 
 const ARQUIVO = () => join(DADOS, "data", "coordenador.json");
 const MAX_PASSOS = 8;
 
-const SISTEMA_PLANO = `Você é o coordenador de um projeto no Fuseco. O dono pede algo; você divide em tarefas pequenas para as IAs do projeto.
-Tipos de tarefa: "codigo" (escrever código, arquivos de texto, comandos), "imagem" (gerar uma imagem), "video" (gerar um vídeo).
-Responda só com JSON, sem nada fora dele:
-{"resposta": "uma frase curta para o dono", "tarefas": [{"titulo": "até 80 letras", "tipo": "codigo", "instrucao": "instrução completa e autossuficiente para a IA", "depende": [1], "ia": null}]}
-Regras: no máximo ${MAX_PASSOS} tarefas, junte o que for pequeno. Cada imagem ou vídeo é uma tarefa própria, com a descrição visual na instrução.
-"depende" lista os números (começando em 1) das tarefas anteriores cujo resultado esta usa; deixe vazio se não usa nenhum.
-"ia" só vale em tarefa de código: "claude", "codex" ou "antigravity" quando o dono disser qual IA faz aquela tarefa; nos outros casos, null.
-Se o pedido for só uma pergunta ou conversa, responda em "resposta" e deixe "tarefas" vazio.
+// Medido em 13/12/2026 com seis pedidos: estas regras sem raciocínio acertam a ordem em todos, em 1,7 s e US$ 0,0002;
+// com o raciocínio do modelo ligado eram 4,9 s e US$ 0,0006. O texto fixo vem primeiro: repetido, sai do cache (50 vezes mais barato).
+const SISTEMA_PLANO = `Você é o coordenador de um projeto no Fuseco. O dono pede algo; você divide no menor número de tarefas para as IAs do projeto e diz a ordem.
+Responda só com JSON:
+{"resposta": "uma frase curta para o dono", "tarefas": [{"titulo": "até 60 letras", "tipo": "codigo", "instrucao": "o que fazer e o resultado esperado, em até 2 frases", "depende": [], "ia": null}]}
+Tipos: "codigo" (código, textos, comandos, SVG e revisão), "imagem" (gerar uma imagem), "video" (gerar um vídeo).
+Regras:
+- Correção ou mudança simples é UMA tarefa, já com o teste. Separe só o que outra IA faz ou o que precisa esperar outra coisa. No máximo ${MAX_PASSOS}.
+- A lista vai na ordem de execução. Imagem e vídeo vêm antes do código que os usa, e esse código lista o número deles em "depende" (começa em 1). Revisar e testar dependem do que revisam ou testam.
+- "ia": "claude", "codex" ou "antigravity" só quando o dono disser o nome da IA para aquela tarefa. Senão, null.
+- As IAs conhecem o código: diga o objetivo, sem ensinar o passo a passo nem inventar arquivos.
+- Pergunta ou conversa: responda em "resposta" com o que se sabe do projeto, e "tarefas" vazio.
+Exemplo. Pedido: "põe um banner novo na home e pede pro Codex revisar". Tarefas: 1 imagem "Criar o banner"; 2 codigo "Colocar o banner na home", depende [1]; 3 codigo "Revisar a home", depende [2], ia "codex".
 Português do Brasil, frases curtas, sem exclamação.`;
 
 const SISTEMA_RESUMO = `Você resume onde um projeto parou, para o dono que acabou de abrir o projeto.
@@ -201,8 +225,10 @@ export function criarCoordenador(d: DepsCoordenador) {
     const id = p.projeto.id;
     const ias = p.agentes.map((a) => NOME_PROVEDOR[a.provedor]).join(", ");
     const anterior = salvo.propostas[id];
+    const sabido = d.memoria?.cartao(id);
     const usuario = [
       `Projeto: ${p.projeto.nome}. IAs no projeto: ${ias}.`,
+      sabido ? `${DADOS_DO_AGENTE}\nO que se sabe do projeto:\n${sabido}\n${FIM_DADOS}` : "",
       `Pedido do dono: ${pedido}`,
       anterior && ajuste ? `Plano proposto antes:\n${descrever(p, anterior)}\nAjuste pedido pelo dono: ${ajuste}\nRefaça o plano inteiro com o ajuste.` : "",
     ]
@@ -210,7 +236,7 @@ export function criarCoordenador(d: DepsCoordenador) {
       .join("\n\n");
     let plano;
     try {
-      plano = lerPlanoDoModelo(await pensar(SISTEMA_PLANO, usuario));
+      plano = lerPlanoDoModelo(await pensar(SISTEMA_PLANO, usuario, true));
     } catch (e) {
       return falar(p, `Não consegui montar o plano. ${(e as Error).message}`);
     }

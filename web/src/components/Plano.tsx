@@ -41,20 +41,20 @@ export function Plano({
   if (!plano) return <p className="dica px-5 py-4">Carregando o plano.</p>;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto">
       <p className="m-0 text-[13px] text-fg-2" role="status">
         {plano.resumo}
       </p>
 
       <form
-        className="flex flex-col gap-2 sm:flex-row sm:items-center"
+        className="flex flex-wrap items-center gap-2"
         onSubmit={async (e) => {
           e.preventDefault();
           if (await mudar("POST", rota, { titulo, ...(provedor && { provedor }) })) setTitulo("");
         }}
       >
         <input
-          className={`campo min-w-0 flex-1 ${ALVO}`}
+          className={`campo min-w-0 basis-full ${ALVO}`}
           aria-label="Nova tarefa"
           placeholder="Nova tarefa"
           autoComplete="off"
@@ -62,7 +62,7 @@ export function Plano({
           value={titulo}
           onChange={(e) => setTitulo(e.target.value)}
         />
-        <SeletorIa className={ALVO} provedores={provedores} valor={provedor} onMudar={setProvedor} />
+        <SeletorIa className={`flex-1 ${ALVO}`} provedores={provedores} valor={provedor} onMudar={setProvedor} />
         <Button type="submit" variant="solido" className={ALVO} disabled={!titulo.trim()}>
           <Plus size={16} aria-hidden="true" />
           Adicionar
@@ -77,7 +77,7 @@ export function Plano({
             <h2 className="m-0 flex items-center gap-1.5 text-[13px] font-semibold text-fg-2">
               <Icone size={15} className={cor} aria-hidden="true" />
               {nome}
-              <span className="font-mono text-xs font-normal text-fg-3">{tarefas.length}</span>
+              <span className="text-xs font-normal text-fg-3">{tarefas.length}</span>
             </h2>
             <ul className="m-0 flex list-none flex-col gap-2 p-0">
               {tarefas.map((t) => (
@@ -137,9 +137,9 @@ function LinhaTarefa({
   const salvarMotivo = () => motivo.trim() !== (t.motivo ?? "") && void mudar("PATCH", rota, { motivo: motivo || null });
 
   return (
-    <li className="flex flex-col gap-2 rounded-lg border border-line bg-panel p-2.5 sm:flex-row sm:flex-wrap sm:items-center">
+    <li className="flex flex-col gap-2 rounded-2xl bg-white/5 p-2">
       <input
-        className={`campo min-w-0 flex-1 sm:basis-64 ${ALVO} ${t.estado === "feito" ? "text-fg-3 line-through" : ""}`}
+        className={`campo liso min-w-0 ${ALVO} ${t.estado === "feito" ? "text-fg-3 line-through" : ""}`}
         aria-label="Título da tarefa"
         maxLength={200}
         value={titulo}

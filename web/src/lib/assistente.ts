@@ -41,6 +41,7 @@ export function useAssistente(aoAbrir?: (projetoId: string) => void) {
   const descartarAte = useRef(0); // respostas interrompidas: o áudio que ainda chegar é jogado fora
   const geracao = useRef(0); // cada ligar/desligar invalida a captura que ainda estava abrindo
 
+  const naTela = useRef<string>(undefined); // projeto aberto, para "arruma o login" sem dizer o nome
   const enviar = useCallback((m: MensagemVozPainel) => {
     if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify(m));
   }, []);
@@ -81,6 +82,7 @@ export function useAssistente(aoAbrir?: (projetoId: string) => void) {
           .then((r) => r.json())
           .then(setEstado)
           .catch(() => {});
+        s.send(JSON.stringify({ tipo: "projetoNaTela", projetoId: naTela.current } satisfies MensagemVozPainel));
         if (escutaRef.current) s.send(JSON.stringify({ tipo: "conversa", ligada: true } satisfies MensagemVozPainel));
       };
       s.onmessage = (ev) => {
@@ -107,7 +109,10 @@ export function useAssistente(aoAbrir?: (projetoId: string) => void) {
         else if (m.tipo === "cartao") setCartao(m.cartao);
         else if (m.tipo === "abrir") aoAbrirRef.current?.(m.projetoId);
         else if (m.tipo === "interromper") calar();
-        else if (m.tipo === "voce") anotar({ de: "voce", texto: m.texto });
+        else if (m.tipo === "voce") setFalas((l) => {
+            const i = m.corrige ? l.map((f) => f.de).lastIndexOf("voce") : -1;
+            return i < 0 ? [...l, { de: "voce" as const, texto: m.texto }].slice(-MAX_FALAS) : l.map((f, j) => (j === i ? { ...f, texto: m.texto } : f));
+          });
         else if (m.tipo === "assistente") {
           ultimoId.current = Math.max(ultimoId.current, m.id);
           if (m.id <= descartarAte.current) return;
@@ -247,6 +252,14 @@ export function useAssistente(aoAbrir?: (projetoId: string) => void) {
     enviar({ tipo: "fecharCartao" });
   }, [enviar]);
 
+  const projetoNaTela = useCallback(
+    (id?: string) => {
+      naTela.current = id;
+      enviar({ tipo: "projetoNaTela", projetoId: id });
+    },
+    [enviar],
+  );
+
   const novaConversa = useCallback(() => {
     calar();
     enviar({ tipo: "esquecer" });
@@ -282,9 +295,11 @@ export function useAssistente(aoAbrir?: (projetoId: string) => void) {
     cartao,
     escolher,
     fecharCartao,
+    projetoNaTela,
     novaConversa,
     salvarPreferencias,
     baixar: () => post("/jarvis/baixar"),
+    lerCredito: () => post("/jarvis/credito"),
     salvarChave: (chave: string) => post("/jarvis/chave", { chave }),
     esquecerChave: () => post("/jarvis/chave", { esquecer: true }),
     salvarChaveFusai: (chave: string) => post("/jarvis/chave-fusai", { chave }),
@@ -296,3 +311,20 @@ export function useAssistente(aoAbrir?: (projetoId: string) => void) {
 }
 
 export type Assistente = ReturnType<typeof useAssistente>;
+
+/** A última resposta do Fuseco e a pergunta que a gerou. `recente`: dita há menos de 45 s; depois a tela volta ao resumo. */
+export function useResposta(a: Assistente) {
+  const resposta: string[] = [];
+  for (let i = a.falas.length - 1; i >= 0 && a.falas[i].de === "assistente"; i--) resposta.unshift(a.falas[i].texto);
+  const pergunta = a.falas.at(-1 - resposta.length);
+  const ultima = resposta.join(" ");
+  const [recente, setRecente] = useState(false);
+  const falando = a.fase === "falando";
+  useEffect(() => {
+    if (!ultima) return;
+    setRecente(true);
+    const t = setTimeout(() => setRecente(false), 45_000);
+    return () => clearTimeout(t);
+  }, [ultima, falando]);
+  return { pergunta, ultima, recente: recente && !!ultima };
+}

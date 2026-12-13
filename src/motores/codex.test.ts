@@ -94,6 +94,15 @@ test("turno com texto, sessão e limite de uso", async () => {
   assert.deepEqual(start.params, { cwd: t.op.pasta, approvalPolicy: "untrusted", sandbox: "workspace-write" });
 });
 
+test("liberado em Ajustes: sem pedidos nem caixa de areia, com o modelo e o esforço escolhidos", async () => {
+  const t = turno("texto");
+  Object.assign(t.op, { semPedir: true, modelo: "gpt-x", esforco: "low" });
+  await t.resultado();
+  const de = (metodo: string) => t.recebido().find((m) => m.method === metodo).params;
+  assert.deepEqual(de("thread/start"), { cwd: t.op.pasta, approvalPolicy: "never", sandbox: "danger-full-access", model: "gpt-x" });
+  assert.deepEqual([de("turn/start").model, de("turn/start").effort], ["gpt-x", "low"]);
+});
+
 test("ferramentas viram eventos", async () => {
   const t = turno("ferramenta");
   assert.equal((await t.resultado()).ok, true);

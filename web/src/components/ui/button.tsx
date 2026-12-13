@@ -4,11 +4,11 @@ import { cn } from "@/lib/utils";
 
 // Só um botão "solido" por vez na área principal (regra do PRD).
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 rounded-lg border px-3 py-1.5 text-[13px] leading-5 whitespace-nowrap transition-opacity max-md:min-h-11",
+  "inline-flex items-center justify-center gap-2 rounded-full border px-4 py-1.5 font-medium text-[13px] leading-5 whitespace-nowrap transition-opacity max-md:min-h-11",
   {
     variants: {
       variant: {
-        contorno: "border-line-strong bg-transparent hover:bg-raised",
+        contorno: "border-transparent bg-[color-mix(in_srgb,var(--fg)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--fg)_17%,transparent)]",
         solido: "border-fg bg-fg text-bg hover:opacity-90",
       },
     },

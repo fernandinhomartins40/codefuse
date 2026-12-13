@@ -4,7 +4,7 @@ import { NOME_PROVEDOR } from "../motores/contrato.js";
 import type { ProjetoResumo, Tarefa } from "../tipos.js";
 import type { Cerebro, EventosResposta } from "./contratos.js";
 import { iasDitas, nomeDito, type Fluxos } from "./fluxos.js";
-import { controle, normalizar, pedidoDaVoz, prefixoDeProjeto, prefixoParecido, projetoParecido } from "../voz/roteador.js";
+import { controle, normalizar, pedidoDaVoz, prefixoDeProjeto, prefixoParecido, projetoParecido, projetosCitados } from "../voz/roteador.js";
 
 export interface DepsComandos {
   projetos(): ProjetoResumo[];
@@ -13,6 +13,9 @@ export interface DepsComandos {
   pedir(projetoId: string, texto: string): void;
   responderPermissao(projetoId: string, permissaoId: string, permitir: boolean): void;
   parar(projetoId: string): void;
+  /** "Lembra que...": projeto citado ou o aberto na tela. */
+  lembrar?(projetoId: string, fato: string): void;
+  naTela?(): string | undefined;
   fluxos?: Fluxos; // abrir, criar, incluir IA, trocar conta: com cartão na tela
 }
 
@@ -144,6 +147,18 @@ export function criarComandos(d: DepsComandos) {
     if (solto) {
       if (SOLTAS.test(t) && (esperaResposta || (solto !== "parar" && !ps.some((p) => p.permissoes.length)))) return undefined;
       return comando(solto);
+    }
+
+    // "Lembra que no Kondify o deploy é pela main": guarda na hora, com as palavras dele.
+    const lembra = original.match(/^(?:(?:não|nao) (?:se )?esque[cç]\w*|lembr\w*|anot\w*|guard\w*)(?:[- ]se)?(?: de)? que (.{8,})$/i);
+    if (lembra && d.lembrar) {
+      const fato = lembra[1].trim();
+      const alvo = prefixoDeProjeto(fato, ps)?.projetoId ?? projetosCitados(fato, ps)[0] ?? d.naTela?.() ?? (ps.length === 1 ? ps[0].id : undefined);
+      const p = ps.find((x) => x.id === alvo);
+      if (p) {
+        d.lembrar(p.id, fato.charAt(0).toUpperCase() + fato.slice(1));
+        return { fala: `Anotado no ${p.nome}.` };
+      }
     }
 
     // 1b. Fluxos prontos: criar, incluir IA, trocar conta e tirar do painel (abrir vem depois de achar o projeto pelo nome).

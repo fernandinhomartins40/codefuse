@@ -61,3 +61,8 @@ test("Fuseco: grafias que a transcrição devolve ativam; palavras parecidas nã
     assert.equal(detectarAtivacao(t, "Fuseco"), null, t);
   }
 });
+
+test("Fuseco como a transcrição já ouviu na voz do dono", () => {
+  for (const t of ["Zé Cun, me conta aí", "The Zekoon, me conta aí", "Fuzé co me conta aí", "Zeco, me conta aí", "Foséco me conta aí"]) assert.equal(detectarAtivacao(t, "Fuseco")?.resto, "me conta aí", t);
+  for (const t of ["Se conseguir, me avisa", "Cinco horas", "Se com isso der certo", "Zé, vem cá", "Você viu o jogo?", "Eu sei como faz", "Sei, com certeza"]) assert.equal(detectarAtivacao(t, "Fuseco"), null, t);
+});

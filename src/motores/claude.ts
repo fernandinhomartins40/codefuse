@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   query as queryDoSdk,
+  type EffortLevel,
   type PermissionResult,
   type SDKMessage,
   type SDKRateLimitInfo,
@@ -48,6 +49,8 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
           resume: op.sessaoId,
           env: ambienteDoPerfil(op.conta, op.chaveApi),
           abortController: abort,
+          ...(op.modelo && op.modelo !== "default" && { model: op.modelo }),
+          ...(op.esforco && { effort: op.esforco as EffortLevel }),
           permissionMode: "acceptEdits", // sem isto o SDK usa 'auto' (RF-09)
           settingSources: ["user", "project", "local"],
           // Opcional: usar o Claude Code instalado na máquina em vez do binário do SDK.
@@ -123,6 +126,24 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
           }
         });
       }),
+    async modelos(conta) {
+      const abort = new AbortController();
+      const limite = setTimeout(() => abort.abort(), 45_000);
+      // Uma conversa que nunca manda nada: só para o Claude dizer os modelos da conta.
+      async function* vazia(): AsyncGenerator<never> {
+        await new Promise((r) => abort.signal.addEventListener("abort", r));
+      }
+      try {
+        const lista = await consultar({ prompt: vazia(), options: { env: ambienteDoPerfil(conta), abortController: abort, pathToClaudeCodeExecutable: process.env.CLAUDE_EXECUTAVEL || undefined } }).supportedModels();
+        const padrao = lista.find((m) => m.value === "default")?.resolvedModel;
+        return lista
+          .filter((m) => m.value !== "default")
+          .map((m) => ({ id: m.value, nome: m.description.split("·")[0].trim() || m.displayName, esforcos: m.supportedEffortLevels ?? [], padrao: m.resolvedModel === padrao }));
+      } finally {
+        clearTimeout(limite);
+        abort.abort();
+      }
+    },
     pastaPadrao: (id) => join(process.env.USERPROFILE || homedir(), `.claude-${id}`),
   };
 }

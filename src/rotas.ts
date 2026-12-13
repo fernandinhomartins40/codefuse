@@ -1,5 +1,6 @@
 // Rotas da gestão e dos projetos. Cada rota de projeto vale para o agente principal (/api/projetos/:id/...) e para
 // um agente específico (/api/projetos/:id/agentes/:provedor/...). Nada aqui troca ou escolhe conta sozinho.
+import type { Memoria } from "./memoria.js";
 import type express from "express";
 import { salvarNoAgente } from "./config.js";
 import { apagarChave, chaveValida, FORMATO_CHAVE, gravarChave } from "./chaves.js";
@@ -16,6 +17,7 @@ export interface DepsRotas {
   reavaliar(): void;
   liberar(projetoId: string, provedor?: Provedor): void; // lança se não está em espera
   cofre?: { gravar: typeof gravarChave; apagar: typeof apagarChave }; // injeção para testes
+  memoria?: Memoria;
   coordenador?: Coordenador; // sem ele, mensagem sem menção vai direto para a IA principal
 }
 
@@ -100,7 +102,20 @@ export function registrarRotas(app: express.Express, d: DepsRotas): void {
     const id = texto(req.params.id);
     if (!d.sessoes.has(id)) return void res.status(404).json({ erro: "Projeto não encontrado." });
     res.json(estadoPlano(id));
+    void d.memoria?.conhecer(id); // projeto visto pela primeira vez: lê a apresentação dele, uma vez só
     d.coordenador?.abrir(id); // resumo com IA só se algo mudou desde o último; chega pelo evento "plano"
+  });
+  app.get("/api/projetos/:id/memoria", (req, res) => {
+    const id = texto(req.params.id);
+    if (!d.memoria || !d.sessoes.has(id)) return void res.status(404).json({ erro: "Projeto não encontrado." });
+    res.json(d.memoria.de(id));
+  });
+  app.post("/api/projetos/:id/memoria", async (req, res) => {
+    const id = texto(req.params.id);
+    if (!d.memoria || !d.sessoes.has(id)) return void res.status(404).json({ erro: "Projeto não encontrado." });
+    if (req.body?.aprender === true) await d.memoria.conhecer(id, true);
+    else d.memoria.editar(id, { sobre: req.body?.sobre, fatos: req.body?.fatos });
+    res.json(d.memoria.de(id));
   });
   app.post("/api/projetos/:id/plano", noPlano((id, req) => criarTarefa(id, req.body ?? {})));
   app.patch("/api/projetos/:id/plano/:tarefa", noPlano((id, req) => editarTarefa(id, texto(req.params.tarefa), req.body ?? {})));

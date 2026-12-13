@@ -56,6 +56,9 @@ export interface OpcoesTurno {
   chaveApi?: string; // só no modo api do projeto; lida do cofre na hora
   sinal: AbortSignal; // Parar
   eventos: EventosTurno;
+  modelo?: string; // escolhido pelo dono; sem ele, o padrão da IA
+  esforco?: string;
+  semPedir?: boolean; // o dono liberou tudo: o motor não deve segurar nada numa caixa de areia
   mcp?: AcessoMcp; // sem ele, o turno roda sem as ferramentas do codefuse (turnos de mídia e testes)
 }
 
@@ -84,6 +87,8 @@ export interface Motor {
   copiarConversa?(sessaoId: string, de: ContaMotor, para: ContaMotor): boolean;
   /** Quem está logado na conta (e-mail e plano), pelo próprio programa da IA; nunca lendo o arquivo de credencial. */
   identidade?(conta: ContaMotor): Promise<{ email?: string; plano?: string; semLogin?: true } | null>;
+  /** Modelos que a IA oferece nesta conta, ditos pelo programa dela. */
+  modelos?(conta: ContaMotor): Promise<import("../tipos.js").ModeloIa[]>;
   /** Pasta padrão de uma conta nova, ex.: %USERPROFILE%\.claude-<id>, %USERPROFILE%\.codex-<id>. */
   pastaPadrao(idConta: string): string;
 }

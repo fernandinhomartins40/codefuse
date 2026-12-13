@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { ContaEncontrada } from "../../../src/contas-locais";
-import type { ListaPastas, NovoPerfil, NovoProjeto, PerfilResumo, ProjetoResumo, Provedor } from "../../../src/tipos";
+import type { ListaPastas, NovoPerfil, PerfilResumo, Provedor } from "../../../src/tipos";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/socket";
-import { CONTA_PADRAO, ENTRAR_COM, GRUPO_CONTA, NOME_PROVEDOR, ocupado, PASTA_PADRAO, PROVEDORES, quemEhConta } from "@/lib/projetos";
+import { CONTA_PADRAO, ENTRAR_COM, GRUPO_CONTA, PASTA_PADRAO, PROVEDORES } from "@/lib/projetos";
 
 declare global {
   interface Window {
@@ -11,21 +10,12 @@ declare global {
   }
 }
 
-const sufixoLogin = (p: PerfilResumo) => (p.logado === false ? " (sem login)" : p.logado === null ? " (login desconhecido)" : "");
-
 const Erro = ({ texto }: { texto: string | null }) =>
   texto ? (
     <p role="alert" className="m-0 text-[13px] text-err">
       {texto}
     </p>
   ) : null;
-
-const Titulo = ({ children, sub }: { children: ReactNode; sub?: ReactNode }) => (
-  <div className="flex flex-col gap-0.5 border-b border-line px-5 py-3.5">
-    <h1 className="m-0 text-[22px] leading-tight font-semibold tracking-[-0.02em]">{children}</h1>
-    {sub && <p className="m-0 text-[13px] text-fg-2">{sub}</p>}
-  </div>
-);
 
 // ---------- Login das contas ----------
 
@@ -97,7 +87,7 @@ export function EstadoLogin({ login, perfis }: { login: Login; perfis: PerfilRes
   if (login.aguardando)
     return (
       <>
-        <div role="status" className="flex flex-col gap-2 rounded-xl border border-accent bg-accent-bg px-4 py-3 text-[13px]">
+        <div role="status" className="flex flex-col gap-2 rounded-3xl bg-accent-bg px-4 py-3 text-[13px]">
           <span className="flex items-center gap-2 font-semibold text-accent">
             <span className="dot s-trabalhando mt-0" aria-hidden="true" />
             Aguardando o login de {nome(login.aguardando)}…
@@ -131,215 +121,9 @@ export function EstadoLogin({ login, perfis }: { login: Login; perfis: PerfilRes
   return <Erro texto={login.erro} />;
 }
 
-// ---------- Contas ----------
+// ---------- Conta nova ----------
 
-export function Contas({
-  perfis,
-  projetos,
-  login,
-  recarregar,
-  onFechar,
-}: {
-  perfis: PerfilResumo[];
-  projetos: ProjetoResumo[];
-  login: Login;
-  recarregar: () => Promise<void>;
-  onFechar?: () => void; // sem ele, é a aba Contas
-}) {
-  const [nova, setNova] = useState<Provedor | null>(null);
-  const [renomeando, setRenomeando] = useState<string | null>(null);
-  const [removendo, setRemovendo] = useState<string | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
-  const [achadas, setAchadas] = useState<ContaEncontrada[] | null>(null);
-  const [procurando, setProcurando] = useState(false);
-
-  async function procurar() {
-    setErro(null);
-    setProcurando(true);
-    const r = await api<{ contas: ContaEncontrada[] }>("GET", "/contas/encontrar");
-    setProcurando(false);
-    if (r.ok) setAchadas(r.dados.contas);
-    else setErro(r.erro);
-  }
-
-  async function chamar(metodo: string, rota: string, corpo?: unknown) {
-    setErro(null);
-    const r = await api(metodo, rota, corpo);
-    if (!r.ok) return setErro(r.erro), false;
-    await recarregar();
-    return true;
-  }
-
-  return (
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex items-start gap-3 border-b border-line px-5 py-3.5 max-md:flex-col">
-        <div className="flex flex-1 flex-col gap-0.5">
-          <h1 className="m-0 text-[22px] leading-tight font-semibold tracking-[-0.02em]">Contas</h1>
-          <p className="m-0 text-[13px] text-fg-2">Cada conta fica logada ao mesmo tempo. A troca de conta é sempre manual, no projeto.</p>
-        </div>
-        <Button onClick={() => void procurar()} disabled={procurando}>
-          {procurando ? "Procurando" : "Encontrar contas já logadas neste PC"}
-        </Button>
-        {onFechar && <Button onClick={onFechar}>Fechar</Button>}
-      </div>
-
-      <div className="flex flex-col gap-3 px-5 py-4 empty:hidden">
-        <EstadoLogin login={login} perfis={perfis} />
-        <Erro texto={erro} />
-        {achadas && (
-          <section aria-label="Contas encontradas neste PC" className="rounded-xl border border-line bg-raised px-4 py-3 text-[13px]">
-            <div className="flex items-center gap-3">
-              <span className="flex-1 font-semibold">
-                {achadas.length === 0 ? "Nenhuma conta nova encontrada." : achadas.length === 1 ? "1 conta encontrada neste PC." : `${achadas.length} contas encontradas neste PC.`}
-              </span>
-              <Button onClick={() => setAchadas(null)}>Fechar</Button>
-            </div>
-            <ul className="m-0 mt-2 flex list-none flex-col gap-2 p-0">
-              {achadas.map((c) => (
-                <li key={c.pasta} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="dot s-pronto mt-0" aria-hidden="true" />
-                  <span className="flex min-w-0 flex-1 basis-40 flex-col">
-                    <span className="truncate">{[NOME_PROVEDOR[c.provedor], quemEhConta(c) || "e-mail desconhecido"].join(" · ")}</span>
-                    <span className="truncate font-mono text-xs text-fg-3" title={c.pasta}>{c.pasta}</span>
-                  </span>
-                  <Button
-                    variant="solido"
-                    aria-label={`Adicionar ${c.email ?? c.nome}`}
-                    onClick={async () => {
-                      if (await chamar("POST", "/perfis", { nome: c.nome, provedor: c.provedor, pasta: c.pasta })) setAchadas((l) => l?.filter((x) => x !== c) ?? null);
-                    }}
-                  >
-                    Adicionar
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-      </div>
-
-      {PROVEDORES.map((provedor) => {
-        const contas = perfis.filter((p) => p.provedor === provedor);
-        return (
-          <section key={provedor} aria-label={GRUPO_CONTA[provedor]} className="border-b border-line">
-            <div className="flex flex-wrap items-center gap-2 px-5 pt-3.5 pb-2">
-              <h2 className="rotulo m-0 flex-1">{GRUPO_CONTA[provedor]}</h2>
-              <Button className="px-2.5 py-1 text-xs" aria-label={`Nova conta ${NOME_PROVEDOR[provedor]}`} onClick={() => setNova(nova === provedor ? null : provedor)}>
-                Nova conta
-              </Button>
-              {contas.length === 0 && (
-                <Button className="px-2.5 py-1 text-xs" aria-label={ENTRAR_COM[provedor]} onClick={() => login.entrarNaIa(provedor)}>
-                  Entrar
-                </Button>
-              )}
-            </div>
-            {provedor === "antigravity" && <p className="dica m-0 px-5 pb-2">O login do Google fica no Windows: uma conta por usuário.</p>}
-            {contas.length === 0 && <p className="dica m-0 px-5 pb-3">Nenhuma conta.</p>}
-            <ul className="m-0 list-none p-0" aria-label={`Contas ${GRUPO_CONTA[provedor]}`}>
-              {contas.map((p) => {
-                const usam = projetos.filter((x) => x.agentes.some((a) => a.perfil === p.id));
-                const uso = p.usoPercentual;
-                return (
-                  <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-5 py-3">
-                    <span className={`dot ${p.logado ? "s-pronto" : "s-parado"} mt-0`} aria-hidden="true" />
-                    <div className="flex min-w-0 flex-1 basis-40 flex-col">
-                      {renomeando === p.id ? (
-                        <FormNome
-                          inicial={p.nome}
-                          onSalvar={async (nome) => (await chamar("PATCH", `/perfis/${p.id}`, { nome })) && setRenomeando(null)}
-                          onCancelar={() => setRenomeando(null)}
-                        />
-                      ) : (
-                        <span className="text-sm font-semibold">
-                          {p.nome}
-                          {p.padrao && <span className="ml-2 text-xs font-normal text-accent">Usada nos projetos novos</span>}
-                        </span>
-                      )}
-                      {quemEhConta(p) && <span className="truncate text-xs text-fg">{quemEhConta(p)}</span>}
-                      <span className="text-xs text-fg-2">
-                        {p.logado ? "Logada" : p.logado === null ? "Login desconhecido" : "Sem login"}
-                        {" · "}
-                        {usam.length === 0 ? "nenhum projeto" : usam.length === 1 ? "1 projeto" : `${usam.length} projetos`}
-                      </span>
-                      <span className="truncate font-mono text-xs text-fg-3" title={p.pasta}>
-                        {p.pasta}
-                      </span>
-                    </div>
-                    <span className="flex items-center gap-2 text-xs text-fg-2" aria-label={uso === undefined ? "uso sem dado" : `uso ${Math.round(uso)}%`}>
-                      <span className={`meter${uso !== undefined && uso > 80 ? " hot" : ""}`} aria-hidden="true">
-                        <i style={{ width: `${Math.min(100, uso ?? 0)}%` }} />
-                      </span>
-                      <span className="font-mono">{uso === undefined ? "—" : `${Math.round(uso)}%`}</span>
-                    </span>
-                    <span className="flex gap-2">
-                      {p.logado !== true && <Button onClick={() => login.entrar(p.id)}>Entrar</Button>}
-                      {!p.padrao && p.logado !== false && contas.length > 1 && (
-                        <Button title="O Fuseco usa esta conta quando abre um projeto novo" onClick={() => void chamar("PATCH", `/perfis/${p.id}`, { padrao: true })}>
-                          Usar nos novos
-                        </Button>
-                      )}
-                      <Button onClick={() => setRenomeando(p.id)}>Renomear</Button>
-                      <Button
-                        disabled={usam.length > 0}
-                        title={usam.length ? `Usada por ${usam.map((x) => x.nome).join(", ")}` : undefined}
-                        onClick={() => setRemovendo(p.id)}
-                      >
-                        Remover
-                      </Button>
-                    </span>
-                    {removendo === p.id && (
-                      <div className="basis-full rounded-lg border border-line px-3 py-2.5 text-[13px] text-fg-2" role="group" aria-label="Confirmar remoção da conta">
-                        Remover a conta {p.nome} do Fuseco? O login continua na pasta <span className="font-mono text-xs">{p.pasta}</span>.
-                        <div className="mt-2 flex gap-2">
-                          <Button
-                            variant="solido"
-                            autoFocus
-                            onClick={async () => {
-                              if (await chamar("DELETE", `/perfis/${p.id}`)) setRemovendo(null);
-                            }}
-                          >
-                            Remover conta
-                          </Button>
-                          <Button onClick={() => setRemovendo(null)}>Cancelar</Button>
-                        </div>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-            {nova === provedor && (
-              <div className="border-t border-line px-5 py-4">
-                <FormNovaConta login={login} provedor={provedor} onFechar={() => setNova((x) => (x === provedor ? null : x))} />
-              </div>
-            )}
-          </section>
-        );
-      })}
-    </main>
-  );
-}
-
-function FormNome({ inicial, onSalvar, onCancelar }: { inicial: string; onSalvar: (nome: string) => void; onCancelar: () => void }) {
-  const [nome, setNome] = useState(inicial);
-  return (
-    <form
-      className="flex flex-wrap gap-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (nome.trim()) onSalvar(nome.trim());
-      }}
-    >
-      <input className="campo py-1 text-[13px]" aria-label="Nome da conta" autoFocus value={nome} onChange={(e) => setNome(e.target.value)} />
-      <Button type="submit" disabled={!nome.trim()}>
-        Salvar
-      </Button>
-      <Button onClick={onCancelar}>Cancelar</Button>
-    </form>
-  );
-}
-
-function FormNovaConta({ login, provedor, onFechar }: { login: Login; provedor: Provedor; onFechar: () => void }) {
+export function FormNovaConta({ login, provedor, onFechar }: { login: Login; provedor: Provedor; onFechar: () => void }) {
   const [nome, setNome] = useState("");
   const [pasta, setPasta] = useState("");
   return (
@@ -372,167 +156,7 @@ function FormNovaConta({ login, provedor, onFechar }: { login: Login; provedor: 
   );
 }
 
-// ---------- Projetos ----------
-
-/** Novo projeto (sem `projeto`) ou edição de nome, pasta e prioridade. */
-export function FormProjeto({
-  projeto,
-  perfis,
-  onPronto,
-  onCancelar,
-  onContas,
-  login,
-}: {
-  projeto?: ProjetoResumo;
-  perfis: PerfilResumo[];
-  onPronto: (id: string) => void;
-  onCancelar: () => void;
-  onContas: () => void;
-  login?: Login;
-}) {
-  const [nome, setNome] = useState(projeto?.nome ?? "");
-  const [pasta, setPasta] = useState(projeto?.pasta ?? "");
-  const inicial = perfis.find((p) => p.logado) ?? perfis.find((p) => p.logado === null) ?? perfis[0];
-  const [provedor, setProvedor] = useState<Provedor>(inicial?.provedor ?? "claude");
-  const contas = perfis.filter((p) => p.provedor === provedor);
-  const [escolhida, setEscolhida] = useState(inicial?.id ?? "");
-  // A escolha vale enquanto for desta IA; ao trocar de IA, a conta logada dela.
-  const perfil = contas.some((p) => p.id === escolhida) ? escolhida : (contas.find((p) => p.logado !== false) ?? contas[0])?.id ?? "";
-  const [prioridade, setPrioridade] = useState(projeto ? String(projeto.prioridade) : "");
-  const [navegando, setNavegando] = useState(false);
-  const [erro, setErro] = useState<string | null>(null);
-  const travado = !!projeto && ocupado(projeto);
-
-  function usarPasta(c: string) {
-    setPasta(c);
-    setNavegando(false);
-    if (!nome.trim()) setNome(c.split(/[\\/]/).filter(Boolean).pop() ?? "");
-  }
-
-  async function escolher() {
-    const escolher = window.painelApp?.escolherPasta;
-    if (!escolher) return setNavegando(true);
-    const c = await escolher();
-    if (c) usarPasta(c);
-  }
-
-  async function salvar() {
-    setErro(null);
-    const corpo: Partial<NovoProjeto> = { nome: nome.trim(), pasta: pasta.trim() };
-    if (prioridade.trim()) corpo.prioridade = Number(prioridade);
-    const r = projeto
-      ? await api<ProjetoResumo>("PATCH", `/projetos/${projeto.id}`, corpo)
-      : await api<ProjetoResumo>("POST", "/projetos", { ...corpo, perfil, provedor });
-    if (r.ok) onPronto(r.dados?.id ?? projeto!.id);
-    else setErro(r.erro);
-  }
-
-  const podeSalvar = nome.trim() && pasta.trim() && (projeto || perfil) && !travado;
-  return (
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
-      <Titulo sub={projeto ? "Nome, pasta e prioridade. A conta troca no cabeçalho do projeto." : undefined}>
-        {projeto ? `Editar ${projeto.nome}` : "Novo projeto"}
-      </Titulo>
-      <form
-        className="flex max-w-[560px] flex-col gap-3.5 px-5 py-4"
-        aria-label={projeto ? "Editar projeto" : "Novo projeto"}
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (podeSalvar) void salvar();
-        }}
-      >
-        <label className="flex flex-col gap-1 text-[13px]">
-          <span className="rotulo">Nome</span>
-          <input className="campo" autoFocus value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Financeiro" />
-        </label>
-        <div className="flex flex-col gap-1 text-[13px]">
-          <label htmlFor="pasta-projeto" className="rotulo">
-            Pasta
-          </label>
-          <span className="flex gap-2">
-            <input
-              id="pasta-projeto"
-              className="campo min-w-0 flex-1 font-mono text-[13px]"
-              value={pasta}
-              onChange={(e) => setPasta(e.target.value)}
-              placeholder="C:\Projetos\financeiro"
-            />
-            <Button onClick={escolher} aria-expanded={navegando}>
-              Escolher pasta
-            </Button>
-          </span>
-          {navegando && <NavegadorPastas inicial={pasta} onUsar={usarPasta} onFechar={() => setNavegando(false)} />}
-        </div>
-        {!projeto && (
-          <>
-            <div className="flex flex-col gap-1 text-[13px]">
-              <label htmlFor="ia-projeto" className="rotulo">
-                IA inicial
-              </label>
-              <select id="ia-projeto" className="campo" value={provedor} onChange={(e) => setProvedor(e.target.value as Provedor)}>
-                {PROVEDORES.map((x) => (
-                  <option key={x} value={x} className="bg-panel">
-                    {NOME_PROVEDOR[x]}
-                  </option>
-                ))}
-              </select>
-              <span className="dica">Dá para adicionar as outras depois, nas abas do projeto.</span>
-            </div>
-            <div className="flex flex-col gap-1 text-[13px]">
-              <label htmlFor="conta-projeto" className="rotulo">
-                Conta
-              </label>
-              {contas.length ? (
-                <select id="conta-projeto" className="campo" value={perfil} onChange={(e) => setEscolhida(e.target.value)}>
-                  {contas.map((p) => (
-                    <option key={p.id} value={p.id} className="bg-panel">
-                      {p.nome}
-                      {sufixoLogin(p)}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <button type="button" className="self-start border-0 bg-transparent p-0 text-accent underline" onClick={onContas}>
-                  Conectar conta {NOME_PROVEDOR[provedor]}
-                </button>
-              )}
-              {contas.find((p) => p.id === perfil)?.logado === false && login?.aguardando !== perfil && (
-                <span className="flex flex-wrap items-center gap-2">
-                  <span className="dica">Esta conta ainda não entrou. Entre antes de mandar mensagens.</span>
-                  {login && (
-                    <Button className="px-2.5 py-1 text-xs" onClick={() => void login.entrar(perfil)}>
-                      Entrar agora
-                    </Button>
-                  )}
-                </span>
-              )}
-              {login && <EstadoLogin login={login} perfis={perfis} />}
-            </div>
-          </>
-        )}
-        <label className="flex flex-col gap-1 text-[13px]">
-          <span className="rotulo">Prioridade (opcional)</span>
-          <input
-            className="campo w-28 font-mono"
-            type="number"
-            min={1}
-            value={prioridade}
-            onChange={(e) => setPrioridade(e.target.value)}
-            placeholder="última"
-          />
-          <span className="dica">1 vem primeiro quando a conta passa de 80%.</span>
-        </label>
-        <Erro texto={erro ?? (travado ? "Pare o projeto para editar." : null)} />
-        <span className="flex gap-2">
-          <Button type="submit" variant={navegando ? "contorno" : "solido"} disabled={!podeSalvar}>
-            {projeto ? "Salvar" : "Adicionar"}
-          </Button>
-          <Button onClick={onCancelar}>Cancelar</Button>
-        </span>
-      </form>
-    </main>
-  );
-}
+// ---------- Pastas ----------
 
 /** Navegador de pastas pelo servidor (GET /api/pastas). Setas movem, Enter entra, Backspace sobe. */
 export function NavegadorPastas({ inicial, onUsar, onFechar }: { inicial: string; onUsar: (c: string) => void; onFechar: () => void }) {
@@ -710,11 +334,11 @@ export function BoasVindas({
         </ol>
         <h2 className="m-0 mt-5 text-[15px] font-semibold">Como funciona</h2>
         <ul className="m-0 mt-2 flex list-disc flex-col gap-1.5 pl-5 text-[13px] text-fg-2">
-          <li>Um projeto pode ter uma equipe: Claude, Codex e Antigravity, em Adicionar IA. Use @claude, @codex ou @antigravity para falar com uma só.</li>
-          <li>Mensagem sem @ vai ao coordenador, que monta um plano e espera o seu ok. Ele usa a chave do DeepSeek, em Mais opções &gt; Preferências do Fuseco. Sem ela, vai direto à IA principal.</li>
-          <li>Imagem e vídeo: qualquer IA pede à IA de mídia do projeto, escolhida no menu ⋯.</li>
+          <li>Um projeto pode ter uma equipe: Claude, Codex e Antigravity, em Incluir uma IA. Use @claude, @codex ou @antigravity para falar com uma só.</li>
+          <li>Mensagem sem @ vai ao coordenador, que monta um plano e espera o seu ok. Ele usa a chave do DeepSeek, em Ajustes, Fuseco. Sem ela, vai direto à IA principal.</li>
+          <li>Imagem e vídeo: qualquer IA pede à IA de mídia do projeto, escolhida no menu do projeto.</li>
           <li>Limite da conta: um aviso mostra as saídas, como passar para outra IA ou conta com um toque. Nada troca sozinho.</li>
-          <li>Celular: ligue o túnel na barra superior e abra o menu Projetos do super painel.</li>
+          <li>Celular: ligue Usar pelo celular, em Ajustes, e abra o menu Projetos do super painel.</li>
         </ul>
       </div>
     </div>

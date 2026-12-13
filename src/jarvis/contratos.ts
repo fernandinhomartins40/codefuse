@@ -79,6 +79,10 @@ export interface FerramentasPainel {
   /** Pedido ao coordenador do projeto: ele monta o plano e espera o ok do dono. */
   pedirAoCoordenador?(projetoId: string, texto: string): void;
   plano?(projetoId: string): { tarefas: import("../tipos.js").Tarefa[]; resumo: string; aguardando?: boolean };
+  /** O que o projeto é, numa linha (memoria.ts). */
+  sobre?(projetoId: string): string;
+  /** Guarda um fato que o dono mandou lembrar. */
+  lembrar?(projetoId: string, fato: string): void;
   /** Abrir, criar, incluir IA, trocar conta: fluxos prontos, com cartão na tela para o que o dono escolhe. */
   fluxos?: import("./fluxos.js").Fluxos;
 }
@@ -105,6 +109,8 @@ export interface OpcoesCerebro {
   contexto?: () => string;
   /** Cada chamada paga, para o contador do dia. */
   aoChamar?: () => void;
+  /** Tokens de cada resposta do DeepSeek, para a conta do gasto. */
+  aoGastar?: (uso: import("../voz/credito.js").UsoTokens) => void;
   urlBase?: string; // padrão: https://api.deepseek.com
   historicoSalvo?: MensagemSalva[];
   aoSalvarHistorico?: (historico: MensagemSalva[]) => void;

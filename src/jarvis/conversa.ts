@@ -27,6 +27,12 @@ export interface DepsVoz {
   transcrever(audio: Float32Array): Promise<string>;
   /** Transcrição melhor, pela internet, se o dono pôs a chave. Só recebe o que já é conversa com o Fuseco, nunca a espera. undefined: use a local. */
   transcreverMelhor?(audio: Float32Array): Promise<string | undefined>;
+  /** Nomes de projeto escritos certo, na hora, sem IA. */
+  corrigirNomes?(texto: string): string;
+  /** A fala inteira consertada, com a IA barata quando é longa. */
+  corrigir?(texto: string): Promise<string>;
+  /** Projeto aberto neste painel; undefined: nenhum. */
+  projetoNaTela?(id: string | undefined): void;
   /** Cartão que já está na tela quando o painel conecta. */
   cartao?(): Cartao | undefined;
   fecharCartao?(): void;
@@ -118,17 +124,17 @@ export function atenderVoz(d: DepsVoz) {
   }
 
   /** `pronta`: frase fixa falada sem passar pelo cérebro ("Pois não?"). */
-  function responder(texto: string, pronta?: string, acao?: (ev: EventosResposta) => Promise<void>): Promise<void> {
+  function responder(texto: string, pronta?: string, acao?: (ev: EventosResposta) => Promise<void>, falado = false): Promise<void> {
     const id = ++seq;
     ativa = id;
     mudar("pensando");
     // Um turno por vez: o cérebro termina o interrompido antes de começar o próximo.
-    const vez = anterior.then(() => turno(id, texto, pronta, acao));
+    const vez = anterior.then(() => turno(id, texto, pronta, acao, falado));
     anterior = vez.catch(() => {});
     return vez;
   }
 
-  async function turno(id: number, texto: string, pronta?: string, acao?: (ev: EventosResposta) => Promise<void>): Promise<void> {
+  async function turno(id: number, texto: string, pronta?: string, acao?: (ev: EventosResposta) => Promise<void>, falado = false): Promise<void> {
     const viva = () => ativa === id;
     if (!viva()) return;
     let audios = Promise.resolve();
@@ -169,7 +175,13 @@ export function atenderVoz(d: DepsVoz) {
         abrir: (projetoId) => void (viva() && json({ tipo: "abrir", projetoId })),
         cartao: (cartao) => json({ tipo: "cartao", cartao }),
       };
-      await (acao ? acao(eventos) : cerebro.conversar(texto, eventos))
+      let pedido = texto;
+      if (falado && d.corrigir) {
+        pedido = await d.corrigir(texto).catch(() => texto);
+        if (!viva()) return;
+        if (pedido !== texto) json({ tipo: "voce", texto: pedido, corrige: true });
+      }
+      await (acao ? acao(eventos) : cerebro.conversar(pedido, eventos))
         .catch((e: Error) => falar(`O Fuseco falhou: ${e.message}`, true));
     }
     await audios;
@@ -224,7 +236,7 @@ export function atenderVoz(d: DepsVoz) {
     if (!pedido || !ligado) return;
     modo = "conversa";
     clearTimeout(prazo); // rearmado no fim da resposta
-    void responder(pedido);
+    void responder(pedido, undefined, undefined, true);
     calado = { id: ativa, texto: pedido };
   }
 
@@ -251,7 +263,7 @@ export function atenderVoz(d: DepsVoz) {
       console.error(`[jarvis] transcrição: ${(e as Error).message}`);
       json({ tipo: "erro", texto: "Falha na transcrição. Confira se o modelo de voz foi baixado." });
     }
-    if (ligado && texto) decidir(texto, emConversa, t.duranteFala);
+    if (ligado && texto) decidir(d.corrigirNomes?.(texto) ?? texto, emConversa, t.duranteFala);
     else descartar(emConversa);
   }
 
@@ -346,6 +358,9 @@ export function atenderVoz(d: DepsVoz) {
       case "fecharCartao":
         d.fecharCartao?.();
         json({ tipo: "cartao", cartao: null });
+        break;
+      case "projetoNaTela":
+        d.projetoNaTela?.(typeof m.projetoId === "string" ? m.projetoId : undefined);
         break;
       case "parar":
         interromper();

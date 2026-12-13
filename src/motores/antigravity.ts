@@ -181,6 +181,9 @@ export function criarMotorAntigravity(comando: () => ComandoBase = () => ({ exe:
         sessionId = String(nova.sessionId);
       }
       op.eventos.sessao(sessionId);
+      // Modelo e esforço são opções da sessão. Um valor que este agy não conhece não derruba o turno: fica o padrão dele.
+      for (const [configId, value] of [["model", op.modelo], ["thought_level", op.esforco]] as const)
+        if (value) await cliente.pedir("session/set_config_option", { sessionId, configId, value }, 30_000).catch(() => {});
 
       const r = await cliente.pedir("session/prompt", { sessionId, prompt: [{ type: "text", text: op.texto }] });
       soltarTexto();
@@ -225,6 +228,19 @@ export function criarMotorAntigravity(comando: () => ComandoBase = () => ({ exe:
       if (base.exe === "agy" || base.exe === "agy.exe") throw new Error(MSG_SEM_AGY);
       // `agy acp --login`: login interativo com código colado no terminal, depois sai.
       return { exe: base.exe, args: [...base.args, ...argsConta(conta), "--login"], env: ambienteAntigravity() as Record<string, string> };
+    },
+    async modelos(conta) {
+      const base = comando();
+      const cliente = new ClienteAcp({ exe: base.exe, args: [...base.args, ...argsConta(conta)], env: ambienteAntigravity(), cwd: homedir(), aoNotificar() {}, aoPedir: async (m) => { throw metodoInexistente(m); } });
+      try {
+        await cliente.pedir("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "codefuse", version: "1.0.0" } }, 30_000);
+        const nova = await cliente.pedir("session/new", { cwd: homedir(), mcpServers: [] }, 60_000);
+        const opcao = (id: string) => (nova?.configOptions ?? []).find((o: any) => o.id === id);
+        const esforcos = (opcao("thought_level")?.options ?? []).map((o: any) => String(o.value));
+        return (opcao("model")?.options ?? []).map((o: any) => ({ id: String(o.value), nome: String(o.name ?? o.value), esforcos, padrao: o.value === opcao("model").currentValue }));
+      } finally {
+        await cliente.encerrar();
+      }
     },
     pastaPadrao: (id) => join(process.env.USERPROFILE || homedir(), `.antigravity-${id}`),
   };

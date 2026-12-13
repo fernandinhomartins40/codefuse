@@ -36,6 +36,14 @@ const MAX_LOG = 80;
 export const MAX_LINHA = 300; // entradas da linha do tempo guardadas por projeto
 export const MENSAGEM_RETOMADA = "Continue de onde parou.";
 
+/** Modelo, esforço e permissão de cada IA, escolhidos em Ajustes (ias.ts). Lido a cada turno; sem o servidor, pede permissão. */
+type ComoTrabalha = { modelo?: string; esforco?: string; semPedir?: boolean };
+let comoTrabalha: (p: Provedor) => ComoTrabalha = () => ({});
+export function definirComoTrabalha(f: (p: Provedor) => ComoTrabalha): void {
+  comoTrabalha = f;
+}
+export const comoTrabalhaA = (p: Provedor) => comoTrabalha(p);
+
 /**
  * Um agente (Claude, Codex ou Antigravity) de um projeto. Igual para os três: o motor só executa o turno.
  * Eventos:
@@ -308,6 +316,7 @@ export class Sessao extends EventEmitter {
         conta: this.perfil,
         chaveApi,
         sinal: abort.signal,
+        ...comoTrabalha(this.provedor),
         mcp: acessoMcp(this.id),
         eventos: {
           sessao: (id) => {
@@ -396,6 +405,8 @@ export class Sessao extends EventEmitter {
   }
 
   private pedirPermissao(ferramenta: string, resumo: string, podeSempre: boolean, signal: AbortSignal): Promise<RespostaPermissao> {
+    // O dono liberou tudo em Ajustes. O que foi feito continua na linha do tempo, pelos passos da IA.
+    if (comoTrabalha(this.provedor).semPedir) return Promise.resolve({ permitir: !signal.aborted });
     return new Promise((resolver) => {
       const id = randomUUID();
       this.permissoes.set(id, { id, ferramenta, resumo, podeSempre, resolver });

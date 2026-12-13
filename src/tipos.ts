@@ -188,6 +188,42 @@ export interface RespostaVoz {
 
 // ---------- Assistente de voz ----------
 
+/** Modelo que uma IA oferece na conta do dono. */
+export interface ModeloIa {
+  id: string;
+  nome: string;
+  esforcos: string[]; // níveis de raciocínio, do menor para o maior; vazio: não tem
+  padrao?: boolean; // o que ela usa quando nada foi escolhido
+}
+export interface AjusteIa {
+  modelo?: string; // sem ele: o padrão da própria IA
+  esforco?: string;
+}
+/** config/ias.json */
+export interface AjustesIas {
+  semPedir: boolean; // as IAs editam e rodam comandos sem pedir permissão
+  ias: Record<Provedor, AjusteIa>;
+}
+
+/** O que o Fuseco aprendeu de um projeto (data/memoria.json). Cabe em uns 150 tokens. */
+export interface MemoriaProjeto {
+  sobre: string; // o que é, numa linha
+  fatos: string[]; // "[dono] ..." quando foi o dono que mandou lembrar: nunca some sozinho
+  termos: string[]; // nomes próprios, para a fala sair escrita certo
+  visto: number; // até onde da linha do tempo ele já aprendeu
+  em: number; // última vez que aprendeu; 0: ainda não conhece
+}
+
+/** Crédito do DeepSeek, a IA do Fuseco e do coordenador. Valores de gasto em US$. */
+export interface CreditoIa {
+  saldo?: number; // sem ele: sem chave ou ainda não lido
+  moeda?: string; // "USD" ou "CNY"
+  pouco: boolean; // hora de pôr crédito
+  hoje: number;
+  mes: number; // últimos 30 dias
+  chamadasHoje: number;
+}
+
 /** Preferências do assistente em config/voz.json. */
 export interface PreferenciasAssistente {
   voz: Voz;
@@ -209,6 +245,7 @@ export interface EstadoAssistente {
   locutor: import("./voz/locutor.js").EstadoLocutor;
   /** Pedidos à IA paga feitos pela voz hoje (cérebro e roteador). Em espera, zero. */
   chamadasIaHoje: number;
+  credito: CreditoIa;
 }
 
 /** parado = microfone desligado; em_espera = escuta só local esperando a palavra; ouvindo = esperando o pedido. */
@@ -222,7 +259,8 @@ export type MensagemVozPainel =
   | { tipo: "parar" } // parar de falar
   | { tipo: "esquecer" } // nova conversa
   | { tipo: "escolha"; cartao: string; opcoes: string[]; texto?: string } // toque no cartão; texto: o campo, ou a pasta com opcoes ["pasta"]
-  | { tipo: "fecharCartao" };
+  | { tipo: "fecharCartao" }
+  | { tipo: "projetoNaTela"; projetoId?: string }; // "arruma o login" sem dizer o projeto vale para ele
 
 /**
  * Mensagens JSON do servidor no /ws-voz. O áudio de cada frase vai em quadro binário:
@@ -231,7 +269,7 @@ export type MensagemVozPainel =
 export type MensagemVozServidor =
   | { tipo: "estado"; fase: FaseAssistente }
   | { tipo: "interromper" } // pare de tocar já
-  | { tipo: "voce"; texto: string }
+  | { tipo: "voce"; texto: string; corrige?: boolean } // corrige: a mesma fala, já consertada
   | { tipo: "assistente"; id: number; texto: string; audio: boolean; erro?: boolean } // audio false: o painel fala com speechSynthesis
   | { tipo: "abrir"; projetoId: string } // o dono pediu para ver o projeto
   | { tipo: "cartao"; cartao: Cartao | null } // escolha na tela; null: saiu
@@ -260,6 +298,10 @@ export type MensagemVozServidor =
  * POST /api/projetos/:id/midia              { imagem?: Provedor, video?: Provedor } -> ProjetoResumo  IA de mídia do projeto
  * POST /mcp                                 MCP local (gerar_imagem, gerar_video), Authorization: Bearer <chave do agente>
  * GET  /api/projetos/:id/linha              -> { entradas: EntradaLinha[] }  linha do tempo do projeto (404 sem projeto)
+ * GET  /api/projetos/:id/memoria            -> MemoriaProjeto  o que o Fuseco sabe do projeto
+ * POST /api/projetos/:id/memoria            { sobre?, fatos? } -> MemoriaProjeto; { aprender: true } lê a apresentação de novo
+ * GET  /api/ias                             -> AjustesIas   POST: muda semPedir ou o modelo e o esforço de uma IA
+ * GET  /api/ias/:provedor/modelos           -> { modelos: ModeloIa[] }  perguntados à própria IA
  * GET  /api/voz/estado                      -> EstadoModeloVoz
  * POST /api/voz/baixar                      baixa o modelo (~490 MB); progresso no evento WebSocket "voz"
  * POST /api/voz/transcrever?aberto=<id>     corpo application/octet-stream: Float32 16 kHz mono, até 60 s -> RespostaVoz

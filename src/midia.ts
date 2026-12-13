@@ -2,6 +2,7 @@
 // Roda um turno separado no motor da IA de mídia do projeto (padrão: imagem Codex, vídeo Claude), com a conta que o
 // projeto já usa para essa IA. Nunca troca nem escolhe conta. Ideia do Estúdio do Fuse Control: o Codex gera com
 // $imagegen e a imagem cai em <CODEX_HOME>\generated_images\<conversa>; o arquivo novo é o que não estava lá antes.
+import { comoTrabalhaA } from "./sessoes.js";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -182,6 +183,7 @@ export async function gerarMidia(p: PedidoMidia, ctx: ContextoMidia): Promise<st
       conta,
       chaveApi,
       sinal: abort.signal,
+      semPedir: comoTrabalhaA(provedor).semPedir,
       eventos: {
         sessao: (id) => (conversa = id),
         texto: () => {},

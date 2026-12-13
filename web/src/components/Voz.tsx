@@ -78,7 +78,7 @@ export function FaixaVoz({ voz }: { voz: Voz }) {
   );
 }
 
-const IconeMic = () => <Mic size={16} aria-hidden="true" />;
+const IconeMic = () => <Mic size={20} aria-hidden="true" />;
 
 /** Microfone do campo: segurar grava até soltar; clique rápido liga e o próximo clique desliga. */
 export function BotaoMicCampo({ voz }: { voz: Voz }) {
@@ -87,7 +87,7 @@ export function BotaoMicCampo({ voz }: { voz: Voz }) {
   return (
     <button
       type="button"
-      className="iconbtn shrink-0"
+      className={`redondo claro${voz.gravando ? " gravando" : ""}`}
       aria-pressed={voz.gravando}
       aria-label="Falar"
       title="Falar (segure Ctrl Espaço)"

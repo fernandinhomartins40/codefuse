@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { FolderPlus, ListTree, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
-import type { EntradaLinha, PerfilResumo, ProjetoResumo } from "../../../src/tipos";
-import type { Assistente } from "@/lib/assistente";
+import { Gaveta, PassosDaIa, PontoIa } from "@/components/Gaveta";
+import { FolderPlus, ListTree, Mic, MicOff, RotateCcw, Square } from "lucide-react";
+import type { PerfilResumo, ProjetoResumo } from "../../../src/tipos";
+import { useResposta, type Assistente } from "@/lib/assistente";
 import { agenteOcupado, hora, NOME_PROVEDOR } from "@/lib/projetos";
 import { useLinha } from "@/lib/socket";
 import { COR_IA, criarNucleo, type EstadoNucleo } from "@/lib/nucleo";
 import { nivelMicrofone, nivelVoz } from "@/lib/nivel";
-import { responder } from "@/components/ProjetoAberto";
+import { responder } from "@/lib/socket";
 
 const CELULAR = 760; // largura da área; igual ao corte do CSS
 const ROTULO: Record<EstadoNucleo, string> = { espera: "Em espera", ouvindo: "Ouvindo", pensando: "Pensando", falando: "Falando" };
@@ -78,16 +79,6 @@ function useSoltos(celular: boolean) {
   }, [chave]);
   const guardar = (s: Soltos) => localStorage.setItem(chave, JSON.stringify(s));
   return { soltos, setSoltos, guardar };
-}
-
-const VERBO: Record<string, string> = { Read: "Leu", Edit: "Editou", MultiEdit: "Editou", Write: "Escreveu", Bash: "Rodou", PowerShell: "Rodou", shell: "Rodou", Grep: "Procurou", Glob: "Procurou", WebFetch: "Abriu", WebSearch: "Pesquisou", apply_patch: "Alterou arquivos", TodoWrite: "Atualizou a lista de tarefas" };
-/** "Edit C:\...\Inicio.tsx" -> "Editou" + "Inicio.tsx". */
-function passo(e: EntradaLinha): { texto: string; codigo?: string } {
-  const [nome, ...resto] = e.texto.split(" ");
-  const entrada = resto.join(" ").split("\n")[0];
-  const curto = e.arquivo?.split(/[\\/]/).pop() ?? (/[\\/]/.test(entrada) && !/[ *]/.test(entrada) ? entrada.split(/[\\/]/).pop()! : entrada);
-  const verbo = VERBO[nome] ?? (/gerar_(imagem|video)/.test(nome) ? "Gerou mídia" : `Usou ${nome}`);
-  return { texto: verbo, codigo: ["TodoWrite", "apply_patch"].includes(nome) ? undefined : curto || undefined };
 }
 
 export function Central({
@@ -182,17 +173,7 @@ export function Central({
   });
 
   // ---------- Legenda ----------
-  const resposta: string[] = [];
-  for (let i = a.falas.length - 1; i >= 0 && a.falas[i].de === "assistente"; i--) resposta.unshift(a.falas[i].texto);
-  const pergunta = a.falas.at(-1 - resposta.length);
-  const ultima = resposta.join(" ");
-  const [ditaEm, setDitaEm] = useState(0);
-  useEffect(() => {
-    if (!ultima) return;
-    setDitaEm(Date.now());
-    const t = setTimeout(() => setDitaEm(0), 45_000); // depois a legenda volta ao resumo dos projetos
-    return () => clearTimeout(t);
-  }, [ultima, a.fase === "falando"]);
+  const { pergunta, ultima, recente } = useResposta(a);
   const fala =
     estado === "ouvindo"
       ? "Pode falar."
@@ -200,7 +181,7 @@ export function Central({
         ? pergunta
           ? `“${pergunta.texto}”`
           : "Um instante."
-        : ultima && (estado === "falando" || ditaEm)
+        : ultima && (estado === "falando" || recente)
           ? ultima
           : resumoLocal(projetos);
   const palavra = a.estado?.preferencias.palavraAtivacao ?? "Fuseco";
@@ -355,53 +336,28 @@ export function Central({
         </button>
       </form>
 
-      <Gaveta projeto={alvoGaveta} perfis={perfis} onFechar={() => setGaveta(null)} onAbrir={onAbrir} />
+      <GavetaDoProjeto projeto={alvoGaveta} perfis={perfis} onFechar={() => setGaveta(null)} onAbrir={onAbrir} />
     </main>
   );
 }
 
 /** Passos de cada IA do projeto tocado, da linha do tempo. O detalhe só existe aqui, quando o dono abre. */
-function Gaveta({ projeto, perfis, onFechar, onAbrir }: { projeto?: ProjetoResumo; perfis: PerfilResumo[]; onFechar: () => void; onAbrir: (id: string) => void }) {
-  const ultimo = useRef<ProjetoResumo | undefined>(undefined); // o conteúdo fica enquanto a gaveta desliza para fora
-  if (projeto) ultimo.current = projeto;
-  const p = projeto ?? ultimo.current;
-  const fechar = useRef<HTMLButtonElement>(null);
-  const volta = useRef<Element | null>(null);
-  useEffect(() => {
-    if (!projeto) return;
-    volta.current = document.activeElement;
-    fechar.current?.focus();
-    const tecla = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopImmediatePropagation(); // Esc fecha a gaveta antes de negar um pedido
-      onFechar();
-    };
-    window.addEventListener("keydown", tecla, true);
-    return () => {
-      window.removeEventListener("keydown", tecla, true);
-      (volta.current as HTMLElement | null)?.focus?.();
-    };
-  }, [projeto?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+function GavetaDoProjeto({ projeto, perfis, onFechar, onAbrir }: { projeto?: ProjetoResumo; perfis: PerfilResumo[]; onFechar: () => void; onAbrir: (id: string) => void }) {
   return (
-    <>
-      <div className="veu" data-aberta={!!projeto} onClick={onFechar} aria-hidden="true" />
-      <aside className="gaveta" data-aberta={!!projeto} aria-hidden={!projeto} aria-label={p ? `Passos das IAs em ${p.nome}` : undefined}>
-        {p && (
-          <>
-            <div className="cabeca">
-              <h2>{p.nome}</h2>
-              <button type="button" className="botao" onClick={() => onAbrir(p.id)}>
-                Abrir
-              </button>
-              <button type="button" className="redondo" ref={fechar} aria-label="Fechar" onClick={onFechar}>
-                <X size={18} aria-hidden="true" />
-              </button>
-            </div>
-            <Passos key={p.id} projeto={p} perfis={perfis} />
-          </>
-        )}
-      </aside>
-    </>
+    <Gaveta
+      aberta={projeto?.id}
+      titulo={projeto?.nome ?? ""}
+      onFechar={onFechar}
+      acao={
+        projeto && (
+          <button type="button" className="botao" onClick={() => onAbrir(projeto.id)}>
+            Abrir
+          </button>
+        )
+      }
+    >
+      {projeto && <Passos projeto={projeto} perfis={perfis} />}
+    </Gaveta>
   );
 }
 
@@ -412,35 +368,14 @@ function Passos({ projeto: p, perfis }: { projeto: ProjetoResumo; perfis: Perfil
       {p.agentes.map((a) => {
         const conta = perfis.find((x) => x.id === a.perfil);
         const uso = conta?.usoPercentual;
-        const feitos = linha
-          .filter((e) => e.agente === a.provedor && (e.detalhe || (e.tipo === "claude" && e.texto.trim())))
-          .slice(-9)
-          .map((e) => (e.detalhe ? passo(e) : { texto: e.texto.split("\n")[0].slice(0, 160) }));
-        const pedido = a.permissoes[0];
-        const agora = pedido
-          ? { texto: "Esperando você para rodar", codigo: pedido.resumo.split("\n")[0] }
-          : a.status === "trabalhando"
-            ? { texto: a.atividade || "Trabalhando", codigo: undefined }
-            : undefined;
         return (
           <section key={a.provedor} className="faixa" aria-label={NOME_PROVEDOR[a.provedor]}>
             <header>
-              <span className="ponto" style={{ background: `rgb(${COR_IA[a.provedor]})`, boxShadow: `0 0 8px rgb(${COR_IA[a.provedor]})` }} aria-hidden="true" />
+              <PontoIa ia={a.provedor} />
               <b>{NOME_PROVEDOR[a.provedor]}</b>
               <span>{[conta?.nome, uso === undefined ? "" : `${Math.round(uso)}% usado`].filter(Boolean).join(", ")}</span>
             </header>
-            {feitos.map((f, i) => (
-              <div key={i} className="passo">
-                {f.texto} {"codigo" in f && f.codigo && <code>{f.codigo}</code>}
-              </div>
-            ))}
-            {agora ? (
-              <div className="passo agora">
-                {agora.texto} {agora.codigo && <code>{agora.codigo}</code>}
-              </div>
-            ) : (
-              <div className="passo">{feitos.length ? "Sem tarefa agora" : "Nenhum passo ainda"}</div>
-            )}
+            <PassosDaIa agente={a} linha={linha} />
           </section>
         );
       })}

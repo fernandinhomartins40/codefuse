@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { EntradaLinha, EstadoCompleto, EventoWs } from "../../../src/tipos";
+import type { EntradaLinha, EstadoCompleto, EventoWs, Provedor } from "../../../src/tipos";
 
 type Atencao = Extract<EventoWs, { tipo: "atencao" }>;
 type Voz = Extract<EventoWs, { tipo: "voz" }>;
@@ -156,4 +156,9 @@ export async function post(rota: string, corpo?: unknown): Promise<boolean> {
   const r = await api("POST", rota, corpo ?? {});
   if (!r.ok) ouvinteErro(r.erro);
   return r.ok;
+}
+
+/** Responde a um pedido de permissão de uma IA do projeto. */
+export function responder(projetoId: string, provedor: Provedor, pid: string, permitir: boolean, sempre = false) {
+  return post(`/projetos/${projetoId}/agentes/${provedor}/permissao/${pid}`, { permitir, sempre });
 }

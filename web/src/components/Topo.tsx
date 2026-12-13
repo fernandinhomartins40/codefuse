@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from "react";
-import { Ellipsis, Search, SlidersHorizontal, SunMoon, Volume2, VolumeX } from "lucide-react";
-import { IndicadorPonte } from "@/components/Ponte";
+import { Ellipsis, Search, SlidersHorizontal, Volume2, VolumeX } from "lucide-react";
+import { Credito } from "@/components/Credito";
+import type { CreditoIa } from "../../../src/tipos";
 
 export type Aba = "central" | "projetos" | "contas";
 const ABAS: [Aba, string][] = [
   ["central", "Central"],
   ["projetos", "Projetos"],
-  ["contas", "Contas"],
+  ["contas", "Ajustes"],
 ];
 
 /** Navegação em vidro: abas, conexão com as chamadas de IA do dia e o menu com o resto. */
@@ -14,12 +15,11 @@ export function Topo(p: {
   aba: Aba;
   onAba: (a: Aba) => void;
   conectado: boolean;
-  iaHoje: number;
+  credito?: CreditoIa; // saldo e gasto do DeepSeek
+  onAtualizarCredito: () => void;
   semLogin: number; // contas sem login: selo na aba Contas
   voz: boolean;
   onVoz: () => void;
-  temaClaro: boolean;
-  onTema: () => void;
   onBusca: () => void;
   onFuseco: () => void; // preferências do Fuseco (voz, chaves, palavra)
   escuta?: ReactNode; // microfone sempre à vista (privacidade); na Central quem mostra é a barra de comando
@@ -40,10 +40,7 @@ export function Topo(p: {
         ))}
       </nav>
       {p.escuta && <div className="escuta">{p.escuta}</div>}
-      <div className="gasto vidro" role="status" title="Chamadas de IA paga do Fuseco e do coordenador hoje. Comandos conhecidos não gastam nada.">
-        <span className={`ponto${p.conectado ? "" : " fora"}`} aria-hidden="true" />
-        <span className="so-pc">{p.conectado ? "Painel conectado ·" : "Sem conexão ·"}</span> IA hoje <b>{p.iaHoje}</b>
-      </div>
+      <Credito credito={p.credito} conectado={p.conectado} onAtualizar={p.onAtualizarCredito} />
       <button type="button" className="redondo menor vidro" aria-label="Mais opções" aria-expanded={menu} onClick={() => setMenu(!menu)}>
         <Ellipsis size={18} aria-hidden="true" />
       </button>
@@ -70,17 +67,11 @@ export function Topo(p: {
             <Search size={16} aria-hidden="true" /> Buscar projeto <span className="kbd ml-auto max-md:hidden">Ctrl K</span>
           </button>
           <button type="button" onClick={p.onFuseco}>
-            <SlidersHorizontal size={16} aria-hidden="true" /> Preferências do Fuseco
+            <SlidersHorizontal size={16} aria-hidden="true" /> Ajustes do Fuseco
           </button>
           <button type="button" aria-pressed={p.voz} onClick={p.onVoz}>
             {p.voz ? <Volume2 size={16} aria-hidden="true" /> : <VolumeX size={16} aria-hidden="true" />} {p.voz ? "Desligar avisos falados" : "Ligar avisos falados"}
           </button>
-          <button type="button" aria-pressed={p.temaClaro} onClick={p.onTema}>
-            <SunMoon size={16} aria-hidden="true" /> {p.temaClaro ? "Usar tema escuro" : "Usar tema claro"}
-          </button>
-          <div className="linha-menu">
-            <IndicadorPonte />
-          </div>
         </div>
       )}
     </header>

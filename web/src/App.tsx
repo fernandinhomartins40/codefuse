@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ListaProjetos } from "@/components/ListaProjetos";
-import { ProjetoAberto, responder } from "@/components/ProjetoAberto";
+import { ProjetoAberto } from "@/components/ProjetoAberto";
 import { CommandDialog, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
-import { aoErro, post, useEstado } from "@/lib/socket";
+import { aoErro, post, responder, useEstado } from "@/lib/socket";
 import { falar, notificar, pedirNotificacaoNoPrimeiroClique, textoFalado } from "@/lib/avisos";
 import { agenteAberto, agenteOcupado, ordenar, primeiroPedido, rotaAgente } from "@/lib/projetos";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,8 @@ import { useFilaAtencao, useResumoAoVoltar } from "@/lib/atencao";
 import { useAssistente } from "@/lib/assistente";
 import { pararAudio } from "@/lib/reprodutor";
 import { BotaoConversa, CampoAssistente, IndicadorEscuta, PainelAssistente, pendencias } from "@/components/Assistente";
-import { BoasVindas, Contas, FormProjeto, useLogin } from "@/components/Gestao";
+import { BoasVindas, useLogin } from "@/components/Gestao";
+import { Ajustes, SECOES, type Secao } from "@/components/Ajustes";
 import { Central } from "@/components/Central";
 import { CartaoFuseco } from "@/components/CartaoFuseco";
 import { Fundo } from "@/components/Fundo";
@@ -21,39 +22,24 @@ import { iniciarVidro } from "@/lib/vidro";
 import { X } from "lucide-react";
 import type { Provedor } from "../../src/tipos";
 
-// Celular: lista e projeto são duas telas; o projeto aberto fica no hash para o Voltar do navegador funcionar.
+// O projeto aberto fica no hash, para o Voltar do navegador funcionar.
 const projetoDoHash = () => decodeURIComponent(location.hash.match(/^#projeto-(.+)/)?.[1] ?? "") || undefined;
 // Central é a primeira tela; Projetos e Contas ficam no hash, como o projeto aberto.
-const abaDoHash = (): Aba => (projetoDoHash() || location.hash === "#projetos" ? "projetos" : location.hash === "#contas" ? "contas" : "central");
-const CELULAR = "(max-width: 767px)";
-function useCelular() {
-  const [celular, setCelular] = useState(() => matchMedia(CELULAR).matches);
-  useEffect(() => {
-    const m = matchMedia(CELULAR);
-    const f = () => setCelular(m.matches);
-    m.addEventListener("change", f);
-    return () => m.removeEventListener("change", f);
-  }, []);
-  return celular;
-}
-
+const secaoDoHash = () => SECOES.find(([id]) => location.hash === `#${id}`)?.[0]; // partes de Ajustes
+const abaDoHash = (): Aba => (projetoDoHash() || location.hash === "#projetos" ? "projetos" : secaoDoHash() ? "contas" : "central");
 const campoDeTexto = (el: Element | null) =>
   el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el as HTMLElement | null)?.isContentEditable;
 
 export default function App() {
   const [voz, setVoz] = useState(() => localStorage.getItem("voz") !== "off");
-  const [temaClaro, setTemaClaro] = useState(() => localStorage.getItem("tema") === "light");
   const [selecionado, setSelecionado] = useState(projetoDoHash);
   const [abas, setAbas] = useState<Record<string, Provedor>>({}); // aba aberta por projeto
   const [busca, setBusca] = useState(false);
   const [aba, setAba] = useState<Aba>(abaDoHash);
-  // Gestão na coluna direita de Projetos: novo projeto ou edição de um projeto.
-  const [tela, setTela] = useState<null | { projeto?: string }>(null);
-  const [painelFuseco, setPainelFuseco] = useState(false); // preferências do Fuseco abertas na Central
+  const [secao, setSecao] = useState<Secao>(() => secaoDoHash() ?? "contas");
   const [erro, setErro] = useState<string | null>(null);
   const [agora, setAgora] = useState(Date.now());
   const carregou = useRef(false);
-  const celular = useCelular();
 
   // RF-18: o microfone do campo e Ctrl Espaço gravam; o botão do topo só liga e desliga os avisos falados.
   const proximoRef = useRef(() => {});
@@ -111,23 +97,31 @@ export default function App() {
   }, [pararDeFalar]);
   if (estado) carregou.current = true;
 
-  const faixaAberta = assistente.aberto || assistente.conversa || (assistente.fase !== "parado" && assistente.fase !== "em_espera");
   const projetos = useMemo(() => ordenar(estado?.projetos ?? []), [estado]);
-  const aberto = projetos.find((p) => p.id === selecionado) ?? projetos[0];
+  const aberto = projetos.find((p) => p.id === selecionado);
+  // Voltar à lista fecha o projeto, mas ele continua sendo o que está em uso (amarelo na Central).
+  const ultimoAberto = useRef<string>(undefined);
+  if (selecionado) ultimoAberto.current = selecionado;
+  const emUso = projetos.find((p) => p.id === ultimoAberto.current) ?? projetos[0];
   const login = useLogin(estado?.perfis ?? [], recarregar);
   const boasVindas = !!estado && !selecionado && (projetos.length === 0 || !estado.perfis.some((p) => p.logado !== false)); // login desconhecido não é sem login
   useEffect(() => iniciarVidro(), []);
+  const { projetoNaTela } = assistente;
+  const naTela = aba === "projetos" ? aberto?.id : undefined;
+  useEffect(() => projetoNaTela(naTela), [projetoNaTela, naTela]);
   const irPara = (a: Aba) => {
     setAba(a);
-    setTela(null);
-    const hash = a === "central" ? location.pathname + location.search : a === "projetos" && selecionado && !celular ? `#projeto-${encodeURIComponent(selecionado)}` : `#${a}`;
+    if (a === "contas") setSecao("contas");
+    const hash = a === "central" ? location.pathname + location.search : `#${a}`;
     if (a !== abaDoHash()) history.pushState(null, "", hash);
-    if (a === "projetos" && celular) setSelecionado(undefined);
+    if (a === "projetos") setSelecionado(undefined); // a aba é a lista; o projeto abre por cima dela
   };
   abrirRef.current = (id) => abrir(id);
-  const novoProjeto = () => {
-    irPara("projetos");
-    if (projetos.length || !boasVindas) setTela({});
+  const novoProjeto = () => assistente.enviarTexto("cria um projeto novo"); // o cartão do Fuseco pergunta o nome ou a pasta
+  const irParaSecao = (s: Secao) => {
+    setSecao(s);
+    setAba("contas");
+    if (secaoDoHash() !== s) history.pushState(null, "", `#${s}`);
   };
   const abrir = (id?: string) => {
     // Quem chega por um pedido cai na aba do pedido.
@@ -135,7 +129,6 @@ export default function App() {
     const pede = p?.agentes.find((a) => a.permissoes.length);
     if (p && pede) setAbas((x) => ({ ...x, [p.id]: pede.provedor }));
     setSelecionado(id);
-    setTela(null);
     setAba("projetos");
     if (id !== projetoDoHash() || abaDoHash() !== "projetos") history.pushState(null, "", id ? `#projeto-${encodeURIComponent(id)}` : "#projetos");
   };
@@ -143,16 +136,16 @@ export default function App() {
     const f = () => {
       if (abaDoHash() === "projetos") setSelecionado(projetoDoHash()); // a Central e Contas não perdem o projeto aberto
       setAba(abaDoHash());
-      setTela(null);
+      setSecao(secaoDoHash() ?? "contas");
     };
     window.addEventListener("popstate", f);
     return () => window.removeEventListener("popstate", f);
   }, []);
-  // No celular a lista é uma tela só; Contas, formulários e boas-vindas sem projeto ficam na outra.
-  const naLista = celular && !selecionado && tela === null && !(boasVindas && projetos.length === 0);
+  // A lista é uma tela só; formulários e boas-vindas sem projeto ficam na outra.
+  const naLista = !aberto && !(boasVindas && projetos.length === 0);
   const entrar = (perfilId: string) => {
     void login.entrar(perfilId);
-    if (!boasVindas) irPara("contas"); // a espera do login aparece em Contas
+    if (!boasVindas) irParaSecao("contas"); // a espera do login aparece em Contas
   };
   const fila = useFilaAtencao(projetos, voz);
   proximoRef.current = fila.proximo;
@@ -162,12 +155,6 @@ export default function App() {
     localStorage.setItem("voz", voz ? "on" : "off");
     if (!voz) pararAudio();
   }, [voz]);
-
-  useEffect(() => {
-    localStorage.setItem("tema", temaClaro ? "light" : "dark");
-    if (temaClaro) document.documentElement.dataset.theme = "light";
-    else delete document.documentElement.dataset.theme;
-  }, [temaClaro]);
 
   useEffect(() => {
     pedirNotificacaoNoPrimeiroClique();
@@ -186,7 +173,7 @@ export default function App() {
   // Enter e Esc respondem só ao pedido que está na tela: na Central é o da pílula (o primeiro); em Contas, nenhum.
   const emTela = aba === "projetos" ? aberto : aba === "central" ? projetos.find((p) => p.permissoes.length) : undefined;
   const abasEmTela = aba === "projetos" ? abas : {};
-  const podeResponder = aba !== "contas" && !painelFuseco;
+  const podeResponder = aba !== "contas";
   const teclado = { projetos, aberto: emTela, busca, abas: abasEmTela, abrir, podeResponder, podeParar: aba === "projetos" };
   const atual = useRef(teclado);
   atual.current = teclado;
@@ -242,6 +229,25 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // O que falta para a voz funcionar: a mesma janela na Central e no projeto.
+  const falta = (assistente.aberto && pendencias(assistente, gravador.modelo).alguma) || !!assistente.erro;
+  const pendencia = falta ? (
+    <>
+      <button
+        type="button"
+        className="redondo menor fechar-pendencia"
+        aria-label="Fechar"
+        onClick={() => {
+          assistente.setAberto(false);
+          assistente.limparErro();
+        }}
+      >
+        <X size={16} aria-hidden="true" />
+      </button>
+      <PainelAssistente a={assistente} transcricao={gravador.modelo} baixarTranscricao={gravador.baixar} onAjustes={() => irParaSecao("fuseco")} />
+    </>
+  ) : undefined;
+
   return (
     <div className="casca">
       <Fundo />
@@ -249,18 +255,13 @@ export default function App() {
         aba={aba}
         onAba={irPara}
         conectado={conectado}
-        iaHoje={assistente.estado?.chamadasIaHoje ?? 0}
+        credito={assistente.estado?.credito}
+        onAtualizarCredito={assistente.lerCredito}
         semLogin={(estado?.perfis ?? []).filter((p) => p.logado === false).length}
         voz={voz}
         onVoz={() => setVoz(!voz)}
-        temaClaro={temaClaro}
-        onTema={() => setTemaClaro(!temaClaro)}
         onBusca={() => setBusca(true)}
-        onFuseco={() => {
-          if (aba !== "central") irPara("central");
-          setPainelFuseco(true);
-          assistente.setAberto(true);
-        }}
+        onFuseco={() => irParaSecao("fuseco")}
         escuta={
           aba !== "central" && (
             <>
@@ -298,8 +299,11 @@ export default function App() {
           perfis={estado?.perfis ?? []}
           assistente={assistente}
           conectado={conectado || !carregou.current}
-          escolhido={aberto?.id}
-          onEscolher={setSelecionado}
+          escolhido={emUso?.id}
+          onEscolher={(id) => {
+            ultimoAberto.current = id;
+            setAgora(Date.now()); // redesenha com o novo em amarelo
+          }}
           onMic={() => (assistente.fase === "ouvindo" ? alternarEscuta.current() : void assistente.ativarConversa(transcricaoPronta))}
           onAbrir={abrir}
           onNovo={novoProjeto}
@@ -313,119 +317,70 @@ export default function App() {
           onProjetos={() => irPara("projetos")}
           pendencia={
             <>
-              {(painelFuseco || ((assistente.aberto || !!assistente.erro) && pendencias(assistente, gravador.modelo).alguma)) && (
-                <div>
-                  <div className="cabeca-prefs">
-                    <h2>Preferências do Fuseco</h2>
-                    <button
-                      type="button"
-                      className="redondo menor"
-                      aria-label="Fechar preferências do Fuseco"
-                      onClick={() => {
-                        setPainelFuseco(false);
-                        assistente.setAberto(false);
-                        assistente.limparErro();
-                      }}
-                    >
-                      <X size={16} aria-hidden="true" />
-                    </button>
-                  </div>
-                  <PainelAssistente a={assistente} transcricao={gravador.modelo} baixarTranscricao={gravador.baixar} cheio comPrefs={painelFuseco} />
-                </div>
-              )}
+              {pendencia}
               <FaixaVoz voz={gravador} />
             </>
           }
         />
       ) : aba === "contas" && estado ? (
-        <div className="janela">
-          <Contas perfis={estado.perfis} projetos={projetos} login={login} recarregar={recarregar} />
-        </div>
+        <Ajustes
+          secao={secao}
+          onSecao={irParaSecao}
+          perfis={estado.perfis}
+          projetos={projetos}
+          login={login}
+          recarregar={recarregar}
+          assistente={assistente}
+          transcricao={gravador.modelo}
+          baixarTranscricao={gravador.baixar}
+          avisos={voz}
+          onAvisos={() => setVoz(!voz)}
+        />
+      ) : aberto ? (
+        <ProjetoAberto
+          key={aberto.id}
+          projeto={aberto}
+          projetos={projetos}
+          agente={agenteAberto(aberto, abas[aberto.id])}
+          perfis={estado?.perfis ?? []}
+          assistente={assistente}
+          gravando={gravador.fase === "ouvindo"}
+          faixaVoz={<FaixaVoz voz={gravador} />}
+          pendencia={pendencia}
+          botaoMic={<BotaoMicCampo voz={gravador} />}
+          onAba={(provedor) => setAbas((x) => ({ ...x, [aberto.id]: provedor }))}
+          onAbrir={abrir}
+          onContas={() => irPara("contas")}
+          onVoltar={() => irPara("projetos")}
+          onRemovido={async () => {
+            await recarregar();
+            irPara("projetos");
+          }}
+          onEntrar={entrar}
+        />
+      ) : naLista && projetos.length > 0 ? (
+        <ListaProjetos projetos={projetos} agora={agora} onAbrir={abrir} onNovo={novoProjeto} fila={{ posicao: fila.posicao, total: fila.total, onProximo: fila.proximo }} />
       ) : (
-      <div className="janela md:!flex-row">
-        {(!celular || naLista) && (
-          <ListaProjetos
-            projetos={projetos}
-            selecionado={celular ? undefined : aberto?.id}
-            agora={agora}
-            onAbrir={abrir}
-            onNovo={() => setTela({})}
-            fila={{ posicao: fila.posicao, total: fila.total, onProximo: fila.proximo }}
-          />
-        )}
-        {naLista ? (
-          <>
-            <PainelAssistente a={assistente} transcricao={gravador.modelo} baixarTranscricao={gravador.baixar} />
-            <FaixaVoz voz={gravador} />
-          </>
-        ) : tela && estado ? (
-          <FormProjeto
-            key={tela.projeto ?? "novo"}
-            projeto={projetos.find((p) => p.id === tela.projeto)}
-            perfis={estado.perfis}
-            onPronto={async (id) => {
-              await recarregar();
-              abrir(id);
-            }}
-            onCancelar={() => setTela(null)}
-            onContas={() => irPara("contas")}
-            login={login}
-          />
-        ) : boasVindas && estado ? (
-          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <BoasVindas
-              perfis={estado.perfis}
-              temProjeto={projetos.length > 0}
-              vozPronta={!pendencias(assistente, gravador.modelo).alguma}
-              login={login}
-              onNovoProjeto={() => setTela({})}
-              onContas={() => irPara("contas")}
-              onVoz={() => assistente.setAberto(true)}
-            />
-            <PainelAssistente a={assistente} transcricao={gravador.modelo} baixarTranscricao={gravador.baixar} />
-            <FaixaVoz voz={gravador} />
-            <CampoAssistente onEnviar={assistente.enviarTexto} botaoMic={<BotaoMicCampo voz={gravador} />} outraAcao />
-          </main>
-        ) : aberto ? (
-          <ProjetoAberto
-            key={aberto.id} // trocar de cartão na Equipe não remonta: a conversa e o texto digitado ficam
-            projeto={aberto}
-            agente={agenteAberto(aberto, abas[aberto.id])}
-            onAba={(provedor) => setAbas((x) => ({ ...x, [aberto.id]: provedor }))}
-            onContas={() => irPara("contas")}
-            onVoltar={() => abrir(undefined)}
-            perfis={estado?.perfis ?? []}
-            faixaVoz={
-              <>
-                <PainelAssistente a={assistente} transcricao={gravador.modelo} baixarTranscricao={gravador.baixar} />
-                <FaixaVoz voz={gravador} />
-              </>
-            }
-            botaoMic={<BotaoMicCampo voz={gravador} />}
-            paraAssistente={assistente.enviarTexto}
-            acaoNaFaixa={faixaAberta && pendencias(assistente, gravador.modelo).alguma}
-            onEditar={() => setTela({ projeto: aberto.id })}
-            onRemovido={async () => {
-              await recarregar();
-              abrir(undefined);
-            }}
-            onEntrar={entrar}
-          />
-        ) : estado ? (
-          // Sem projeto, a coluna direita é do assistente: conversa e modo conversa não dependem de projeto.
-          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <PainelAssistente a={assistente} transcricao={gravador.modelo} baixarTranscricao={gravador.baixar} cheio />
-            <FaixaVoz voz={gravador} />
-            <CampoAssistente
-              onEnviar={assistente.enviarTexto}
-              botaoMic={<BotaoMicCampo voz={gravador} />}
-              outraAcao={pendencias(assistente, gravador.modelo).alguma}
-            />
-          </main>
-        ) : (
-          <main className="flex flex-1 items-center justify-center text-[13px] text-fg-3">Carregando projetos.</main>
-        )}
-      </div>
+        <div className="janela">
+          {estado ? (
+            <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <BoasVindas
+                perfis={estado.perfis}
+                temProjeto={projetos.length > 0}
+                vozPronta={!pendencias(assistente, gravador.modelo).alguma}
+                login={login}
+                onNovoProjeto={novoProjeto}
+                onContas={() => irPara("contas")}
+                onVoz={() => assistente.setAberto(true)}
+              />
+              {pendencia}
+              <FaixaVoz voz={gravador} />
+              <CampoAssistente onEnviar={assistente.enviarTexto} botaoMic={<BotaoMicCampo voz={gravador} />} outraAcao />
+            </main>
+          ) : (
+            <main className="flex flex-1 items-center justify-center text-[13px] text-fg-3">Carregando projetos.</main>
+          )}
+        </div>
       )}
 
       {assistente.cartao && <CartaoFuseco key={assistente.cartao.id} cartao={assistente.cartao} onEscolher={assistente.escolher} onFechar={assistente.fecharCartao} />}

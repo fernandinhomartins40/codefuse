@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Mic, Square } from "lucide-react";
 import type { EstadoAssistente } from "../../../src/tipos";
-import { Button } from "@/components/ui/button";
+import { Ajuste, Chaveta } from "@/components/Ajuste";
 import { iniciarGravacao } from "@/lib/gravador";
 
 const FRASES = [
@@ -63,60 +63,58 @@ export function MinhaVoz({ locutor }: { locutor: EstadoAssistente["locutor"] }) 
     fetch("api/voz/locutor", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
 
   return (
-    <div className="flex basis-full flex-wrap items-center gap-x-4 gap-y-2">
-      <span className="font-medium">Minha voz</span>
-      {passo === null ? (
-        <>
-          <Button onClick={comecar}>{locutor.ensinado ? "Ensinar de novo" : "Ensinar minha voz"}</Button>
-          {locutor.ensinado && (
-            <>
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={locutor.ativo} onChange={(ev) => void ajustar({ ativo: ev.target.checked })} />
-                Atender só a minha voz
-              </label>
-              <label className="flex items-center gap-2">
+    <Ajuste
+      titulo="Atender só a minha voz"
+      texto={`${locutor.ensinado ? "Ele ignora a TV e outras pessoas." : "Grave três frases para ele ignorar a TV e outras pessoas."} Só um resumo da voz fica guardado, neste computador.`}
+      embaixo={
+        (passo !== null || locutor.ensinado || erro) && (
+          <>
+            {passo !== null && (
+              <div className="ensinar">
+                <span>
+                  Frase {passo + 1} de {FRASES.length}. Leia em voz alta:
+                </span>
+                <p>“{FRASES[passo]}”</p>
+                <div className="flex gap-2">
+                  <button type="button" className="botao claro" onClick={() => void (gravando ? concluir() : gravar())}>
+                    {gravando ? <Square size={14} aria-hidden="true" /> : <Mic size={14} aria-hidden="true" />} {gravando ? "Terminei" : "Gravar"}
+                  </button>
+                  <button type="button" className="botao" onClick={() => setPasso(null)} disabled={gravando}>
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            )}
+            {locutor.ensinado && passo === null && (
+              <div className="flex flex-wrap items-center gap-3 text-[13.5px] text-fg-2">
                 Rigor
-                <input
-                  type="range"
-                  min={0.3}
-                  max={0.8}
-                  step={0.05}
-                  value={locutor.limiar}
-                  onChange={(ev) => void ajustar({ limiar: Number(ev.target.value) })}
-                />
-                <span className="w-8 font-mono text-xs">{locutor.limiar.toFixed(2)}</span>
-              </label>
-              <button type="button" className="border-0 bg-transparent text-xs underline" onClick={() => void fetch("api/voz/locutor", { method: "DELETE" })}>
-                Esquecer
-              </button>
-            </>
-          )}
-        </>
+                <input type="range" className="deslize" aria-label="Rigor" min={0.3} max={0.8} step={0.05} value={locutor.limiar} onChange={(ev) => void ajustar({ limiar: Number(ev.target.value) })} />
+                <button type="button" className="botao" onClick={comecar}>
+                  Ensinar de novo
+                </button>
+                <button type="button" className="botao" onClick={() => void fetch("api/voz/locutor", { method: "DELETE" })}>
+                  Esquecer
+                </button>
+              </div>
+            )}
+            {erro && (
+              <p role="alert" className="m-0 text-err">
+                {erro}
+              </p>
+            )}
+          </>
+        )
+      }
+    >
+      {locutor.ensinado ? (
+        <Chaveta ligada={locutor.ativo} nome="Atender só a minha voz" onMudar={(ativo) => void ajustar({ ativo })} />
       ) : (
-        <>
-          <span className="flex-1">
-            Frase {passo + 1} de {FRASES.length}: "{FRASES[passo]}"
-          </span>
-          {gravando ? (
-            <Button variant="solido" onClick={() => void concluir()}>
-              <Square size={14} aria-hidden="true" /> Parar
-            </Button>
-          ) : (
-            <Button variant="solido" onClick={() => void gravar()}>
-              <Mic size={14} aria-hidden="true" /> Gravar
-            </Button>
-          )}
-          <Button onClick={() => setPasso(null)} disabled={gravando}>
-            Cancelar
-          </Button>
-        </>
+        passo === null && (
+          <button type="button" className="botao" onClick={comecar}>
+            Ensinar
+          </button>
+        )
       )}
-      {!locutor.ensinado && passo === null && <span className="dica text-xs">Grave 3 frases para ignorar a TV e outras pessoas. Só um resumo da voz fica salvo no PC.</span>}
-      {erro && (
-        <p role="alert" className="m-0 basis-full text-err">
-          {erro}
-        </p>
-      )}
-    </div>
+    </Ajuste>
   );
 }

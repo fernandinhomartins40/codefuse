@@ -13,7 +13,11 @@ export interface DadosNucleo {
   r: number;
   /** Projetos em órbita; no celular, só os que o dono arrastou. ias: as do projeto; ativas: as que trabalham agora. */
   linhas: { x: number; y: number; ias: Provedor[]; ativas: Provedor[] }[];
+  suave?: boolean; // desliza até o lugar novo em vez de pular (abrir o projeto, começar a conversa)
+  tom?: Provedor; // em espera, a cor da IA que trabalha
 }
+/** Onde tudo está neste quadro: quem desenha os cartões por cima segue o mesmo movimento. */
+export type Lugar = Pick<DadosNucleo, "cx" | "cy" | "r"> & { pontos: { x: number; y: number }[] };
 
 const COR: Record<EstadoNucleo, [number, number, number]> = { espera: [240, 244, 255], ouvindo: [255, 77, 77], pensando: [169, 139, 255], falando: [62, 224, 143] };
 export const COR_IA: Record<Provedor, string> = { claude: "232,134,95", codex: "47,211,160", antigravity: "125,179,255" };
@@ -27,7 +31,7 @@ const PARTICULAS = Array.from({ length: N }, (_, i) => {
   return { x: Math.cos(a) * r, y, z: Math.sin(a) * r, s: Math.random() * 6.28, k: 0.6 + Math.random() * 0.8 };
 });
 
-export function criarNucleo(canvas: HTMLCanvasElement, nivel: (estado: EstadoNucleo, t: number) => number) {
+export function criarNucleo(canvas: HTMLCanvasElement, nivel: (estado: EstadoNucleo, t: number) => number, aoMover?: (l: Lugar) => void) {
   const cx = canvas.getContext("2d")!;
   const parado = matchMedia("(prefers-reduced-motion: reduce)");
   let d: DadosNucleo = { estado: "espera", cx: 0, cy: 0, r: 0, linhas: [] };
@@ -38,6 +42,24 @@ export function criarNucleo(canvas: HTMLCanvasElement, nivel: (estado: EstadoNuc
   let W = 0;
   let H = 0;
   let dpr = 1;
+  let lugar: Lugar | undefined;
+  let antes = 0;
+
+  /** Um passo na direção do lugar pedido, igual em qualquer taxa de quadros. */
+  function andar(ms: number): Lugar {
+    const passo = d.suave && lugar && !parado.matches ? 1 - Math.exp(-Math.min(0.05, (ms - antes) / 1000) * 6) : 1;
+    antes = ms;
+    const ir = (de: number, ate: number) => (Math.abs(ate - de) < 0.3 ? ate : de + (ate - de) * passo);
+    const l = lugar ?? { cx: d.cx, cy: d.cy, r: d.suave ? d.r * 0.35 : d.r, pontos: [] }; // entra crescendo
+    lugar = {
+      cx: ir(l.cx, d.cx),
+      cy: ir(l.cy, d.cy),
+      r: ir(l.r, d.r),
+      pontos: d.linhas.map((p, i) => ({ x: ir(l.pontos[i]?.x ?? (d.suave ? d.cx : p.x), p.x), y: ir(l.pontos[i]?.y ?? (d.suave ? d.cy : p.y), p.y) })),
+    };
+    aoMover?.(lugar);
+    return lugar;
+  }
 
   function tamanho() {
     dpr = Math.min(2, devicePixelRatio || 1);
@@ -50,21 +72,24 @@ export function criarNucleo(canvas: HTMLCanvasElement, nivel: (estado: EstadoNuc
 
   function desenhar(ms: number) {
     const t = ms / 1000;
-    const { estado: s, cx: CX, cy: CY, r: R } = d;
-    for (let i = 0; i < 3; i++) cor[i] += (COR[s][i] - cor[i]) * 0.08;
+    const { estado: s } = d;
+    if (d.r <= 0) return;
+    const { cx: CX, cy: CY, r: R, pontos } = andar(ms);
+    const tom = s === "espera" && d.tom ? COR_IA[d.tom].split(",").map(Number) : COR[s];
+    for (let i = 0; i < 3; i++) cor[i] += (tom[i] - cor[i]) * 0.08;
     const som = s === "ouvindo" || s === "falando";
-    const alvo = som ? 0.18 + 0.82 * nivel(s, t) : s === "pensando" ? 0.18 + 0.05 * Math.sin(t * 3) : 0.05;
+    const alvo = som ? 0.18 + 0.82 * nivel(s, t) : s === "pensando" ? 0.18 + 0.05 * Math.sin(t * 3) : d.tom ? 0.22 : 0.05;
     // Sobe rápido com o som e desce devagar, como um medidor.
     amp += (alvo - amp) * (som ? (alvo > amp ? 0.4 : 0.15) : 0.05);
     giro += s === "pensando" ? 0.018 : s === "espera" ? 0.0035 : 0.006;
     cx.setTransform(dpr, 0, 0, dpr, 0, 0);
     cx.clearRect(0, 0, W, H);
-    if (R <= 0) return;
     cx.globalCompositeOperation = "source-over";
     const RH = R * 1.45; // anel
 
     // Linhas da borda do anel até cada projeto, com uma luz por IA correndo para o centro. Trabalhando, ela corre mais e deixa rastro.
-    for (const [k, p] of d.linhas.entries()) {
+    for (const [k, linha] of d.linhas.entries()) {
+      const p = { ...linha, ...pontos[k] };
       const dx = p.x - CX;
       const dy = p.y - CY;
       const dist = Math.hypot(dx, dy) || 1;

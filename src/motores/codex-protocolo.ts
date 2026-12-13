@@ -13,6 +13,7 @@ export interface ThreadStartParams {
   cwd?: string | null;
   approvalPolicy?: AskForApproval | null;
   sandbox?: SandboxMode | null;
+  model?: string | null;
 }
 
 export interface ThreadResumeParams extends ThreadStartParams {
@@ -33,6 +34,8 @@ export interface UserInputText {
 export interface TurnStartParams {
   threadId: string;
   input: UserInputText[];
+  model?: string | null;
+  effort?: string | null;
 }
 
 export interface TurnInterruptParams {

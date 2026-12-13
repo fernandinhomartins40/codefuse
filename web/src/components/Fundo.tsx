@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { oculta } from "@/lib/nucleo";
 
-/** Fundo de todas as abas: duas luzes, grade de pontos e o campo de estrelas, que sobe devagar. */
+/** Fundo de todas as abas: três luzes, grade de pontos e o campo de estrelas, que sobe devagar. */
 export function Fundo() {
   const ceu = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -47,6 +47,7 @@ export function Fundo() {
   }, []);
   return (
     <div className="fundo" aria-hidden="true">
+      <i />
       <i />
       <i />
       <canvas ref={ceu} />

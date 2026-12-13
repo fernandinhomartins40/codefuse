@@ -15,7 +15,7 @@ import {
   type Perfil,
   type Projeto,
 } from "./config.js";
-import { ProjetoSessoes, type Sessao } from "./sessoes.js";
+import { ProjetoSessoes, type Sessao, definirComoTrabalha } from "./sessoes.js";
 import { lerChave } from "./chaves.js";
 import { reavaliarEspera } from "./prioridade.js";
 import { rotasDeVoz } from "./voz/rotas.js";
@@ -30,6 +30,8 @@ import { registrarPonte } from "./ponte.js";
 import { registrarMcp } from "./mcp.js";
 import { gerarMidia } from "./midia.js";
 import { criarCoordenador, pensarDoCofre } from "./coordenador.js";
+import { criarMemoria } from "./memoria.js";
+import { criarListaDeModelos, lerIas, salvarIas } from "./ias.js";
 import { criarIdentidades } from "./identidade.js";
 import { nomeSugerido, procurarContas } from "./contas-locais.js";
 import type { ContaEncontrada } from "./contas-locais.js";
@@ -49,6 +51,9 @@ const sessoes = new Map<string, ProjetoSessoes>(); // um por projeto, com os age
 const usoPorPerfil = new Map<string, number>();
 const cancelarRenovacao = new Map<string, () => void>();
 const liberados = new Set<string>(); // RF-17: "Rodar mesmo assim", por agente ("<projeto>:<provedor>")
+
+let ias = lerIas();
+definirComoTrabalha((p) => ({ ...ias.ias[p], semPedir: ias.semPedir }));
 
 const reavaliar = () => reavaliarEspera([...sessoes.values()].flatMap((p) => p.agentes), usoPorPerfil, liberados);
 
@@ -97,9 +102,10 @@ function abrirSessao(projeto: Projeto): ProjetoSessoes {
       salvarLinhas(linhas);
     });
   });
-  sessao.on("atencao", (motivo: MotivoAtencao, texto: string, provedor?: Provedor) =>
-    transmitir({ tipo: "atencao", projetoId: projeto.id, motivo, texto, ...(provedor && { provedor }) }),
-  );
+  sessao.on("atencao", (motivo: MotivoAtencao, texto: string, provedor?: Provedor) => {
+    if (motivo === "pronto") memoria.aoTerminar(projeto.id);
+    transmitir({ tipo: "atencao", projetoId: projeto.id, motivo, texto, ...(provedor && { provedor }) });
+  });
   // O uso nunca decide a conta de um projeto: só exibe e segura a fila na mesma conta (RF-17).
   sessao.on("uso", (perfilId: string, percentual: number, renovaEm?: number) => {
     usoPorPerfil.set(perfilId, percentual);
@@ -180,6 +186,8 @@ const gestao = criarGestao({
 registrarGestao(gestao);
 // Coordenador de cada projeto: mensagem sem menção vira plano; pensa com o DeepSeek (a Fusai é reserva), nunca com as contas Claude.
 const pensar = () => pensarDoCofre(() => jarvis.avisar()); // cada chamada atualiza "IA hoje" na tela
+// O que o Fuseco sabe de cada projeto: aprende sozinho, com pouco texto, e serve ao coordenador, ao assistente e à correção da fala.
+const memoria = criarMemoria({ sessoes, pensar });
 const coordenador = criarCoordenador({
   sessoes,
   transmitir: (e) => {
@@ -187,9 +195,26 @@ const coordenador = criarCoordenador({
     if (e.tipo === "plano") jarvis.aoPlano(e.projetoId, e.tarefas, !!e.aguardando);
   },
   pensar,
+  memoria,
   gerarMidia: (pedido, projeto) => gerarMidia(pedido, { projeto, motor: motorDe, logado: contaLogada, lerChave }),
 });
-registrarRotas(app, { gestao, sessoes, persistir, reavaliar, liberar, coordenador });
+registrarRotas(app, { gestao, sessoes, persistir, reavaliar, liberar, coordenador, memoria });
+const modelosDe = criarListaDeModelos({ motor: motorDe, conta: (p) => perfis.find((x) => x.id === contaPadrao(resumoPerfis(), p)?.id) });
+app.get("/api/ias", (_req, res) => void res.json(ias));
+app.post("/api/ias", (req, res) => {
+  ias = salvarIas(req.body ?? {});
+  res.json(ias);
+});
+app.get("/api/ias/:provedor/modelos", async (req, res) => {
+  const p = PROVEDORES.find((x) => x === req.params.provedor);
+  if (!p) return void res.status(404).json({ erro: "IA desconhecida." });
+  try {
+    res.json({ modelos: await modelosDe(p) });
+  } catch (e) {
+    console.error(`[ias] modelos do ${p}: ${(e as Error).message}`);
+    res.status(502).json({ erro: "A IA não disse quais modelos tem. Confira o login da conta." });
+  }
+});
 registrarMcp(app, { sessoes, porta: PORTA, contexto: { motor: motorDe, logado: contaLogada, lerChave } }); // gerar_imagem e gerar_video
 
 // Contas já logadas em pastas conhecidas deste PC, que o codefuse ainda não usa; o e-mail vem do programa da IA.
@@ -219,11 +244,11 @@ const { transcritor } = rotasDeVoz(app, {
   transmitir: (e) => transmitir(e),
   pensar,
   melhor: (a) => jarvis.transcreverMelhor(a),
-  vocabulario: () => jarvis.vocabulario(),
+  corrigir: (t) => jarvis.corrigir(t),
 });
 
 // Assistente de voz: rotas /api/jarvis e conversa contínua pelo /ws-voz.
-const jarvis = montarJarvis(app, { sessoes, resumoPerfis, liberar, coordenador, transmitir: (e) => transmitir(e), transcritor });
+const jarvis = montarJarvis(app, { sessoes, resumoPerfis, liberar, coordenador, transmitir: (e) => transmitir(e), transcritor, pensar, memoria });
 
 // Túnel para o super painel (menu Projetos): atende de lá chamando este servidor em 127.0.0.1.
 const ponte = registrarPonte(app, PORTA);

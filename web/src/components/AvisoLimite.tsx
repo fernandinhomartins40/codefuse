@@ -70,7 +70,7 @@ export function AvisoLimite({
     <section
       role="alert"
       aria-label="Limite da conta atingido"
-      className="flex flex-col gap-3 rounded-xl border border-need bg-need-bg px-4 py-3.5 text-[13px]"
+      className="flex flex-col gap-3 rounded-3xl bg-need-bg px-5 py-4 text-[13.5px]"
     >
       <h2 className="m-0 flex items-center gap-2 text-[15px] font-semibold text-fg">
         <Hourglass size={16} className="shrink-0 text-need" aria-hidden="true" />
@@ -121,20 +121,7 @@ export function AvisoLimite({
           Esperar renovar
         </Button>
       </div>
-      {outros.length === 0 && <p className="dica m-0">Para passar a outra IA, use Adicionar IA no quadro Equipe agora.</p>}
+      {outros.length === 0 && <p className="dica m-0">Para passar a outra IA, inclua outra no menu do projeto.</p>}
     </section>
-  );
-}
-
-/** Destaque na lista de projetos: algum agente parou por limite. Abrir o projeto mostra as saídas. */
-export function SeloLimite({ projeto: p }: { projeto: ProjetoResumo }) {
-  const a = p.agentes.find((x) => x.status === "pausado_limite");
-  if (!a) return null;
-  const ia = p.agentes.length > 1 ? ` do ${NOME_PROVEDOR[a.provedor]}` : "";
-  return (
-    <span className="mt-1.5 flex items-center gap-1.5 rounded-md border border-need bg-need-bg px-2 py-1 text-xs text-need">
-      <Hourglass size={12} className="shrink-0" aria-hidden="true" />
-      <span className="truncate">Limite{ia}. Escolha a conta</span>
-    </span>
   );
 }
