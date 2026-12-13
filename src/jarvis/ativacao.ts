@@ -13,7 +13,7 @@ export const normalizar = (s: string) =>
 
 /** Aproxima grafias que o Parakeet troca entre si: "Djarvis", "Jarves", "Jarviz", "Yarvis"; "Fuzeco", "Fuseko". */
 const chave = (p: string) =>
-  p.replace(/^(dj|dz|y)/, "j").replace(/w/g, "v").replace(/k/g, "c").replace(/z/g, "s").replace(/ss/g, "s").replace(/(?<=v)e/g, "i");
+  p.replace(/^(dj|dz|y)/, "j").replace(/w/g, "v").replace(/k/g, "c").replace(/z/g, "s").replace(/ss/g, "s").replace(/ee/g, "e").replace(/(?<=v)e/g, "i");
 
 function distancia(a: string, b: string): number {
   let ant = Array.from({ length: b.length + 1 }, (_, j) => j);

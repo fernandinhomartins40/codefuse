@@ -54,3 +54,10 @@ test("despedidas encerram; pedidos com despedida junto não", () => {
   for (const t of ["Obrigado.", "obrigada, Jarvis", "Pode parar.", "Tchau!", "Tchau, Jarvis.", "Valeu", "É só isso."]) assert.ok(ehDespedida(t), t);
   for (const t of ["Obrigado, agora roda os testes.", "Para o financeiro.", "Como está a loja?"]) assert.ok(!ehDespedida(t), t);
 });
+
+test("Fuseco: grafias que a transcrição devolve ativam; palavras parecidas não", () => {
+  for (const t of ["Fuseco.", "Fuzeco, abre a loja", "Fuseko", "Fusé co.", "Fuse eco", "Fuzego."]) assert.ok(detectarAtivacao(t, "Fuseco"), t);
+  for (const t of ["Fusca azul.", "O fusca azul.", "Francisco chegou.", "Foco no trabalho.", "O Zeco abre o financeiro.", "O Zeca saiu.", "O Fuseco disse isso.", "Fazer o quê?", "Fica aqui."]) {
+    assert.equal(detectarAtivacao(t, "Fuseco"), null, t);
+  }
+});

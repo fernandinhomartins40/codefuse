@@ -152,7 +152,8 @@ export function criarTranscritor(pastaModelos = pastaModelosPadrao()) {
           joiner: join(dir, "joiner.int8.onnx"),
         },
         tokens: join(dir, "tokens.txt"),
-        numThreads: Math.min(8, Math.max(2, Math.floor(availableParallelism() / 2))),
+        // Medido num i3 de 8 fios: com 2, o trecho de 2 s sai mais rápido e gasta menos da metade da CPU do que com 4.
+        numThreads: Math.min(4, Math.max(2, Math.floor(availableParallelism() / 4))),
         provider: "cpu",
         modelType: "nemo_transducer",
         debug: 0,
@@ -198,10 +199,14 @@ export function criarTranscritor(pastaModelos = pastaModelosPadrao()) {
     if (amostras.length === 0) return { texto: "", ms: 0 };
     const t0 = performance.now();
     const id = ++seq;
+    // 0,3 s de silêncio nas pontas: sem ele o Parakeet erra mais a primeira palavra de trechos curtos ("Fuseco").
+    const folga = Math.round(taxa * 0.3);
+    const comFolga = new Float32Array(amostras.length + 2 * folga);
+    comFolga.set(amostras, folga);
     // O sherpa reamostra sozinho quando a taxa difere da featConfig (16 kHz).
     const texto = await new Promise<string>((resolve, reject) => {
       pendentes.set(id, { resolve, reject });
-      w.postMessage({ id, amostras, taxa });
+      w.postMessage({ id, amostras: comFolga, taxa });
     });
     return { texto, ms: Math.round(performance.now() - t0) };
   }

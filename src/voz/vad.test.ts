@@ -53,7 +53,7 @@ test("uma frase: um inicioFala e um fimFala com a duração da fala", { skip: pu
   const r = rodar(silencio(1), en, silencio(1.5));
   assert.equal(r.inicios, 1);
   assert.equal(r.trechos.length, 1);
-  // o wav tem folga de silêncio nas pontas e o trecho ganha 300 ms de margem
+  // o wav tem folga de silêncio nas pontas e o trecho ganha 500 ms de margem
   assert.ok(Math.abs(r.trechos[0] - en.length / TAXA) < 0.8, `trecho de ${r.trechos[0]} s, wav de ${en.length / TAXA} s`);
 });
 
@@ -78,4 +78,29 @@ test("ligar e desligar o microfone reaproveita o detector (R5-01)", { skip: vad.
   assert.equal(v.detectoresCriados(), 2);
   a.reiniciar();
   b.reiniciar();
+});
+
+test("o trecho entregue é o microfone cru, com o começo da fala; o realce só alimenta o detector", { skip: pular }, () => {
+  const fala = ler("en.wav");
+  const entrada = new Float32Array(TAXA + fala.length + TAXA * 1.5);
+  entrada.set(fala, TAXA);
+  // Silêncio digital, depois ruído acima da porta: passa pelo caminho sem e com realce.
+  for (let i = TAXA / 2; i < entrada.length; i++) entrada[i] += (((i * 7919) % 1000) / 500 - 1) * 0.01;
+  const vistos: Float32Array[] = [];
+  const trechos: Float32Array[] = [];
+  const v = criarVad({ aceitarTrecho: (a) => (vistos.push(a), true) });
+  const seg = v.criarSegmentador({ inicioFala() {}, fimFala: (a) => trechos.push(a) });
+  for (let i = 0; i < entrada.length; i += 640) seg.alimentar(entrada.slice(i, i + 640));
+  seg.reiniciar();
+  assert.equal(trechos.length, 1);
+  assert.equal(vistos[0], trechos[0], "o locutor recebe o mesmo áudio cru");
+  const t = trechos[0];
+  let em = -1;
+  for (let o = 0; o + t.length <= entrada.length && em < 0; o++) if (t[0] === entrada[o] && t.every((x, i) => x === entrada[o + i])) em = o;
+  assert.ok(em >= 0, "o trecho é uma fatia exata do microfone");
+  const limite = 0.1 * fala.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+  const primeira = fala.findIndex((x) => Math.abs(x) > limite);
+  const ultima = fala.reduce((u, x, i) => (Math.abs(x) > limite ? i : u), 0);
+  assert.ok(em <= TAXA + primeira, "não corta o começo");
+  assert.ok(em + t.length >= TAXA + ultima, "não corta o fim");
 });

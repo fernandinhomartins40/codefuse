@@ -1,7 +1,8 @@
 // Detector de fala (VAD) do assistente de voz: Silero VAD via sherpa-onnx-node, no processo principal
 // (cada alimentar() de 20 ms custa bem menos de 1 ms; ver src/voz/verificar-vad.ts).
 // Antes do VAD o áudio passa pelo realce de fala GTCRN (MIT) em modo contínuo, que tira ruído de fundo (ventilador,
-// teclado, rua). Ele custa ~12% de um núcleo enquanto roda, então só roda quando há som: abaixo de ~-48 dBFS o
+// teclado, rua). Só o VAD ouve o áudio realçado: a transcrição e o locutor recebem o microfone cru, porque o GTCRN apaga
+// o "Fu" de "Fuseco" (medido: 2 de 60 acertos com realce, 28 de 60 sem). O realce custa ~12% de um núcleo enquanto roda, então só roda quando há som: abaixo de ~-48 dBFS o
 // pedaço vai direto para o VAD.
 import { createWriteStream, existsSync } from "node:fs";
 import { mkdir, rename, rm, stat } from "node:fs/promises";
@@ -26,7 +27,7 @@ export interface OpcoesVad {
   silencioFimMs?: number; // silêncio que encerra o trecho; padrão 700
   falaMinimaMs?: number; // fala contínua para disparar inicioFala; padrão 200
   trechoMinimoMs?: number; // trechos menores são descartados (tosse, clique); padrão 250
-  margemAntesMs?: number; // áudio incluído antes do início detectado; padrão 300
+  margemAntesMs?: number; // áudio incluído antes do início detectado; padrão 500 (o "F" é fraco)
   trechoMaximoS?: number; // trechos mais longos são cortados e entregues; padrão 30
   realce?: boolean; // realce de fala GTCRN antes do VAD; padrão true (sem o modelo, segue sem realce)
   /** Filtro do trecho pronto (ex.: verificação de locutor). false = descartado antes de fimFala. */
@@ -76,7 +77,7 @@ export function criarVad(opcoes: OpcoesVad = {}): Vad & { detectoresCriados(): n
   const silencioFim = (opcoes.silencioFimMs ?? 700) / 1000;
   const falaMinima = (opcoes.falaMinimaMs ?? 200) / 1000;
   const trechoMinimo = Math.round(((opcoes.trechoMinimoMs ?? 250) / 1000) * TAXA);
-  const margem = Math.round(((opcoes.margemAntesMs ?? 300) / 1000) * TAXA);
+  const margem = Math.round(((opcoes.margemAntesMs ?? 500) / 1000) * TAXA);
   const maximoS = opcoes.trechoMaximoS ?? 30;
 
   let download: Promise<void> | null = null;
@@ -191,15 +192,15 @@ export function criarVad(opcoes: OpcoesVad = {}): Vad & { detectoresCriados(): n
   function criarSegmentador(eventos: EventosSegmentador): Segmentador {
     let par: Par | null = pegar();
     let falando = false;
+    let atraso = 0; // amostras do microfone que o realce ainda segura e o VAD não viu
 
     return {
       alimentar(amostras) {
         const { vad, historico, realce } = (par ??= pegar()); // depois de reiniciar(), pega um par do estoque de novo
-        // O GTCRN entrega o áudio com ~16 ms de atraso (o histórico guarda o que o VAD viu, então os índices batem).
         const limpo = realce && energia(amostras) >= PORTA_REALCE ? realce.run({ samples: amostras, sampleRate: TAXA, enableExternalBuffer: false }).samples : amostras;
-        if (!limpo.length) return;
-        vad.acceptWaveform(limpo);
-        historico.push(limpo);
+        historico.push(amostras);
+        atraso += amostras.length - limpo.length;
+        if (limpo.length) vad.acceptWaveform(limpo);
         const excesso = historico.size() - (maximoS + 5) * TAXA;
         if (excesso > 0) historico.pop(excesso);
 
@@ -212,7 +213,8 @@ export function criarVad(opcoes: OpcoesVad = {}): Vad & { detectoresCriados(): n
           vad.pop();
           if (samples.length < trechoMinimo) continue;
           const de = Math.max(start - margem, historico.head());
-          const ate = Math.min(start + samples.length, historico.head() + historico.size());
+          // O índice do VAD fica até `atraso` amostras antes do cru: a margem cobre o começo, o fim é estendido.
+          const ate = Math.min(start + samples.length + Math.max(0, atraso), historico.head() + historico.size());
           const trecho = historico.get(de, ate - de, false);
           if (opcoes.aceitarTrecho && !opcoes.aceitarTrecho(trecho)) continue;
           eventos.fimFala(trecho);
@@ -227,6 +229,7 @@ export function criarVad(opcoes: OpcoesVad = {}): Vad & { detectoresCriados(): n
           livres.push(par);
           par = null;
         }
+        atraso = 0;
         falando = false;
       },
     };
