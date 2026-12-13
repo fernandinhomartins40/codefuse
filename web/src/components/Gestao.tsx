@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { ContaEncontrada } from "../../../src/contas-locais";
 import type { ListaPastas, NovoPerfil, NovoProjeto, PerfilResumo, ProjetoResumo, Provedor } from "../../../src/tipos";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/socket";
@@ -143,12 +144,23 @@ export function Contas({
   projetos: ProjetoResumo[];
   login: Login;
   recarregar: () => Promise<void>;
-  onFechar: () => void;
+  onFechar?: () => void; // sem ele, é a aba Contas
 }) {
   const [nova, setNova] = useState<Provedor | null>(null);
   const [renomeando, setRenomeando] = useState<string | null>(null);
   const [removendo, setRemovendo] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [achadas, setAchadas] = useState<ContaEncontrada[] | null>(null);
+  const [procurando, setProcurando] = useState(false);
+
+  async function procurar() {
+    setErro(null);
+    setProcurando(true);
+    const r = await api<{ contas: ContaEncontrada[] }>("GET", "/contas/encontrar");
+    setProcurando(false);
+    if (r.ok) setAchadas(r.dados.contas);
+    else setErro(r.erro);
+  }
 
   async function chamar(metodo: string, rota: string, corpo?: unknown) {
     setErro(null);
@@ -165,12 +177,45 @@ export function Contas({
           <h1 className="m-0 text-[22px] leading-tight font-semibold tracking-[-0.02em]">Contas</h1>
           <p className="m-0 text-[13px] text-fg-2">Cada conta fica logada ao mesmo tempo. A troca de conta é sempre manual, no projeto.</p>
         </div>
-        <Button onClick={onFechar}>Fechar</Button>
+        <Button onClick={() => void procurar()} disabled={procurando}>
+          {procurando ? "Procurando" : "Encontrar contas já logadas neste PC"}
+        </Button>
+        {onFechar && <Button onClick={onFechar}>Fechar</Button>}
       </div>
 
       <div className="flex flex-col gap-3 px-5 py-4 empty:hidden">
         <EstadoLogin login={login} perfis={perfis} />
         <Erro texto={erro} />
+        {achadas && (
+          <section aria-label="Contas encontradas neste PC" className="rounded-xl border border-line bg-raised px-4 py-3 text-[13px]">
+            <div className="flex items-center gap-3">
+              <span className="flex-1 font-semibold">
+                {achadas.length === 0 ? "Nenhuma conta nova encontrada." : achadas.length === 1 ? "1 conta encontrada neste PC." : `${achadas.length} contas encontradas neste PC.`}
+              </span>
+              <Button onClick={() => setAchadas(null)}>Fechar</Button>
+            </div>
+            <ul className="m-0 mt-2 flex list-none flex-col gap-2 p-0">
+              {achadas.map((c) => (
+                <li key={c.pasta} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="dot s-pronto mt-0" aria-hidden="true" />
+                  <span className="flex min-w-0 flex-1 basis-40 flex-col">
+                    <span className="truncate">{[NOME_PROVEDOR[c.provedor], quemEhConta(c) || "e-mail desconhecido"].join(" · ")}</span>
+                    <span className="truncate font-mono text-xs text-fg-3" title={c.pasta}>{c.pasta}</span>
+                  </span>
+                  <Button
+                    variant="solido"
+                    aria-label={`Adicionar ${c.email ?? c.nome}`}
+                    onClick={async () => {
+                      if (await chamar("POST", "/perfis", { nome: c.nome, provedor: c.provedor, pasta: c.pasta })) setAchadas((l) => l?.filter((x) => x !== c) ?? null);
+                    }}
+                  >
+                    Adicionar
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
 
       {PROVEDORES.map((provedor) => {

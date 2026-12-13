@@ -1,6 +1,7 @@
 import express from "express";
 import { createServer } from "node:http";
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import {
@@ -29,6 +30,8 @@ import { registrarMcp } from "./mcp.js";
 import { gerarMidia } from "./midia.js";
 import { criarCoordenador, pensarDoCofre } from "./coordenador.js";
 import { criarIdentidades } from "./identidade.js";
+import { nomeSugerido, procurarContas } from "./contas-locais.js";
+import type { ContaEncontrada } from "./contas-locais.js";
 import type { EntradaLinha, EstadoCompleto, EventoWs, MotivoAtencao, PerfilResumo } from "./tipos.js";
 
 const PORTA = Number(process.env.PORTA ?? 4777);
@@ -163,6 +166,8 @@ const gestao = criarGestao({
     transmitir(e);
     const p = e.tipo === "login" && e.fim ? perfis.find((x) => x.id === e.perfil) : undefined;
     if (p) void identidades.atualizar(p);
+    // Conta nova (ex.: encontrada neste PC): busca o e-mail já, sem esperar os 5 min.
+    if (e.tipo === "perfis") for (const x of perfis) if (!identidades.de(x) && logado(x)) void identidades.atualizar(x);
   },
   reavaliar,
   persistir,
@@ -177,6 +182,19 @@ const coordenador = criarCoordenador({
 });
 registrarRotas(app, { gestao, sessoes, persistir, reavaliar, liberar, coordenador });
 registrarMcp(app, { sessoes, porta: PORTA, contexto: { motor: motorDe, logado: contaLogada, lerChave } }); // gerar_imagem e gerar_video
+
+// Contas já logadas em pastas conhecidas deste PC, que o codefuse ainda não usa; o e-mail vem do programa da IA.
+app.get("/api/contas/encontrar", async (_req, res) => {
+  const achadas = procurarContas(homedir(), perfis.map((p) => p.pasta), (provedor, pasta) => contaLogada(provedor, { id: "", pasta }));
+  const contas: ContaEncontrada[] = [];
+  for (const c of achadas) {
+    const i = await motorDe(c.provedor)?.identidade?.({ id: "encontrar", pasta: c.pasta }).catch(() => null);
+    if (i?.semLogin) continue;
+    const nome = nomeSugerido(c.pasta, i?.email, [...perfis.filter((p) => p.provedor === c.provedor).map((p) => p.nome), ...contas.filter((x) => x.provedor === c.provedor).map((x) => x.nome)]);
+    contas.push({ ...c, nome, email: i?.email, plano: i?.plano });
+  }
+  res.json({ contas });
+});
 
 /** "Rodar mesmo assim". Sem provedor: todos os agentes em espera do projeto. Lança se nenhum está em espera. */
 function liberar(projetoId: string, provedor?: Provedor): void {
