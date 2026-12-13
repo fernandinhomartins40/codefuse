@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { PerfilResumo } from "../../../src/tipos";
 import { NOME_PROVEDOR } from "@/lib/projetos";
+import { IndicadorPonte } from "@/components/Ponte";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 const IconeMic = () => (
@@ -134,6 +135,7 @@ export function BarraSuperior(props: {
         </button>
       )}
 
+      <IndicadorPonte />
       {props.botaoConversa}
       <button
         type="button"
