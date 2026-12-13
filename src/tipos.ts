@@ -28,6 +28,7 @@ export interface EntradaLog {
   texto: string;
   quando: number; // epoch ms
   arquivo?: string; // só em "ferramenta": o arquivo que a ferramenta tocou, como o motor mandou
+  para?: "coordenador"; // só em "voce": a mensagem foi ao coordenador, não à IA do agente
 }
 
 /**

@@ -71,7 +71,9 @@ export function ProjetoAberto({
   const [adicionando, setAdicionando] = useState(false);
   const [confirmaCopia, setConfirmaCopia] = useState<"juntar" | "descartar" | null>(null);
   const [logCompleto, setLogCompleto] = useState(false);
-  const [texto, setTexto] = useState("");
+  // Rascunho por projeto: no celular, voltar à lista desmonta a tela e o texto não pode se perder.
+  const chaveRascunho = `rascunho:${p.id}`;
+  const [texto, setTexto] = useState(() => sessionStorage.getItem(chaveRascunho) ?? "");
   const [destino, setDestino] = useState<"projeto" | "assistente">("projeto");
   const [vendoPlano, setVendoPlano] = useState(false);
   const { plano, recarregar } = usePlano(p.id);
@@ -126,6 +128,11 @@ export function ProjetoAberto({
     }
     if (projetoTravado) setRemovendo(null);
   }, [travado, projetoTravado]);
+
+  useEffect(() => {
+    if (texto) sessionStorage.setItem(chaveRascunho, texto);
+    else sessionStorage.removeItem(chaveRascunho);
+  }, [texto, chaveRascunho]);
 
   useEffect(() => {
     const c = conversaRef.current;

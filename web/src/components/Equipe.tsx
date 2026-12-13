@@ -77,9 +77,10 @@ export function EquipeAgora({
   adicionando: boolean;
 }) {
   const [aberta, setAberta] = useState(false); // só vale no celular
+  const [todosPedidos, setTodosPedidos] = useState(false); // celular: com mais de 1 pedido, só o principal fica à vista
   const trabalhando = p.agentes.filter((a) => a.status === "trabalhando").length;
   const pedidos = p.agentes.flatMap((a) => a.permissoes.map((pd) => ({ a, pd })));
-  const principal = primeiroPedido(p, escolhido)?.pedido.id;
+  const principal = primeiroPedido(p, escolhido)?.pedido.id ?? pedidos[0]?.pd.id;
   const resumo = [trabalhando === 1 ? "1 trabalhando" : trabalhando ? `${trabalhando} trabalhando` : "", `${p.agentes.length} ${p.agentes.length === 1 ? "IA" : "IAs"}`]
     .filter(Boolean)
     .join(" · ");
@@ -122,10 +123,24 @@ export function EquipeAgora({
       </div>
       {pedidos.length > 0 && (
         <div role="group" aria-label="Precisa de você" className="flex flex-col gap-2">
-          <span className="rotulo text-need">Precisa de você · {pedidos.length}</span>
+          <span className="flex items-center gap-2">
+            <span className="rotulo text-need">Precisa de você · {pedidos.length}</span>
+            {pedidos.length > 1 && (
+              <button
+                type="button"
+                className="ml-auto flex items-center gap-1 border-0 bg-transparent p-0 text-xs text-fg-2 md:hidden max-md:min-h-11"
+                aria-expanded={todosPedidos}
+                onClick={() => setTodosPedidos(!todosPedidos)}
+              >
+                {todosPedidos ? "Mostrar só o primeiro" : `Ver os outros ${pedidos.length - 1}`}
+                <ChevronDown size={14} aria-hidden="true" className={todosPedidos ? "rotate-180" : undefined} />
+              </button>
+            )}
+          </span>
           {pedidos.map(({ a, pd }) => (
             <PedidoPermissao
               key={pd.id}
+              oculto={!todosPedidos && pd.id !== principal}
               pedido={pd}
               provedor={a.provedor}
               nome={<span className={COR_AUTOR[a.provedor]}>{NOME_PROVEDOR[a.provedor]}</span>}

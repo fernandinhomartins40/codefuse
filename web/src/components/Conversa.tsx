@@ -71,7 +71,7 @@ export function Conversa({ linha, logCompleto, varios, projetoId }: { linha: Ent
         if (e.autor === "voce")
           return (
             <div key={e.n} className="msg voce">
-              {varios && <span className="dica block">Para {NOME_PROVEDOR[e.agente]}</span>}
+              {varios && <span className="dica block">{e.para === "coordenador" ? "Para o coordenador" : `Para ${NOME_PROVEDOR[e.agente]}`}</span>}
               {e.texto}
             </div>
           );

@@ -126,7 +126,7 @@ test("pedido vira plano proposto e nada vai às IAs antes do ok; depois do ok a 
   assert.equal(motores.claude.turnos.length + motores.codex.turnos.length + midias.length, 0);
   assert.match(coordenador("").at(-1)!, /1\. Imagem de um sol \(Codex\)\n2\. Criar ola\.txt \(Claude, depois da 1\)/);
   assert.ok(eventos.some((e) => e.tipo === "plano" && e.aguardando === true));
-  assert.ok(p.linha.some((e) => e.autor === "voce" && e.texto.startsWith("crie um arquivo")));
+  assert.ok(p.linha.some((e) => e.autor === "voce" && e.para === "coordenador" && e.texto.startsWith("crie um arquivo")));
 
   await c.receber(id, "pode começar");
   await esperar(() => coordenador("").at(-1)!.startsWith("Pronto"));

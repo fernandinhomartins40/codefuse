@@ -434,9 +434,10 @@ export class Sessao extends EventEmitter {
   }
 
   /** Sem autor: pelo tipo (voce, sistema) ou o provedor do agente (claude, ferramenta). */
-  registrar(tipo: EntradaLog["tipo"], texto: string, extra: { autor?: Autor; arquivo?: string } = {}): void {
+  registrar(tipo: EntradaLog["tipo"], texto: string, extra: { autor?: Autor; arquivo?: string; para?: "coordenador" } = {}): void {
     const entrada: EntradaLog = { tipo, autor: extra.autor ?? autorPadrao(tipo, this.provedor), texto: ocultarSegredos(texto).slice(0, 2000), quando: Date.now() };
     if (extra.arquivo) entrada.arquivo = ocultarSegredos(extra.arquivo).slice(0, 300);
+    if (extra.para) entrada.para = extra.para;
     this.log.push(entrada);
     if (this.log.length > MAX_LOG) this.log.splice(0, this.log.length - MAX_LOG);
     this.emit("registro", entrada);

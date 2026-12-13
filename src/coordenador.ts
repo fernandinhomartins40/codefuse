@@ -352,7 +352,7 @@ export function criarCoordenador(d: DepsCoordenador) {
       falar(p, SEM_CHAVE_COORDENADOR);
       return void p.principal.enviar(texto);
     }
-    p.principal.registrar("voce", texto, { autor: "voce" });
+    p.principal.registrar("voce", texto, { autor: "voce", para: "coordenador" });
     if (prop && ehOk(texto)) return comecar(id);
     await propor(p, prop ? prop.pedido : texto, prop ? texto : undefined);
   }
