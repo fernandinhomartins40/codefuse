@@ -1,47 +1,53 @@
 import { useState } from "react";
-import type { EntradaLog } from "../../../src/tipos";
+import { ChevronRight } from "lucide-react";
+import type { Autor, EntradaLinha } from "../../../src/tipos";
+import { hora, NOME_PROVEDOR } from "@/lib/projetos";
 
-type Bloco = { tipo: "entrada"; e: EntradaLog } | { tipo: "ferramentas"; itens: EntradaLog[] };
+/** Cor do nome de cada IA e do coordenador (tokens --ia-* do index.css). */
+export const COR_AUTOR: Record<Autor, string> = {
+  claude: "text-ia-claude",
+  codex: "text-ia-codex",
+  antigravity: "text-ia-antigravity",
+  coordenador: "text-ia-coordenador",
+  voce: "text-fg",
+  sistema: "text-fg-3",
+};
 
-function agrupar(log: EntradaLog[]): Bloco[] {
+const nomeAutor = (a: Autor) => (a === "coordenador" ? "Coordenador" : a === "voce" ? "Você" : a === "sistema" ? "codefuse" : NOME_PROVEDOR[a]);
+
+type Bloco = { tipo: "entrada"; e: EntradaLinha } | { tipo: "acoes"; itens: EntradaLinha[] };
+
+/** Ações técnicas seguidas da mesma IA viram um bloco recolhido. */
+function agrupar(linha: EntradaLinha[]): Bloco[] {
   const blocos: Bloco[] = [];
-  for (const e of log) {
-    const ultimo = blocos[blocos.length - 1];
-    if (e.tipo === "ferramenta" && ultimo?.tipo === "ferramentas") ultimo.itens.push(e);
-    else if (e.tipo === "ferramenta") blocos.push({ tipo: "ferramentas", itens: [e] });
+  for (const e of linha) {
+    const ultimo = blocos.at(-1);
+    if (e.detalhe && ultimo?.tipo === "acoes" && ultimo.itens[0].agente === e.agente) ultimo.itens.push(e);
+    else if (e.detalhe) blocos.push({ tipo: "acoes", itens: [e] });
     else blocos.push({ tipo: "entrada", e });
   }
   return blocos;
 }
 
-function Ferramentas({ itens }: { itens: EntradaLog[] }) {
+function Acoes({ itens, comNome }: { itens: EntradaLinha[]; comNome: boolean }) {
   const [aberto, setAberto] = useState(false);
+  const autor = itens[0].agente;
   return (
     <div>
       <button
         type="button"
         aria-expanded={aberto}
         onClick={() => setAberto(!aberto)}
-        className="flex items-center gap-2 border-0 bg-transparent p-0 text-[12.5px] text-fg-3 hover:text-fg-2"
+        className="flex items-center gap-1.5 border-0 bg-transparent p-0 text-[12.5px] text-fg-3 hover:text-fg-2 max-md:min-h-11"
       >
-        <svg
-          width="12"
-          height="12"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          aria-hidden="true"
-          style={{ transform: `rotate(${aberto ? 90 : 0}deg)` }}
-        >
-          <path d="m9 6 6 6-6 6" />
-        </svg>
-        {itens.length === 1 ? "1 ferramenta usada" : `${itens.length} ferramentas usadas`}
+        <ChevronRight size={12} aria-hidden="true" className={aberto ? "rotate-90" : undefined} />
+        {comNome && <span className={COR_AUTOR[autor]}>{NOME_PROVEDOR[autor]}</span>}
+        {aberto ? "Ocultar ações" : itens.length === 1 ? "Mostrar 1 ação" : `Mostrar ${itens.length} ações`}
       </button>
       {aberto && (
         <div className="mt-1 flex flex-col gap-1 pl-5 font-mono text-xs text-fg-3">
-          {itens.map((e, i) => (
-            <span key={i} className="break-all whitespace-pre-wrap">
+          {itens.map((e) => (
+            <span key={e.n} className="break-all whitespace-pre-wrap">
               {e.texto}
             </span>
           ))}
@@ -51,16 +57,35 @@ function Ferramentas({ itens }: { itens: EntradaLog[] }) {
   );
 }
 
-/** Sistema fica limitado a 3 linhas até "Ver log completo". */
-export function Conversa({ log, logCompleto }: { log: EntradaLog[]; logCompleto: boolean }) {
+/** Conversa única do projeto: todas as IAs, você e o coordenador. Sistema fica limitado a 3 linhas até "Ver log completo". */
+export function Conversa({ linha, logCompleto, varios }: { linha: EntradaLinha[]; logCompleto: boolean; varios: boolean; projetoId?: string }) {
+  let anterior: Autor | null = null;
   return (
     <>
-      {agrupar(log).map((b, i) => {
-        if (b.tipo === "ferramentas") return <Ferramentas key={i} itens={b.itens} />;
-        const recolhido = b.e.tipo === "sistema" && !logCompleto;
+      {agrupar(linha).map((b) => {
+        if (b.tipo === "acoes") return <Acoes key={b.itens[0].n} itens={b.itens} comNome={varios} />;
+        const { e } = b;
+        const mudou = e.autor !== anterior;
+        anterior = e.autor;
+        if (e.autor === "voce")
+          return (
+            <div key={e.n} className="msg voce">
+              {varios && <span className="dica block">Para {NOME_PROVEDOR[e.agente]}</span>}
+              {e.texto}
+            </div>
+          );
+        const recolhido = e.tipo === "sistema" && !logCompleto;
         return (
-          <div key={i} className={`msg ${b.e.tipo}${recolhido ? " line-clamp-3" : ""}`} title={recolhido ? b.e.texto : undefined}>
-            {b.e.texto}
+          <div key={e.n} className="flex min-w-0 flex-col gap-0.5">
+            {mudou && e.tipo !== "sistema" && (
+              <span className="flex items-baseline gap-2 text-[12.5px]">
+                <span className={`font-semibold ${COR_AUTOR[e.autor]}`}>{nomeAutor(e.autor)}</span>
+                <span className="font-mono text-[11px] text-fg-3">{hora(e.quando)}</span>
+              </span>
+            )}
+            <div className={`msg ${e.tipo}${recolhido ? " line-clamp-3" : ""}`} title={recolhido ? e.texto : undefined}>
+              {e.texto}
+            </div>
           </div>
         );
       })}

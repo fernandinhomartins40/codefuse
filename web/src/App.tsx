@@ -187,7 +187,7 @@ export default function App() {
   }, []);
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col max-md:h-auto max-md:min-h-full">
       <BarraSuperior
         perfis={estado?.perfis ?? []}
         conectado={conectado}
@@ -269,7 +269,7 @@ export default function App() {
           </main>
         ) : aberto ? (
           <ProjetoAberto
-            key={`${aberto.id}:${agenteAberto(aberto, abas[aberto.id]).provedor}`}
+            key={aberto.id} // trocar de cartão na Equipe não remonta: a conversa e o texto digitado ficam
             projeto={aberto}
             agente={agenteAberto(aberto, abas[aberto.id])}
             onAba={(provedor) => setAbas((x) => ({ ...x, [aberto.id]: provedor }))}

@@ -2,13 +2,13 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AgenteResumo, PerfilResumo, ProjetoResumo, Provedor } from "../../../src/tipos";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { ListTodo } from "lucide-react";
+import { ListTodo, MessagesSquare, MoreHorizontal } from "lucide-react";
 import { Conversa } from "./Conversa";
 import { Plano } from "./Plano";
 import { usePlano } from "@/lib/plano";
-import { PedidoPermissao } from "./PedidoPermissao";
-import { api, mostrarErro, post } from "@/lib/socket";
-import { agenteOcupado, CHAVE_API, hora, naMesmaPasta, NOME_PROVEDOR, ocupado, primeiroPedido, PROVEDORES, rotaAgente } from "@/lib/projetos";
+import { EquipeAgora } from "./Equipe";
+import { api, mostrarErro, post, useLinha } from "@/lib/socket";
+import { agenteOcupado, CHAVE_API, hora, naMesmaPasta, NOME_PROVEDOR, ocupado, PROVEDORES, rotaAgente } from "@/lib/projetos";
 
 const CONFIRMA = "basis-full rounded-lg border border-line px-3 py-2.5 text-[13px] text-fg-2";
 
@@ -21,6 +21,10 @@ async function apagar(rota: string) {
 export function responder(projetoId: string, provedor: Provedor, pid: string, permitir: boolean, sempre = false) {
   return post(`${rotaAgente(projetoId, provedor)}/permissao/${pid}`, { permitir, sempre });
 }
+
+/** @claude, @codex ou @antigravity em qualquer ponto; no começo, a menção sai do texto. */
+const MENCAO = /(^|\s)@(claude|codex|antigravity)\b/i;
+const MENCAO_PARCIAL = /(^|\s)@(\w*)$/;
 
 const sufixoLogin = (x: PerfilResumo) => (x.logado === false ? " (sem login — Entrar)" : x.logado === null ? " (login desconhecido)" : "");
 
@@ -45,7 +49,7 @@ export function ProjetoAberto({
   onContas,
 }: {
   projeto: ProjetoResumo;
-  agente: AgenteResumo; // o da aba aberta; o App remonta este componente ao trocar de aba
+  agente: AgenteResumo; // o do cartão escolhido no quadro Equipe agora: conta, cobrança e ações valem para ele
   perfis: PerfilResumo[];
   faixaVoz?: ReactNode; // RF-18: faixa acima do campo
   botaoMic?: ReactNode; // RF-18: microfone do campo (não é o liga/desliga dos avisos no topo)
@@ -67,6 +71,7 @@ export function ProjetoAberto({
   const [destino, setDestino] = useState<"projeto" | "assistente">("projeto");
   const [vendoPlano, setVendoPlano] = useState(false);
   const { plano, recarregar } = usePlano(p.id);
+  const linha = useLinha(p.id);
   const conversaRef = useRef<HTMLDivElement>(null);
   const focoNaCobranca = useRef(false); // o foco vai para o formulário, não volta ao botão ⋯
   const travado = agenteOcupado(a);
@@ -82,7 +87,6 @@ export function ProjetoAberto({
   const erroSemLogin = a.status === "erro" && (contaSemLogin || a.log.slice(-3).some((x) => x.texto.includes("sem login")));
   const outros = p.agentes.filter((x) => x !== a);
   const juntos = naMesmaPasta(p);
-  const proximo = primeiroPedido(p, a.provedor);
   // Um botão sólido por vez: Enviar só é sólido quando nada mais pede ação.
   const outraAcao =
     acaoNaFaixa ||
@@ -93,6 +97,21 @@ export function ProjetoAberto({
     removendo !== null ||
     adicionando ||
     confirmaCopia !== null;
+
+  const principal = p.agentes[0];
+  const varios = p.agentes.length > 1;
+  // Sugestão ao digitar @: as IAs do projeto que começam com o que já foi digitado.
+  const parcial = texto.match(MENCAO_PARCIAL);
+  const sugestoes = parcial ? p.agentes.filter((x) => x.provedor.startsWith(parcial[2].toLowerCase())) : [];
+  const completar = (provedor: Provedor) => setTexto(texto.replace(MENCAO_PARCIAL, `$1@${provedor} `));
+
+  // Outro cartão escolhido: confirmações e formulários eram do agente anterior.
+  useEffect(() => {
+    setContaPendente(null);
+    setEditandoCobranca(false);
+    setRemovendo(null);
+    setConfirmaCopia(null);
+  }, [a.provedor]);
 
   // Começou a trabalhar com a troca por confirmar: a troca só vale com o agente parado.
   useEffect(() => {
@@ -106,7 +125,7 @@ export function ProjetoAberto({
   useEffect(() => {
     const c = conversaRef.current;
     if (c) c.scrollTop = c.scrollHeight;
-  }, [a.log.length, a.permissoes.length, a.status, logCompleto]);
+  }, [linha.length, a.status, logCompleto]);
 
   async function enviar(t: string) {
     if (!t.trim()) return;
@@ -114,7 +133,13 @@ export function ProjetoAberto({
       paraAssistente(t.trim());
       return setTexto("");
     }
-    if (await post(`${base}/mensagem`, { texto: t.trim() })) setTexto("");
+    // Sem menção vai para a IA principal do projeto; com @, direto para aquela IA.
+    const m = t.match(MENCAO);
+    const alvo = m && (m[2].toLowerCase() as Provedor);
+    if (alvo && !p.agentes.some((x) => x.provedor === alvo)) return mostrarErro(`O ${NOME_PROVEDOR[alvo]} não está neste projeto.`);
+    const corpo = m && m.index === 0 ? t.replace(MENCAO, "").trim() : t.trim();
+    if (!corpo) return;
+    if (await post(alvo ? `${rotaAgente(p.id, alvo)}/mensagem` : `/projetos/${p.id}/mensagem`, { texto: corpo })) setTexto("");
   }
 
   async function trocarConta() {
@@ -146,7 +171,7 @@ export function ProjetoAberto({
             className="flex min-w-0 items-center gap-1.5 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-[13px]"
             title={travado ? "Pare o agente para trocar a conta" : `Conta do ${nomeIa} neste projeto`}
           >
-            <span className="dica">Conta</span>
+            <span className="dica">Conta {nomeIa}</span>
             <select
               className="min-w-0 border-0 bg-transparent text-fg"
               disabled={travado}
@@ -188,11 +213,7 @@ export function ProjetoAberto({
         )}
         <DropdownMenu>
           <DropdownMenuTrigger className="iconbtn" aria-label="Mais ações">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <circle cx="5" cy="12" r="1.6" />
-              <circle cx="12" cy="12" r="1.6" />
-              <circle cx="19" cy="12" r="1.6" />
-            </svg>
+            <MoreHorizontal size={16} aria-hidden="true" />
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="end"
@@ -216,6 +237,12 @@ export function ProjetoAberto({
             >
               Cobrança
             </DropdownMenuItem>
+            {/* O outro agente não vê esta conversa: vai o último resumo e onde está o trabalho. */}
+            {outros.map((o) => (
+              <DropdownMenuItem key={o.provedor} disabled={!a.ultimoResumo} onSelect={() => passarPara(o)}>
+                Passar para {NOME_PROVEDOR[o.provedor]}
+              </DropdownMenuItem>
+            ))}
             {outros.length > 0 && (
               <DropdownMenuItem disabled={travado} onSelect={() => setRemovendo("agente")}>
                 Remover {nomeIa} do projeto
@@ -289,77 +316,42 @@ export function ProjetoAberto({
             onAdicionado={(provedor) => onAba(provedor)}
           />
         )}
-
-        {/* Uma aba por IA do projeto. */}
-        <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-1 gap-y-1">
-          <div role="group" aria-label="IAs do projeto" className="flex flex-wrap items-center">
-            {p.agentes.map((x) => (
-              <button
-                key={x.provedor}
-                type="button"
-                aria-current={x === a && !vendoPlano ? "true" : undefined}
-                onClick={() => {
-                  setVendoPlano(false);
-                  onAba(x.provedor);
-                }}
-                className={`-mb-px flex items-center gap-1.5 border-0 border-b-2 bg-transparent px-2.5 py-1.5 text-[13px] ${
-                  x === a && !vendoPlano ? "border-fg font-semibold text-fg" : "border-transparent text-fg-2 hover:text-fg"
-                }`}
-              >
-                <span className={`dot s-${x.status} mt-0 shrink-0`} aria-hidden="true" />
-                {NOME_PROVEDOR[x.provedor]}
-                {x.permissoes.length > 0 && (
-                  <span
-                    className="rounded-full bg-need-bg px-1.5 font-mono text-[11px] text-need"
-                    aria-label={x.permissoes.length === 1 ? "1 pedido pendente" : `${x.permissoes.length} pedidos pendentes`}
-                  >
-                    {x.permissoes.length}
-                  </span>
-                )}
-              </button>
-            ))}
-            {p.agentes.length < PROVEDORES.length && (
-              <button
-                type="button"
-                className="-mb-px border-0 border-b-2 border-transparent bg-transparent px-2.5 py-1.5 text-[13px] text-fg-2 hover:text-fg"
-                aria-label="Adicionar agente"
-                title="Adicionar agente"
-                aria-expanded={adicionando}
-                onClick={() => setAdicionando(!adicionando)}
-              >
-                +
-              </button>
-            )}
-            <button
-              type="button"
-              aria-current={vendoPlano ? "true" : undefined}
-              onClick={() => setVendoPlano(true)}
-              className={`-mb-px flex items-center gap-1.5 border-0 border-b-2 bg-transparent px-2.5 py-1.5 text-[13px] ${
-                vendoPlano ? "border-fg font-semibold text-fg" : "border-transparent text-fg-2 hover:text-fg"
-              }`}
-            >
-              <ListTodo size={14} aria-hidden="true" />
-              Plano
-            </button>
-          </div>
-          <span className="row-sub min-w-0 flex-1 basis-24 px-2 text-xs" title={a.atividade}>
-            {a.atividade}
-          </span>
-          {outros.map((o) => (
-            <Button
-              key={o.provedor}
-              className="mb-1 px-2.5 py-1 text-xs"
-              disabled={!a.ultimoResumo}
-              title={a.ultimoResumo ? `Envia o último resumo do ${nomeIa} para o ${NOME_PROVEDOR[o.provedor]} continuar ou revisar` : `O ${nomeIa} ainda não tem resumo`}
-              onClick={() => passarPara(o)}
-            >
-              Passar para {NOME_PROVEDOR[o.provedor]}
-            </Button>
-          ))}
-        </div>
       </div>
 
-      {a.isolado && <CopiaIsolada projetoId={p.id} agente={a} confirma={confirmaCopia} setConfirma={setConfirmaCopia} />}
+      <EquipeAgora
+        projeto={p}
+        escolhido={a.provedor}
+        perfis={perfis}
+        onEscolher={(provedor) => {
+          setVendoPlano(false);
+          onAba(provedor);
+        }}
+        onResponder={(provedor, pid, ok, sempre) => void responder(p.id, provedor, pid, ok, sempre)}
+        onAdicionar={() => setAdicionando(!adicionando)}
+        adicionando={adicionando}
+      />
+
+      <div role="group" aria-label="Vista do projeto" className="flex border-b border-line px-5 max-md:px-4">
+        {[
+          { nome: "Conversa", plano: false, icone: <MessagesSquare size={14} aria-hidden="true" /> },
+          { nome: "Plano", plano: true, icone: <ListTodo size={14} aria-hidden="true" /> },
+        ].map((v) => (
+          <button
+            key={v.nome}
+            type="button"
+            aria-current={vendoPlano === v.plano ? "true" : undefined}
+            onClick={() => setVendoPlano(v.plano)}
+            className={`-mb-px flex items-center gap-1.5 border-0 border-b-2 bg-transparent px-2.5 py-1.5 text-[13px] max-md:min-h-11 ${
+              vendoPlano === v.plano ? "border-fg font-semibold text-fg" : "border-transparent text-fg-2 hover:text-fg"
+            }`}
+          >
+            {v.icone}
+            {v.nome}
+          </button>
+        ))}
+      </div>
+
+      {a.isolado && <CopiaIsolada key={a.provedor} projetoId={p.id} agente={a} confirma={confirmaCopia} setConfirma={setConfirmaCopia} />}
 
       {juntos.length > 1 && (
         <p className="dica m-0 border-b border-line px-5 py-1.5" role="status">
@@ -388,32 +380,9 @@ export function ProjetoAberto({
       )}
 
       {vendoPlano && <Plano projetoId={p.id} provedores={p.agentes.map((x) => x.provedor)} plano={plano} recarregar={() => void recarregar()} />}
-      <div ref={conversaRef} hidden={vendoPlano} role="log" aria-label={`Conversa de ${nomeAgente}`} className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-[18px] *:shrink-0">
-        {a.log.length === 0 && <p className="dica">Nenhuma mensagem ainda. Escreva abaixo para começar.</p>}
-        <Conversa log={a.log} logCompleto={logCompleto} />
-        {a.permissoes.map((pd, i) => (
-          <PedidoPermissao
-            key={pd.id}
-            pedido={pd}
-            provedor={a.provedor}
-            principal={i === 0}
-            onResponder={(ok, sempre) => responder(p.id, a.provedor, pd.id, ok, sempre)}
-          />
-        ))}
-        {/* Enter e Esc também respondem pedidos de outra aba: o pedido precisa estar à vista antes de aprovar. */}
-        {outros
-          .filter((o) => o.permissoes.length)
-          .map((o) => (
-            <div key={o.provedor} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-need">
-              <span className="min-w-0 truncate">
-                {NOME_PROVEDOR[o.provedor]} pede: <span className="font-mono text-xs">{o.permissoes[0].resumo}</span>
-              </span>
-              <button type="button" className="border-0 bg-transparent p-0 underline" onClick={() => onAba(o.provedor)}>
-                Ver
-              </button>
-              {proximo?.provedor === o.provedor && <span className="dica">Enter permite · Esc nega</span>}
-            </div>
-          ))}
+      <div ref={conversaRef} hidden={vendoPlano} role="log" aria-label={`Conversa de ${p.nome}`} className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-[18px] *:shrink-0 max-md:px-4">
+        {linha.length === 0 && <p className="dica">Nenhuma mensagem ainda. Escreva abaixo para começar.</p>}
+        <Conversa linha={linha} logCompleto={logCompleto} varios={varios} projetoId={p.id} />
         {a.status === "pausado_limite" && (
           <div className="flex flex-col items-start gap-2 text-[13px]">
             <p className="dica m-0 text-[13px]">
@@ -440,7 +409,7 @@ export function ProjetoAberto({
                 Entrar na conta {nomePerfil(a.perfil)}
               </Button>
             ) : (
-              <Button variant="solido" onClick={() => enviar("Corrija o erro e continue.")}>
+              <Button variant="solido" onClick={() => post(`${base}/mensagem`, { texto: "Corrija o erro e continue." })}>
                 Pedir para corrigir
               </Button>
             )}
@@ -448,14 +417,33 @@ export function ProjetoAberto({
           </div>
         )}
         {a.filaPendente > 0 && (
-          <p className="dica">{a.filaPendente === 1 ? "1 mensagem na fila" : `${a.filaPendente} mensagens na fila`}</p>
+          <p className="dica">{varios && `${nomeIa}: `}
+            {a.filaPendente === 1 ? "1 mensagem na fila" : `${a.filaPendente} mensagens na fila`}</p>
         )}
       </div>
 
       {faixaVoz}
+      {!vendoPlano && sugestoes.length > 0 && (
+        <div role="listbox" aria-label="Falar direto com" className="flex flex-wrap gap-1.5 border-t border-line px-4 pt-2">
+          {sugestoes.map((x, i) => (
+            <button
+              key={x.provedor}
+              type="button"
+              role="option"
+              aria-selected={i === 0}
+              className={`flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-[13px] hover:bg-raised max-md:min-h-11 ${i === 0 ? "bg-raised" : "bg-transparent"}`}
+              onClick={() => completar(x.provedor)}
+            >
+              <span className={`dot s-${x.status} mt-0`} aria-hidden="true" />@{x.provedor}
+              <span className="dica">{NOME_PROVEDOR[x.provedor]}</span>
+            </button>
+          ))}
+          <span className="dica self-center">Tab completa</span>
+        </div>
+      )}
       <form
         hidden={vendoPlano}
-        className="flex items-center gap-2 border-t border-line px-4 py-3"
+        className="flex items-center gap-2 border-t border-line px-4 py-3 max-md:sticky max-md:bottom-0 max-md:bg-bg max-md:px-3"
         onSubmit={(e) => {
           e.preventDefault();
           void enviar(texto);
@@ -468,17 +456,23 @@ export function ProjetoAberto({
             value={destino}
             onChange={(e) => setDestino(e.target.value as "projeto" | "assistente")}
           >
-            <option value="projeto">{nomeIa}</option>
+            <option value="projeto">Equipe</option>
             <option value="assistente">Assistente</option>
           </select>
         )}
         <input
           className="campo min-w-0 flex-1"
-          aria-label={destino === "assistente" ? "Mensagem para o assistente" : `Mensagem para ${nomeAgente}`}
-          placeholder={destino === "assistente" ? "Mensagem para o assistente" : `Mensagem para ${nomeAgente}`}
+          aria-label={destino === "assistente" ? "Mensagem para o assistente" : `Mensagem para ${p.nome}`}
+          placeholder={destino === "assistente" ? "Mensagem para o assistente" : varios ? `Para o ${NOME_PROVEDOR[principal.provedor]}. Use @ para outra IA` : `Mensagem para ${p.nome}`}
           autoComplete="off"
           value={texto}
           onChange={(e) => setTexto(e.target.value)}
+          onKeyDown={(e) => {
+            if (destino === "projeto" && sugestoes.length && (e.key === "Tab" || e.key === "Enter")) {
+              e.preventDefault();
+              completar(sugestoes[0].provedor);
+            }
+          }}
         />
         {botaoMic}
         <Button type="submit" variant={outraAcao ? "contorno" : "solido"} disabled={!texto.trim()}>
