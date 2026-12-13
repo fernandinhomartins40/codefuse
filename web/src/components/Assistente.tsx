@@ -3,6 +3,7 @@ import type { EstadoModeloVoz } from "../../../src/tipos";
 import type { VozPiper } from "../../../src/jarvis/contratos";
 import { Button } from "@/components/ui/button";
 import type { Assistente } from "@/lib/assistente";
+import { MessageCircle } from "lucide-react";
 
 const NOMES_VOZ: Record<VozPiper, string> = {
   "miro-high": "Miro (masculina, padrão)",
@@ -16,12 +17,7 @@ const NOMES_VOZ: Record<VozPiper, string> = {
 const ROTULO_FASE = { parado: "Microfone desligado", ouvindo: "Ouvindo", pensando: "Pensando", falando: "Falando" };
 const palavraDe = (a: Assistente) => a.estado?.preferencias.palavraAtivacao ?? "Jarvis";
 
-const IconeConversa = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-    <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />
-    <path d="M9 10v4M12 8.5v7M15 10v4" />
-  </svg>
-);
+const IconeConversa = () => <MessageCircle size={16} aria-hidden="true" />;
 
 /**
  * Indicador sempre visível na barra superior: estado do microfone, com um clique para pausar e retomar

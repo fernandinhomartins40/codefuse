@@ -3,19 +3,10 @@ import type { PerfilResumo } from "../../../src/tipos";
 import { NOME_PROVEDOR } from "@/lib/projetos";
 import { IndicadorPonte } from "@/components/Ponte";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Mic, Search, SunMoon } from "lucide-react";
 
-const IconeMic = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-    <rect x="9" y="3" width="6" height="11" rx="3" />
-    <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-  </svg>
-);
-const IconeTema = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-    <circle cx="12" cy="12" r="8" />
-    <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" />
-  </svg>
-);
+const IconeMic = () => <Mic size={16} aria-hidden="true" />;
+const IconeTema = () => <SunMoon size={16} aria-hidden="true" />;
 
 export function BarraSuperior(props: {
   perfis: PerfilResumo[];
@@ -47,10 +38,7 @@ export function BarraSuperior(props: {
         title="Buscar projeto (Ctrl K)"
         className="flex max-w-[360px] min-w-[140px] flex-1 max-sm:max-w-[34px] max-sm:min-w-[34px] max-sm:justify-center max-sm:px-0 items-center gap-2 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-left text-[13px] text-fg-3"
       >
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-          <circle cx="11" cy="11" r="7" />
-          <path d="m20 20-3.5-3.5" />
-        </svg>
+        <Search size={14} aria-hidden="true" />
         <span className="flex-1 truncate max-sm:hidden">Buscar projeto</span>
         <span className="kbd max-sm:hidden">Ctrl K</span>
       </button>
