@@ -63,13 +63,17 @@ function validar(corpo: Record<string, unknown>, parcial: boolean): Partial<Tare
     if (m.length > MAX_MOTIVO) throw new ErroPlano(400, `Motivo com mais de ${MAX_MOTIVO} letras.`);
     saida.motivo = m || undefined;
   }
+  if (corpo.resultado !== undefined) {
+    const r = typeof corpo.resultado === "string" ? corpo.resultado.trim().slice(0, MAX_MOTIVO) : "";
+    saida.resultado = r || undefined;
+  }
   return saida;
 }
 
 /** O motivo só existe em tarefa bloqueada; campos vazios saem do JSON. */
 function limpar(t: Tarefa): Tarefa {
-  const { provedor, motivo, ...resto } = t;
-  return { ...resto, ...(provedor && { provedor }), ...(t.estado === "bloqueado" && motivo && { motivo }) };
+  const { provedor, motivo, resultado, ...resto } = t;
+  return { ...resto, ...(provedor && { provedor }), ...(t.estado === "bloqueado" && motivo && { motivo }), ...(resultado && { resultado }) };
 }
 
 export function criarTarefa(projetoId: string, corpo: Record<string, unknown>): Tarefa {

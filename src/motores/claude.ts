@@ -1,3 +1,4 @@
+import { IDIOMA } from "./idioma.js";
 // Motor do Claude: Claude Agent SDK. Extraído da Sessao (antes só Claude); o comportamento é o mesmo.
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
@@ -58,6 +59,7 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
           includePartialMessages: true, // o texto aparece enquanto ele escreve
           permissionMode: "acceptEdits", // sem isto o SDK usa 'auto' (RF-09)
           settingSources: ["user", "project", "local"],
+          systemPrompt: { type: "preset", preset: "claude_code", append: IDIOMA }, // o dono só lê português
           // Opcional: usar o Claude Code instalado na máquina em vez do binário do SDK.
           pathToClaudeCodeExecutable: process.env.CLAUDE_EXECUTAVEL || undefined,
           // MCP do codefuse: as ferramentas dele rodam sem pedido no painel (o turno de mídia pede o que precisar).

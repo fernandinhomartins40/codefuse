@@ -1,3 +1,4 @@
+import { IDIOMA } from "./idioma.js";
 // Motor Codex: fala com o `codex app-server` (JSON-RPC por stdio) para o cliente aprovar comandos e alterações.
 // Política: approvalPolicy "untrusted" + sandbox "workspace-write". O Codex só roda sozinho comandos de leitura
 // conhecidos; o resto vira pedido de aprovação no painel. Pedidos de alteração de arquivo com todos os arquivos
@@ -271,7 +272,7 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
     t ??= await pedir<P.ThreadStartResponse>("thread/start", base, PRAZO.partidaMs);
     threadId = t.thread.id;
     op.eventos.sessao(threadId);
-    const input: P.UserInputText[] = [{ type: "text", text: op.texto, text_elements: [] }];
+    const input: P.UserInputText[] = [{ type: "text", text: op.texto + IDIOMA, text_elements: [] }];
     const r = await pedir<P.TurnStartResponse>("turn/start", { threadId, input, ...(op.modelo && { model: op.modelo }), ...(op.esforco && { effort: op.esforco }) } satisfies P.TurnStartParams, PRAZO.partidaMs);
     turnId = r.turn.id;
     if (op.sinal.aborted) parar();

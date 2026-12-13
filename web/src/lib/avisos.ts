@@ -13,6 +13,7 @@ const primeiraFrase = (t = "") => t.replace(/[*#`_>|]+/g, "").split(/\n|(?<=[.!?
  * Sem projeto à mão, volta ao texto do servidor.
  */
 export function avisoFalado(motivo: string, projeto?: ProjetoResumo, provedor?: Provedor, texto = ""): string {
+  if (motivo === "plano") return texto; // o coordenador já manda a frase pronta
   if (!projeto) return textoFalado(texto, provedor);
   const ia = provedor ? `o ${NOME_PROVEDOR[provedor]}` : projeto.agentes.length === 1 ? `o ${NOME_PROVEDOR[projeto.agentes[0].provedor]}` : "a equipe";
   const Ia = ia.charAt(0).toUpperCase() + ia.slice(1);

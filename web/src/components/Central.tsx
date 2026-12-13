@@ -165,6 +165,7 @@ export function Central({
   useLayoutEffect(() => {
     nucleo.current?.atualizar({
       estado,
+      tom: projetos.flatMap((x) => trabalhando(x))[0],
       cx: lugar.cx,
       cy: lugar.cy,
       r: lugar.r,

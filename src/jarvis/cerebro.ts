@@ -158,7 +158,7 @@ export const FERRAMENTAS: Ferramenta[] = [
     nome: "pedir_ao_coordenador",
     final: true,
     descricao:
-      "Passa um pedido ao coordenador do projeto, que divide em tarefas para as IAs e espera o ok do Luiz. É o caminho normal para trabalho novo quando o Luiz não disse qual IA.",
+      "Passa um pedido ao coordenador do projeto: ele planeja, escolhe a melhor IA para cada parte, pergunta o que faltar e espera o ok do Luiz. É o caminho de todo trabalho novo, mesmo quando o Luiz cita uma IA.",
     parametros: { projetoId: { type: "string", description: "id do projeto" }, texto: { type: "string", description: "o pedido completo" } },
     executar(a, f, falas) {
       const p = acharProjeto(f, a.projetoId);
@@ -175,7 +175,7 @@ export const FERRAMENTAS: Ferramenta[] = [
     nome: "enviar_mensagem",
     final: true,
     descricao:
-      "Envia uma instrução direto para uma IA de um projeto, quando o Luiz disser qual. Reescreva o pedido falado como instrução clara. Se o projeto tem mais de um agente, diga qual.",
+      "Envia uma mensagem direto para uma IA, sem plano. Só quando o Luiz pedir para falar direto com ela. Reescreva o pedido falado como instrução clara.",
     parametros: {
       projetoId: { type: "string", description: "id do projeto" },
       texto: { type: "string", description: "instrução completa" },

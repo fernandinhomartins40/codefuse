@@ -4,6 +4,7 @@
 // isolada: isso é sempre do dono.
 import { URL_PADRAO } from "./jarvis/cerebro.js";
 import { custo, type UsoTokens } from "./voz/credito.js";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DADOS, gravarAtomico, lerJsonDeDados } from "./config.js";
 import { criarTarefa, editarTarefa, listarTarefas, ondeParei, apagarTarefa } from "./plano.js";
@@ -17,7 +18,9 @@ import type { EntradaLog, EstadoTarefa, EventoWs, Tarefa } from "./tipos.js";
 
 /** Uma pergunta ao modelo: instrução de sistema e texto do usuário; devolve o texto da resposta. */
 /** json: a resposta tem de ser um objeto JSON (o prompt precisa dizer isso). */
-export type Pensar = (sistema: string, usuario: string, json?: boolean) => Promise<string>;
+export type Pensar = (sistema: string, usuario: string, json?: boolean, forte?: boolean) => Promise<string>;
+/** O modelo forte do DeepSeek, para decidir o plano. */
+export const MODELO_FORTE = "deepseek-v4-pro";
 
 export const SEM_CHAVE_COORDENADOR = "Sem a chave do DeepSeek: mandei direto para a IA principal. Cadastre a chave do DeepSeek em Preferências do Fuseco.";
 
@@ -31,7 +34,7 @@ const FALHAS: Record<number, string> = {
 /** Chat completions compatível com OpenAI, sem streaming. A chave só vai no cabeçalho; nunca é logada. */
 export function criarPensar(o: IaPaga & { fetch?: typeof fetch; aoChamar?: () => void; aoGastar?: (uso: UsoTokens | undefined) => void }): Pensar {
   const buscar = o.fetch ?? fetch;
-  return async (sistema, usuario, json) => {
+  return async (sistema, usuario, json, forte) => {
     const chave = o.chave()?.trim();
     if (!chave) throw new Error(`Falta a chave ${o.nome}.`);
     let r: Response;
@@ -41,7 +44,7 @@ export function criarPensar(o: IaPaga & { fetch?: typeof fetch; aoChamar?: () =>
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${chave}` },
         body: JSON.stringify({
-          model: o.modelo,
+          model: forte && o.url === URL_PADRAO ? MODELO_FORTE : o.modelo,
           messages: [
             { role: "system", content: sistema },
             { role: "user", content: usuario },
@@ -87,6 +90,10 @@ interface Passo {
   instrucao: string;
   depende: string[]; // ids das tarefas que terminam antes
   arquivos?: string[]; // mídia entregue, passada às tarefas que dependem desta
+  tentativas?: number; // vezes que o coordenador já pediu para refazer ou passou para outra IA
+  tentou?: Provedor[]; // IAs que já pegaram esta tarefa
+  resultado?: string; // o que a IA relatou, passado às tarefas que dependem desta
+  porque?: string; // por que o coordenador escolheu esta IA
 }
 interface Proposta {
   pedido: string;
@@ -113,17 +120,33 @@ const MAX_PASSOS = 8;
 
 // Medido em 13/12/2026 com seis pedidos: estas regras sem raciocínio acertam a ordem em todos, em 1,7 s e US$ 0,0002;
 // com o raciocínio do modelo ligado eram 4,9 s e US$ 0,0006. O texto fixo vem primeiro: repetido, sai do cache (50 vezes mais barato).
-const SISTEMA_PLANO = `Você é o coordenador de um projeto no Fuseco. O dono pede algo; você divide no menor número de tarefas para as IAs do projeto e diz a ordem.
+// O plano usa o modelo mais forte do DeepSeek (cerca de US$ 0,002 por plano): é a decisão que mais pesa no resultado.
+// O resto (correção de fala, resumo, memória) fica no rápido. A escolha da IA é do modelo; o código só confere se ela
+// existe no projeto e está livre (rotear com regras fixas e deixar o modelo classificar é o que a comunidade recomenda).
+const SISTEMA_PLANO = `Você é o coordenador de um projeto no Fuseco. Antes de mandar qualquer coisa às IAs, você entende o pedido, planeja e conversa com o dono.
 Responda só com JSON:
-{"resposta": "uma frase curta para o dono", "tarefas": [{"titulo": "até 60 letras", "tipo": "codigo", "instrucao": "o que fazer e o resultado esperado, em até 2 frases", "depende": [], "ia": null}]}
-Tipos: "codigo" (código, textos, comandos, SVG e revisão), "imagem" (gerar uma imagem), "video" (gerar um vídeo).
-Regras:
-- Correção ou mudança simples é UMA tarefa, já com o teste. Separe só o que outra IA faz ou o que precisa esperar outra coisa. No máximo ${MAX_PASSOS}.
-- A lista vai na ordem de execução. Imagem e vídeo vêm antes do código que os usa, e esse código lista o número deles em "depende" (começa em 1). Revisar e testar dependem do que revisam ou testam.
-- "ia": "claude", "codex" ou "antigravity" só quando o dono disser o nome da IA para aquela tarefa. Senão, null.
-- As IAs conhecem o código: diga o objetivo, sem ensinar o passo a passo nem inventar arquivos.
-- Pergunta ou conversa: responda em "resposta" com o que se sabe do projeto, e "tarefas" vazio.
-Exemplo. Pedido: "põe um banner novo na home e pede pro Codex revisar". Tarefas: 1 imagem "Criar o banner"; 2 codigo "Colocar o banner na home", depende [1]; 3 codigo "Revisar a home", depende [2], ia "codex".
+{"resposta": "uma ou duas frases para o dono", "perguntas": [], "tarefas": [{"titulo": "até 60 letras", "tipo": "codigo", "instrucao": "o que fazer e o resultado esperado, em até 3 frases", "depende": [], "ia": "claude", "porque": "até 8 palavras"}]}
+
+Primeiro decida se dá para planejar:
+- Se falta algo essencial para fazer certo (qual tela, qual comportamento, onde fica), faça até 2 perguntas curtas em "perguntas" e deixe "tarefas" vazio. Não pergunte o que dá para descobrir olhando o código: isso é trabalho das IAs.
+- Pedido claro, mesmo que grande: planeje direto, sem perguntar.
+- Conversa ou pergunta sobre o projeto: responda em "resposta" com o que se sabe, sem tarefas.
+
+Tarefas:
+- Tipos: "codigo" (código, textos, comandos, SVG, revisão e testes), "imagem" (gerar uma imagem), "video" (gerar um vídeo).
+- Correção ou mudança simples é UMA tarefa, já com o teste. Separe o que pode correr em paralelo em IAs diferentes, ou o que precisa esperar outra coisa. No máximo ${MAX_PASSOS}.
+- A lista vai na ordem de execução. "depende" lista os números (começa em 1) das tarefas que precisam terminar antes. Imagem e vídeo vêm antes do código que os usa.
+- As IAs conhecem o código: diga o objetivo e o critério de pronto, sem ensinar o passo a passo nem inventar arquivos.
+- Termine pedidos de código com uma tarefa de revisão feita por OUTRA IA, quando o pedido não for trivial.
+
+Quem faz cada tarefa de código ("ia"), escolhendo entre as IAs do projeto que estão livres:
+- claude: arquitetura, mudanças grandes em vários arquivos, telas e design com bom gosto, código delicado (pagamento, segurança, dados), revisão final.
+- codex: tarefas bem definidas e mecânicas, testes, scripts, migrações, investigar erros e lentidão rodando comandos, corrigir bugs localizados.
+- antigravity: pesquisa na internet e documentação de bibliotecas, textos e conteúdo, revisão de textos e de usabilidade, segunda opinião, protótipos rápidos.
+- Se o dono disse qual IA faz algo, obedeça. Espalhe o trabalho: não dê tudo para a mesma IA quando duas tarefas podem andar juntas. Evite IA ocupada ou no limite.
+- "porque": o motivo da escolha, curto, para o dono entender.
+
+Exemplo. Pedido: "põe um banner novo na home e pede pro Codex revisar". Tarefas: 1 imagem "Criar o banner"; 2 codigo "Colocar o banner na home", depende [1], ia "claude"; 3 codigo "Revisar a home", depende [2], ia "codex".
 Português do Brasil, frases curtas, sem exclamação.`;
 
 const SISTEMA_RESUMO = `Você resume onde um projeto parou, para o dono que acabou de abrir o projeto.
@@ -135,7 +158,7 @@ const OK = /^(?:ok|okay|pode|sim|comec\w*|manda|vai|bora|aprovado|segue)(?:[\s,.
 export const ehOk = (texto: string) => OK.test(semAcento(texto.trim()));
 
 /** JSON da resposta do modelo, mesmo dentro de ```json. Lança se não houver. */
-export function lerPlanoDoModelo(texto: string): { resposta: string; tarefas: { titulo: string; tipo: TipoPasso; instrucao: string; depende: number[]; ia?: Provedor }[] } {
+export function lerPlanoDoModelo(texto: string): { resposta: string; perguntas: string[]; tarefas: { titulo: string; tipo: TipoPasso; instrucao: string; depende: number[]; ia?: Provedor; porque?: string }[] } {
   const ini = texto.indexOf("{");
   const fim = texto.lastIndexOf("}");
   if (ini < 0 || fim < ini) throw new Error("O coordenador não entendeu a resposta da IA.");
@@ -148,9 +171,40 @@ export function lerPlanoDoModelo(texto: string): { resposta: string; tarefas: { 
       instrucao: String(t?.instrucao ?? t?.titulo ?? "").trim().slice(0, 4000),
       depende: (Array.isArray(t?.depende) ? t.depende : []).map(Number).filter((n: number) => Number.isInteger(n) && n >= 1 && n <= i),
       ia: PROVEDORES.find((p) => p === String(t?.ia ?? "").trim().toLowerCase()),
+      porque: String(t?.porque ?? "").trim().slice(0, 80) || undefined,
     }))
     .filter((t: { titulo: string }) => t.titulo);
-  return { resposta: String(bruto?.resposta ?? "").trim().slice(0, 600), tarefas };
+  const perguntas = (Array.isArray(bruto?.perguntas) ? bruto.perguntas : []).map((x: unknown) => String(x ?? "").trim()).filter(Boolean).slice(0, 2);
+  return { resposta: String(bruto?.resposta ?? "").trim().slice(0, 600), perguntas, tarefas };
+}
+
+/** Pedido no fim de cada tarefa: o coordenador lê sem gastar IA e sabe se acabou ou o que falta. */
+export const PEDIDO_DE_RELATO = "\n\nQuando terminar, feche a resposta com estas duas linhas:\nFeito: o que você fez, numa frase\nFalta: o que ficou sem fazer desta tarefa, ou nada";
+
+/** "Feito: ... / Falta: ..." no fim da resposta. Sem as linhas, undefined: a tarefa vale como feita, como antes. */
+export function lerRelato(texto: string): { feito?: string; falta?: string } | undefined {
+  const linha = (nome: string) => texto.match(new RegExp(`^\\W{0,4}${nome}\\W{0,4}:\\s*(.+)$`, "gim"))?.at(-1)?.replace(/^\W*\p{L}+\W*:\s*/u, "").replace(/[*_`]+/g, "").trim();
+  const feito = linha("Feito");
+  const falta = linha("Falta");
+  if (feito === undefined && falta === undefined) return undefined;
+  const nada = !falta || /^(?:(?:nada|nenhum[a]?|tudo feito|não falta)(?:\s|\W|$)|-+\W*$|n\/a\W*$)/i.test(falta);
+  return { feito: feito && curto(feito, 300), falta: nada ? undefined : curto(falta!.replace(/[.;!\s]+$/, ""), 300) }; // sem ponto: vai no meio da frase
+}
+
+/** Primeira frase com conteúdo, para quando a IA não mandou o relato. */
+const primeiraFrase = (t: string) => t.replace(/[*#`_>|]+/g, "").split(/\n|(?<=[.!?])\s/).map((x) => x.trim()).find((x) => x.length > 12);
+
+/** .fuseco/plano.md na pasta do projeto: o mesmo plano para todas as IAs, com o id e o relato de cada tarefa. */
+export function textoDoPlano(nome: string, pedido: string | undefined, tarefas: Tarefa[]): string {
+  const marca: Record<EstadoTarefa, string> = { falta: "[ ]", fazendo: "[~]", feito: "[x]", bloqueado: "[!]" };
+  return [
+    `# Plano do ${nome}`,
+    "Escrito pelo Fuseco, o coordenador. Cada IA recebe uma tarefa por vez; leia aqui o que as outras já fizeram. Não edite: o Fuseco reescreve a cada mudança.",
+    pedido ? `Pedido do dono: ${pedido}` : "",
+    ...tarefas.map((x) => `- ${marca[x.estado]} ${x.titulo}${x.provedor ? ` (${NOME_PROVEDOR[x.provedor]})` : ""} [id ${x.id.slice(0, 8)}]${x.resultado ? `\n  Feito: ${x.resultado}` : ""}${x.motivo ? `\n  Parado: ${x.motivo}` : ""}`),
+  ]
+    .filter(Boolean)
+    .join("\n\n") + "\n";
 }
 
 const curto = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : t);
@@ -162,6 +216,7 @@ export function criarCoordenador(d: DepsCoordenador) {
   // tarefas ficam no plano como estavam e o dono pede de novo. Guardar os acompanhamentos se isso incomodar.
   for (const [id, p] of Object.entries(bruto?.propostas ?? {})) if (p && !p.rodando && Array.isArray(p.passos)) salvo.propostas[id] = p;
   const resumindo = new Set<string>();
+  const duvidas = new Map<string, string>(); // projeto -> pedido que esperou resposta a uma pergunta do coordenador
   const ocupados = new Map<string, Set<Provedor>>(); // projeto -> IAs com uma tarefa do coordenador agora
 
   const gravar = () => {
@@ -185,13 +240,43 @@ export function criarCoordenador(d: DepsCoordenador) {
     const tarefas = listarTarefas(id);
     return { tarefas, resumo: resumo(id, tarefas), aguardando: !!salvo.propostas[id] && !salvo.propostas[id].rodando };
   }
-  const avisarPlano = (id: string) => d.transmitir({ tipo: "plano", projetoId: id, ...estadoPlano(id) });
+  const avisarPlano = (id: string) => {
+    d.transmitir({ tipo: "plano", projetoId: id, ...estadoPlano(id) });
+    escreverPlano(id);
+  };
+
+  /** Reescreve .fuseco/plano.md e o tira do git do dono (só na exclusão local, nada no .gitignore dele). */
+  function escreverPlano(id: string) {
+    const p = d.sessoes.get(id);
+    const tarefas = listarTarefas(id);
+    if (!p || !tarefas.length || !existsSync(p.projeto.pasta)) return;
+    try {
+      const pasta = join(p.projeto.pasta, ".fuseco");
+      mkdirSync(pasta, { recursive: true });
+      gravarAtomico(join(pasta, "plano.md"), textoDoPlano(p.projeto.nome, salvo.propostas[id]?.pedido, tarefas));
+      const git = join(p.projeto.pasta, ".git");
+      const exclui = join(git, "info", "exclude");
+      if (existsSync(git) && statSync(git).isDirectory() && !(existsSync(exclui) && readFileSync(exclui, "utf8").includes(".fuseco/"))) {
+        mkdirSync(join(git, "info"), { recursive: true });
+        appendFileSync(exclui, "\n.fuseco/\n");
+      }
+    } catch (e) {
+      console.error(`[coordenador] plano.md: ${(e as Error).message}`);
+    }
+  }
+
+  /** Fala ao dono pela voz e pelo aviso, além da linha do tempo: o que acabou, o que travou, quando precisa dele. */
+  function avisarDono(p: ProjetoSessoes, texto: string) {
+    falar(p, texto);
+    d.transmitir({ tipo: "atencao", projetoId: p.projeto.id, motivo: "plano", texto: `${p.projeto.nome}: ${texto.split("\n")[0]}` });
+  }
 
   /** IA de cada tipo: código na que o dono pediu, no Claude se ele está no projeto ou na principal; mídia na IA de mídia do projeto. */
   function iaDoTipo(p: ProjetoSessoes, tipo: TipoPasso, pedida?: Provedor): Provedor {
     if (tipo !== "codigo") return iaDeMidia(p.projeto, tipo);
-    if (pedida && p.agente(pedida)) return pedida;
-    return p.agente("claude") ? "claude" : p.principal.provedor;
+    const livre = (x: Provedor) => !!p.agente(x) && !["pausado_limite", "erro"].includes(p.agente(x)!.status);
+    if (pedida && p.agente(pedida) && (livre(pedida) || !PROVEDORES.some(livre))) return pedida;
+    return (["claude", "codex", "antigravity"] as Provedor[]).find(livre) ?? p.principal.provedor;
   }
 
   function descrever(p: ProjetoSessoes, prop: Proposta): string {
@@ -201,7 +286,7 @@ export function criarCoordenador(d: DepsCoordenador) {
       const t = tarefas.find((x) => x.id === s.tarefa);
       const deps = s.depende.map((x) => num.get(x)).filter(Boolean);
       const ia = t?.provedor ? NOME_PROVEDOR[t.provedor] : "";
-      return `${i + 1}. ${t?.titulo ?? "?"} (${ia}${deps.length ? `, depois da ${deps.join(" e ")}` : ""})`;
+      return `${i + 1}. ${t?.titulo ?? "?"} (${ia}${s.porque ? `: ${s.porque}` : ""}${deps.length ? `, depois da ${deps.join(" e ")}` : ""})`;
     });
     return linhas.join("\n");
   }
@@ -223,7 +308,8 @@ export function criarCoordenador(d: DepsCoordenador) {
     const pensar = d.pensar();
     if (!pensar) return;
     const id = p.projeto.id;
-    const ias = p.agentes.map((a) => NOME_PROVEDOR[a.provedor]).join(", ");
+    const situacao: Record<string, string> = { trabalhando: "ocupado", aguardando_permissao: "ocupado", pausado_limite: "no limite", erro: "com erro", em_espera: "na fila" };
+    const ias = p.agentes.map((a) => `${NOME_PROVEDOR[a.provedor]} (${situacao[a.status] ?? "livre"})`).join(", ");
     const anterior = salvo.propostas[id];
     const sabido = d.memoria?.cartao(id);
     const usuario = [
@@ -236,20 +322,23 @@ export function criarCoordenador(d: DepsCoordenador) {
       .join("\n\n");
     let plano;
     try {
-      plano = lerPlanoDoModelo(await pensar(SISTEMA_PLANO, usuario, true));
+      plano = lerPlanoDoModelo(await pensar(SISTEMA_PLANO, usuario, true, true));
     } catch (e) {
       return falar(p, `Não consegui montar o plano. ${(e as Error).message}`);
     }
     descartarProposta(id);
     if (!plano.tarefas.length) {
+      // Perguntas: o pedido fica guardado e a próxima mensagem do dono é a resposta.
+      if (plano.perguntas.length) duvidas.set(id, pedido);
       avisarPlano(id);
       gravar();
-      return falar(p, plano.resposta || "Não vi tarefa nesse pedido. Diga o que fazer.");
+      const texto = [plano.resposta, ...plano.perguntas].filter(Boolean).join("\n") || "Não vi tarefa nesse pedido. Diga o que fazer.";
+      return plano.perguntas.length ? avisarDono(p, texto) : falar(p, texto);
     }
     const passos: Passo[] = [];
     for (const t of plano.tarefas) {
       const tarefa = criarTarefa(id, { titulo: t.titulo, provedor: iaDoTipo(p, t.tipo, t.ia) });
-      passos.push({ tarefa: tarefa.id, tipo: t.tipo, instrucao: t.instrucao, depende: t.depende.map((n) => passos[n - 1].tarefa) });
+      passos.push({ tarefa: tarefa.id, tipo: t.tipo, instrucao: t.instrucao, depende: t.depende.map((n) => passos[n - 1].tarefa), porque: t.porque });
     }
     const prop: Proposta = { pedido, passos };
     salvo.propostas[id] = prop;
@@ -267,10 +356,31 @@ export function criarCoordenador(d: DepsCoordenador) {
     avisarPlano(id);
   }
 
-  function anexos(prop: Proposta, passo: Passo): string {
-    const arquivos = passo.depende.flatMap((t) => prop.passos.find((s) => s.tarefa === t)?.arquivos ?? []);
-    return arquivos.length ? `\n\nArquivos entregues na tarefa anterior:\n${arquivos.map((a) => `- ${a}`).join("\n")}` : "";
+  /** O que a tarefa recebe das anteriores: o relato de cada uma e os arquivos entregues. Só isso, nunca a conversa inteira. */
+  function anexos(prop: Proposta, passo: Passo, aqui?: { p: ProjetoSessoes; s: Sessao }): string {
+    const antes = passo.depende.map((t) => prop.passos.find((s) => s.tarefa === t)).filter((s): s is Passo => !!s);
+    const relatos = antes.filter((s) => s.resultado).map((s) => `- ${s.resultado}`);
+    const arquivos = antes.flatMap((s) => s.arquivos ?? []);
+    return [
+      relatos.length ? `\n\nO que as tarefas anteriores fizeram:\n${relatos.join("\n")}` : "",
+      arquivos.length ? `\n\nArquivos entregues na tarefa anterior:\n${arquivos.map((a) => `- ${a}`).join("\n")}` : "",
+      copias(antes, aqui),
+    ].join("");
   }
+
+  /** Com várias IAs cada uma trabalha numa cópia (worktree): diz onde ver o trabalho das tarefas anteriores. */
+  function copias(antes: Passo[], aqui?: { p: ProjetoSessoes; s: Sessao }): string {
+    if (!aqui) return "";
+    const outras = [...new Set(antes.map((x) => x.tentou?.at(-1)).filter((ia): ia is Provedor => !!ia && ia !== aqui.s.provedor))]
+      .map((ia) => aqui.p.agente(ia))
+      .filter((a): a is Sessao => !!a && a.pastaEfetiva !== aqui.s.pastaEfetiva);
+    if (!outras.length) return "";
+    const onde = outras.map((a) => `- ${NOME_PROVEDOR[a.provedor]}: ${a.pastaEfetiva}`).join("\n");
+    return `\n\nAs tarefas anteriores foram feitas em outra cópia do projeto; veja lá o que mudou:\n${onde}\nJuntar as cópias na pasta principal é com o dono, não faz parte desta tarefa.`;
+  }
+
+  /** Título da tarefa, para as falas. */
+  const tituloDe = (id: string, passo: Passo) => listarTarefas(id).find((x) => x.id === passo.tarefa)?.titulo ?? "a tarefa";
 
   function concluir(p: ProjetoSessoes, prop: Proposta, passo: Passo, ia: Provedor, estado: EstadoTarefa, motivo?: string) {
     ocupados.get(p.projeto.id)?.delete(ia);
@@ -279,26 +389,27 @@ export function criarCoordenador(d: DepsCoordenador) {
   }
 
   /** Código: manda pela fila do agente (ocupado, a tarefa espera a vez) e acompanha pelo status e pela linha do tempo. */
-  function despacharCodigo(p: ProjetoSessoes, prop: Proposta, passo: Passo, s: Sessao) {
-    const texto = `${passo.instrucao}${anexos(prop, passo)}`;
+  function despacharCodigo(p: ProjetoSessoes, prop: Proposta, passo: Passo, s: Sessao, extra = "") {
+    const n = prop.passos.indexOf(passo) + 1;
+    const cabeca = `Tarefa ${n} de ${prop.passos.length} do plano do Fuseco. O plano inteiro, com o que as outras IAs já fizeram, está em ${join(p.projeto.pasta, ".fuseco", "plano.md")} (fora do git: abra pelo caminho, se precisar).\n\n`;
+    const texto = `${cabeca}${extra}${passo.instrucao}${anexos(prop, passo, { p, s })}${PEDIDO_DE_RELATO}`;
+    passo.tentou = [...new Set([...(passo.tentou ?? []), s.provedor])];
+    let final = "";
     const arquivos: string[] = [];
     const aoRegistro = (e: EntradaLog) => {
       if (e.arquivo && e.tipo !== "ferramenta" && tipoDoArquivo(e.arquivo) && !arquivos.includes(e.arquivo)) arquivos.push(e.arquivo);
+      if (e.tipo === "claude" && e.autor !== "coordenador") final = e.texto;
     };
     let acabou = false;
     const conferir = () => {
       if (acabou || s.ocupado) return;
       // Ainda na fila: espera a vez (também depois de um erro de outra mensagem, que segura a fila até o dono agir).
       if (s.status === "pausado_limite" || s.status === "em_espera" || s.filaAtual.includes(texto)) return;
-      let fim: [EstadoTarefa, string?];
-      if (s.status === "erro") fim = ["bloqueado", s.atividade || "A IA encontrou um erro."];
-      else if (s.status === "parado") fim = ["bloqueado", "Interrompido."];
-      else fim = ["feito"];
       acabou = true;
       s.off("registro", aoRegistro);
       s.off("mudou", aoMudar);
       passo.arquivos = arquivos;
-      concluir(p, prop, passo, s.provedor, ...fim);
+      avaliar(p, prop, passo, s, final || s.ultimoResumo);
     };
     // O "pronto" sai com o turno ainda fechando (ocupado): confere depois que a Sessao termina o ciclo.
     const aoMudar = () => setImmediate(conferir);
@@ -306,6 +417,58 @@ export function criarCoordenador(d: DepsCoordenador) {
     s.on("mudou", aoMudar);
     void s.enviar(texto, "coordenador");
     conferir();
+  }
+
+  /**
+   * Fim de uma tarefa de código. Sem gastar IA: o relato da própria IA e o estado dela dizem o que fazer.
+   * Erro: pede de novo uma vez; depois passa para outra IA do projeto; sem saída, para e chama o dono.
+   * Relato com algo faltando: pede para terminar uma vez; depois para e chama o dono. Parado à mão: respeita.
+   */
+  function avaliar(p: ProjetoSessoes, prop: Proposta, passo: Passo, s: Sessao, final: string) {
+    const id = p.projeto.id;
+    const ia = s.provedor;
+    const nome = NOME_PROVEDOR[ia];
+    const titulo = tituloDe(id, passo);
+    const tentativas = passo.tentativas ?? 0;
+    const refazer = (outra: Sessao, extra: string, aviso: string) => {
+      passo.tentativas = tentativas + 1;
+      ocupados.get(id)?.delete(ia);
+      ocupados.get(id)?.add(outra.provedor);
+      if (outra !== s) {
+        try {
+          editarTarefa(id, passo.tarefa, { provedor: outra.provedor });
+        } catch {
+          // apagada à mão
+        }
+        avisarPlano(id);
+      }
+      falar(p, aviso);
+      // Depois do turno fechar: dentro dele a sessão ainda está ocupada e, com erro, seguraria a fila.
+      setTimeout(() => despacharCodigo(p, prop, passo, outra, extra), 0);
+    };
+    if (s.status === "parado") return concluir(p, prop, passo, ia, "bloqueado", "Você parou a IA.");
+    if (s.status === "erro") {
+      const erro = curto(s.atividade || "erro sem detalhe", 300);
+      if (tentativas < 1) return refazer(s, `A tentativa anterior parou com este erro: ${erro}. Descubra a causa, corrija e termine.\n\n`, `O ${nome} parou com erro em "${titulo}". Pedi para ele tentar de novo.`);
+      const outra = p.agentes.find((x) => x !== s && !passo.tentou?.includes(x.provedor) && x.status !== "pausado_limite" && x.status !== "erro" && !ocupados.get(id)?.has(x.provedor));
+      if (outra && tentativas < 2)
+        return refazer(outra, `O ${nome} tentou esta tarefa e parou com este erro: ${erro}. Veja o que ele deixou feito e termine.\n\n`, `O ${nome} não conseguiu "${titulo}". Passei para o ${NOME_PROVEDOR[outra.provedor]}.`);
+      avisarDono(p, `"${titulo}" travou: ${erro}. Preciso de você para seguir.`);
+      return concluir(p, prop, passo, ia, "bloqueado", erro);
+    }
+    const relato = lerRelato(final);
+    passo.resultado = curto(`${nome}: ${relato?.feito ?? primeiraFrase(final) ?? titulo}`, 320);
+    try {
+      editarTarefa(id, passo.tarefa, { resultado: passo.resultado });
+    } catch {
+      // apagada à mão
+    }
+    if (relato?.falta) {
+      if (tentativas < 1) return refazer(s, `Na tentativa anterior ficou faltando: ${relato.falta}. Termine isso.\n\n`, `O ${nome} disse que faltou ${relato.falta}. Pedi para terminar.`);
+      avisarDono(p, `"${titulo}" ficou pela metade: ${relato.falta}. Preciso de você para decidir.`);
+      return concluir(p, prop, passo, ia, "bloqueado", `Faltou: ${relato.falta}`);
+    }
+    concluir(p, prop, passo, ia, "feito");
   }
 
   /** Imagem e vídeo: o mesmo gerar_imagem / gerar_video que as IAs usam, direto na IA de mídia do projeto. */
@@ -359,9 +522,11 @@ export function criarCoordenador(d: DepsCoordenador) {
     ocupados.delete(id);
     gravar();
     avisarPlano(id);
-    if (!bloqueadas.length && !presas) return falar(p, feitas === 1 ? "Pronto. A tarefa foi feita." : `Pronto. As ${feitas} tarefas foram feitas.`);
+    const feitos = prop.passos.map((x) => x.resultado).filter(Boolean);
+    if (!bloqueadas.length && !presas)
+      return avisarDono(p, `${feitas === 1 ? "Pronto, a tarefa foi feita." : `Pronto, as ${feitas} tarefas foram feitas.`}${feitos.length ? `\n${feitos.map((x) => `- ${x}`).join("\n")}` : ""}`);
     const motivos = bloqueadas.map((t) => `${t.titulo}: ${t.motivo ?? "bloqueada"}`).join("\n");
-    falar(p, `Parei. ${feitas} de ${tarefas.length} feitas.\n${motivos}${presas ? `\n${presas === 1 ? "1 tarefa espera" : `${presas} tarefas esperam`} a bloqueada.` : ""}`);
+    avisarDono(p, `Parei com ${feitas} de ${tarefas.length} feitas. Preciso de você.\n${motivos}${presas ? `\n${presas === 1 ? "1 tarefa espera" : `${presas} tarefas esperam`} a bloqueada.` : ""}`);
   }
 
   /** Começar: o dono aprovou o plano proposto. Lança se não há plano esperando. */
@@ -389,7 +554,9 @@ export function criarCoordenador(d: DepsCoordenador) {
     }
     p.principal.registrar("voce", texto, { autor: "voce", para: "coordenador" });
     if (prop && ehOk(texto)) return comecar(id);
-    await propor(p, prop ? prop.pedido : texto, prop ? texto : undefined);
+    const antes = duvidas.get(id);
+    duvidas.delete(id);
+    await propor(p, prop ? prop.pedido : antes ? `${antes}\nResposta do dono à pergunta do coordenador: ${texto}` : texto, prop ? texto : undefined);
   }
 
   // ---------- Onde parei ----------

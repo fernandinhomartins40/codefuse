@@ -457,3 +457,5 @@ a.botao.claro { color: #000; }
 @media (prefers-reduced-motion: reduce) {
   .gira, .fazendo .sinal svg, .vivo .rosto i, .vivo .rosto::before, .trabalho.vivo .agora, .pensando, .escrevendo > :last-child::after { animation: none !important; }
 }
+.cartao-plano li small.feito-por { color: var(--c-ink3); }
+.tarefa small { display: block; margin-bottom: 2px; font-size: 11.5px; color: var(--c-ink3); }

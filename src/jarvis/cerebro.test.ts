@@ -143,8 +143,7 @@ test("ferramentas com agente: pergunta qual quando há mais de um, repassa o pro
     ["parar", "loja"],
     ["liberar", "loja", "codex"],
   ]);
-  assert.match(PERSONA, /Se o Luiz não disse qual IA, não pergunte: passe ao coordenador/);
-  assert.match(PERSONA, /"Pede pro Codex", "manda o Antigravity", "o Claude"/);
+  assert.match(PERSONA, /SEMPRE pedir_ao_coordenador[\s\S]*Se o Luiz disse qual IA quer, escreva isso no pedido/);
 });
 
 test("conversar emite frases na ordem e fim; manda chave e modelo sem pensamento", async () => {

@@ -9,7 +9,7 @@ import type { EventoWs } from "./tipos.js";
 
 const DADOS = mkdtempSync(join(tmpdir(), "painel-coord-"));
 process.env.PAINEL_DADOS = DADOS;
-const { criarCoordenador, ehOk, lerPlanoDoModelo, SEM_CHAVE_COORDENADOR } = await import("./coordenador.js");
+const { criarCoordenador, ehOk, lerPlanoDoModelo, lerRelato, SEM_CHAVE_COORDENADOR } = await import("./coordenador.js");
 const { ProjetoSessoes } = await import("./sessoes.js");
 const { listarTarefas } = await import("./plano.js");
 
@@ -144,7 +144,7 @@ test("pedido vira plano proposto e nada vai às IAs antes do ok; depois do ok a 
   assert.equal(c.estadoPlano(id).aguardando, false);
   // O pedido ao Claude aparece como do coordenador, e a fala final diz que acabou.
   assert.ok(p.linha.some((e) => e.tipo === "voce" && e.autor === "coordenador" && e.agente === "claude"));
-  assert.equal(coordenador("").at(-1), "Pronto. As 2 tarefas foram feitas.");
+  assert.match(coordenador("").at(-1) ?? "", /^Pronto, as 2 tarefas foram feitas\.\n- Claude: /);
 });
 
 test("Começar pela rota e ajuste: outro texto refaz o plano com o ajuste", async () => {
@@ -184,7 +184,8 @@ test("IA ocupada recebe a tarefa na fila; erro bloqueia e a dependente espera; p
   await c.receber(id, "faz o código");
   await c.receber(id, "ok");
   assert.equal(listarTarefas(id)[0].estado, "fazendo");
-  assert.deepEqual(claude.filaAtual, ["faça o código"]); // na fila dela, sem furar
+  assert.equal(claude.filaAtual.length, 1); // na fila dela, sem furar
+  assert.match(claude.filaAtual[0], /^Tarefa 1 de 2 do plano do Fuseco[\s\S]*faça o código[\s\S]*Feito: [\s\S]*Falta: /); // com o plano e o pedido de relato
   motores.claude.resultado = { ok: false, erro: "Falhou o build." };
   motores.claude.liberar(); // o trabalho do dono termina com erro: a Sessao segura a fila
   await esperar(() => !claude.ocupado);
@@ -193,7 +194,13 @@ test("IA ocupada recebe a tarefa na fila; erro bloqueia e a dependente espera; p
   // O dono manda outra mensagem, a fila segue e a tarefa do coordenador também falha.
   motores.claude.segurar = false;
   void claude.enviar("segue", "voce");
+  // Primeiro erro da tarefa: o coordenador pede de novo à mesma IA (sem outra IA no projeto, não passa adiante).
+  await esperar(() => coordenador("").some((t) => t.includes("Pedi para ele tentar de novo")));
+  await esperar(() => !claude.ocupado && claude.filaAtual.length === 1 && claude.filaAtual[0].startsWith("Tarefa 1")); // a nova tentativa espera atrás do "segue", que falhou
+  motores.codex.resultado = { ok: false, erro: "Falhou o build." }; // a outra IA também falha
+  void claude.enviar("mais uma", "voce");
   await esperar(() => coordenador("").at(-1)!.startsWith("Parei"));
+  assert.ok(coordenador("").some((t) => t.includes("Passei para o Codex")));
   assert.deepEqual(listarTarefas(id).map((t) => t.estado), ["bloqueado", "falta"]);
   assert.match(listarTarefas(id)[0].motivo ?? "", /Falhou o build/);
   assert.match(coordenador("").at(-1)!, /1 tarefa espera a bloqueada/);
@@ -236,4 +243,11 @@ test("onde parei: a IA resume ao abrir, em duas linhas, e não é chamada de nov
   assert.notEqual(c.estadoPlano(id).resumo, "Linha um.\nLinha dois.");
   c.abrir(id);
   await esperar(() => perguntas.length === 3);
+});
+
+test("relato da IA: Feito e Falta no fim, nada vira sem falta, sem ponto final na falta", () => {
+  assert.equal(lerRelato("Só texto, sem relato."), undefined);
+  assert.deepEqual(lerRelato("Mexi no preço.\n\n**Feito:** troquei o total.\nFalta: nada."), { feito: "troquei o total.", falta: undefined });
+  assert.equal(lerRelato("Feito: revisei\nFalta: nada desta tarefa")?.falta, undefined);
+  assert.deepEqual(lerRelato("Feito: li o código\nFalta: rodar os testes, sem npm aqui."), { feito: "li o código", falta: "rodar os testes, sem npm aqui" });
 });

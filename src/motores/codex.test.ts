@@ -48,7 +48,7 @@ readline.createInterface({ input: process.stdin }).on("line", (l) => {
     case "account/rateLimits/read": return ok({ rateLimits: { limitId: "codex", primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1700000000 }, secondary: null } });
     case "thread/start": return ok({ thread: { id: threadId, path: null } });
     case "thread/resume": if (m.params.threadId !== "t-velha") return out({ id: m.id, error: { code: -32600, message: "no rollout found" } }); threadId = "t-velha"; return ok({ thread: { id: threadId, path: null } });
-    case "turn/start": cenario = m.params.input[0].text; ok({ turn: { id: turnId, status: "inProgress", error: null, items: [] } }); return void rodar();
+    case "turn/start": cenario = m.params.input[0].text.split("\n\n(")[0]; ok({ turn: { id: turnId, status: "inProgress", error: null, items: [] } }); return void rodar();
     case "turn/interrupt": ok({}); return fim("interrupted");
   }
 });

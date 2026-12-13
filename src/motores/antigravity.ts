@@ -1,3 +1,4 @@
+import { IDIOMA } from "./idioma.js";
 // Motor do Antigravity (Google): `agy acp`, Agent Client Protocol por stdio (cliente em ./acp.ts).
 // Verificado com o agy 1.5.1 no Windows 11 (instalador oficial em %LOCALAPPDATA%\agy\bin\agy.exe).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -203,7 +204,7 @@ export function criarMotorAntigravity(comando: () => ComandoBase = () => ({ exe:
       for (const [configId, value] of [["model", op.modelo], ["thought_level", op.esforco]] as const)
         if (value) await cliente.pedir("session/set_config_option", { sessionId, configId, value }, 30_000).catch(() => {});
 
-      const r = await cliente.pedir("session/prompt", { sessionId, prompt: [{ type: "text", text: op.texto }] });
+      const r = await cliente.pedir("session/prompt", { sessionId, prompt: [{ type: "text", text: op.texto + IDIOMA }] });
       soltarTexto();
       if (op.sinal.aborted || r?.stopReason === "cancelled") return { ok: false, erro: "Interrompido." };
       // O agy 1.5.1 encerra com end_turn e só este texto quando a API falha (ex.: chave inválida); detalhes no log do agy.

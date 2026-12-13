@@ -37,7 +37,7 @@ async function tratar(m) {
       return ok(null);
     case "session/cancel": return;
     case "session/prompt": {
-      const s = p.sessionId, t = p.prompt[0].text;
+      const s = p.sessionId, t = p.prompt[0].text.split("\n\n(")[0]; // sem a regra do português
       if (t === "texto") {
         upd(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Olá, " } });
         upd(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "mundo" } });

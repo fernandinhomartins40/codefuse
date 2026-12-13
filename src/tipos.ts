@@ -69,6 +69,7 @@ export interface Tarefa {
   provedor?: Provedor; // IA responsável; sem ela, ninguém foi escolhido
   estado: EstadoTarefa;
   motivo?: string; // só em "bloqueado"
+  resultado?: string; // o que a IA disse que fez, numa linha (relato do fim da tarefa)
   criadaEm: number; // epoch ms
   atualizadaEm: number;
 }
@@ -168,7 +169,7 @@ export interface EstadoCompleto {
   projetos: ProjetoResumo[];
 }
 
-export type MotivoAtencao = "permissao" | "pronto" | "erro" | "espera" | "limite";
+export type MotivoAtencao = "permissao" | "pronto" | "erro" | "espera" | "limite" | "plano"; // plano: o coordenador fala, o texto já vem pronto
 
 /** Mensagens do servidor no WebSocket /ws. */
 export type EventoWs =

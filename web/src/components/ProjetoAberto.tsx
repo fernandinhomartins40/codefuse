@@ -44,6 +44,8 @@ function textoPassagem(de: AgenteResumo) {
  * Lugar do núcleo e das IAs. Sem conversa, o projeto ocupa o centro, como a Central. Com conversa, o núcleo desliza para a
  * esquerda (ou encolhe no topo, em tela estreita) e a conversa flutua no espaço que abriu.
  */
+const estreita0 = (w: number) => w < 960;
+
 function lugares(W: number, H: number, n: number, conversando: boolean) {
   if (W < 960) {
     const r = conversando ? 30 : Math.min(W * 0.2, H * 0.12);
@@ -150,18 +152,57 @@ export function ProjetoAberto({
   const fase = assistente.fase;
   const estado: EstadoNucleo = gravando ? "ouvindo" : fase === "ouvindo" || fase === "pensando" || fase === "falando" ? fase : "espera";
   const lugar = lugares(tamanho.w, tamanho.h, p.agentes.length, conversando);
-  const estreita = tamanho.w < 960;
+  // Cartões das IAs que o dono arrastou: fração da área, por projeto e por largura (computador ou celular).
+  const chaveSoltos = `orbita-projeto:${p.id}:${estreita0(tamanho.w) ? "cel" : "pc"}:${conversando ? "c" : "v"}`;
+  const [soltos, setSoltos] = useState<Record<string, { x: number; y: number }>>({});
+  useEffect(() => {
+    try {
+      setSoltos(JSON.parse(localStorage.getItem(chaveSoltos) ?? "{}") ?? {});
+    } catch {
+      setSoltos({});
+    }
+  }, [chaveSoltos]);
+  const arrasto = useRef<{ ia: string; dx: number; dy: number; x0: number; y0: number; moveu: boolean } | null>(null);
+  const [arrastando, setArrastando] = useState<string>();
+  p.agentes.forEach((x, i) => {
+    const s = soltos[x.provedor];
+    if (s && lugar.pontos[i]) lugar.pontos[i] = { x: s.x * tamanho.w, y: s.y * tamanho.h };
+  });
+  function mover(el: HTMLElement, ia: string, x: number, y: number) {
+    const mx = el.offsetWidth / 2 + 6;
+    const my = el.offsetHeight / 2 + 6;
+    const novo = { ...soltos, [ia]: { x: Math.min(tamanho.w - mx, Math.max(mx, x)) / tamanho.w, y: Math.min(tamanho.h - my, Math.max(my, y)) / tamanho.h } };
+    setSoltos(novo);
+    return novo;
+  }
+  // A cor da esfera é a da IA que fez algo por último entre as que estão trabalhando.
+  const ultimaAtiva = [...linha].reverse().find((e) => trabalhando.some((a) => a.provedor === e.agente))?.agente ?? trabalhando[0]?.provedor;
+  const estreita = estreita0(tamanho.w);
   useLayoutEffect(() => {
     nucleo.current?.atualizar({
       estado,
       cx: lugar.cx,
       cy: lugar.cy,
       r: lugar.r,
-      suave: true,
-      tom: trabalhando[0]?.provedor,
+      suave: !arrastando,
+      tom: ultimaAtiva,
       linhas: p.agentes.map((x, i) => ({ ...lugar.pontos[i], ias: [x.provedor], ativas: agenteOcupado(x) ? [x.provedor] : [] })),
     });
   });
+
+  // Tarefa saindo do Fuseco (ou sua) para a IA, e o resultado voltando: um pulso na linha dela.
+  const vistoN = useRef<number | null>(null);
+  useEffect(() => {
+    const ultimo = linha.at(-1)?.n ?? 0;
+    if (vistoN.current === null) return void (vistoN.current = ultimo); // o que já estava ao abrir não pulsa
+    for (const e of linha.filter((x) => x.n > vistoN.current!)) {
+      const k = p.agentes.findIndex((a) => a.provedor === e.agente);
+      if (k < 0) continue;
+      if (e.tipo === "voce") nucleo.current?.pulsar(k, e.agente, true);
+      else if (e.tipo === "claude" && e.autor !== "coordenador") nucleo.current?.pulsar(k, e.agente, false);
+    }
+    vistoN.current = Math.max(vistoN.current, ultimo);
+  }, [linha]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- Conversa ----------
   useEffect(() => {
@@ -233,9 +274,33 @@ export function ProjetoAberto({
             ref={(el) => void (orbitas.current[i] = el)}
             type="button"
             style={{ visibility: "hidden" }}
-            className={`orbita vidro${x.permissoes.length || x.status === "erro" || semLogin(x) ? " pede" : ""}${estreita && conversando ? " curta" : ""}`}
+            className={`orbita vidro${x.permissoes.length || x.status === "erro" || semLogin(x) ? " pede" : ""}${estreita && conversando ? " curta" : ""}${arrastando === x.provedor ? " solto" : ""}`}
             aria-label={`${NOME_PROVEDOR[x.provedor]}: ${semLogin(x) ? "sem login" : fazendo(x)}. Ver conta, passos e ações`}
+            title="Arraste para mudar de lugar"
+            onPointerDown={(e) => {
+              if (e.button) return;
+              const pt = lugar.pontos[i];
+              arrasto.current = { ia: x.provedor, dx: pt.x - e.clientX, dy: pt.y - e.clientY, x0: e.clientX, y0: e.clientY, moveu: false };
+            }}
+            onPointerMove={(e) => {
+              const a = arrasto.current;
+              if (a?.ia !== x.provedor) return;
+              if (!a.moveu && Math.hypot(e.clientX - a.x0, e.clientY - a.y0) < 6) return;
+              if (!a.moveu) e.currentTarget.setPointerCapture(e.pointerId);
+              a.moveu = true;
+              setArrastando(x.provedor);
+              mover(e.currentTarget, x.provedor, e.clientX + a.dx, e.clientY + a.dy);
+            }}
+            onPointerUp={() => {
+              if (arrasto.current?.moveu) localStorage.setItem(chaveSoltos, JSON.stringify(soltos));
+              else arrasto.current = null;
+              setArrastando(undefined);
+            }}
+            onPointerCancel={() => ((arrasto.current = null), setArrastando(undefined))}
             onClick={() => {
+              const arrastou = arrasto.current?.moveu;
+              arrasto.current = null;
+              if (arrastou) return; // soltar o cartão não abre a gaveta
               onAba(x.provedor);
               setGaveta({ ia: x.provedor });
             }}

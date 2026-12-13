@@ -30,7 +30,8 @@ export function montarConversa(linha: EntradaLinha[]): Bloco[] {
   const abertos = new Map<Provedor, Extract<Bloco, { tipo: "trabalho" }>>();
   const cartao = (e: EntradaLinha, tarefa?: EntradaLinha) => {
     let b = abertos.get(e.agente);
-    if (!b || tarefa) {
+    // Outra coisa aconteceu no meio (outra IA, o Fuseco, você): o que esta IA faz agora vira um cartão novo, na ordem.
+    if (!b || tarefa || blocos.at(-1) !== b) {
       b = { tipo: "trabalho", ia: e.agente, tarefa, partes: [], inicio: e.quando, fim: e.quando };
       abertos.set(e.agente, b);
       blocos.push(b);

@@ -44,6 +44,10 @@ export function criarNucleo(canvas: HTMLCanvasElement, nivel: (estado: EstadoNuc
   let dpr = 1;
   let lugar: Lugar | undefined;
   let antes = 0;
+  /** Luzes que vão do centro à IA (tarefa saindo) ou voltam dela (resultado chegando). */
+  let pulsos: { k: number; ia: Provedor; sai: boolean; ini: number }[] = [];
+  let agoraMs = 0;
+  const DURA = 950;
 
   /** Um passo na direção do lugar pedido, igual em qualquer taxa de quadros. */
   function andar(ms: number): Lugar {
@@ -72,6 +76,7 @@ export function criarNucleo(canvas: HTMLCanvasElement, nivel: (estado: EstadoNuc
 
   function desenhar(ms: number) {
     const t = ms / 1000;
+    agoraMs = ms;
     const { estado: s } = d;
     if (d.r <= 0) return;
     const { cx: CX, cy: CY, r: R, pontos } = andar(ms);
@@ -118,7 +123,27 @@ export function criarNucleo(canvas: HTMLCanvasElement, nivel: (estado: EstadoNuc
         }
         cx.shadowBlur = 0;
       });
+      // Pulsos desta linha: um cometa na cor da IA, maior que as luzes de sempre.
+      for (const pu of pulsos) {
+        if (pu.k !== k) continue;
+        const f0 = (ms - pu.ini) / DURA;
+        cx.shadowColor = `rgb(${COR_IA[pu.ia]})`;
+        for (let c = 7; c >= 0; c--) {
+          const f = Math.min(1, Math.max(0, f0 - c * 0.04));
+          const ff = 1 - (1 - f) ** 2;
+          const [ax, ay, bx, by] = pu.sai ? [sx, sy, p.x, p.y] : [p.x, p.y, sx, sy];
+          cx.fillStyle = `rgba(${COR_IA[pu.ia]},${(1 - c * 0.12).toFixed(2)})`;
+          cx.shadowBlur = c ? 0 : 20;
+          cx.beginPath();
+          cx.arc(ax + (bx - ax) * ff, ay + (by - ay) * ff, 4.2 - c * 0.42, 0, 6.283);
+          cx.fill();
+        }
+        cx.shadowBlur = 0;
+      }
     }
+    // Resultado chegou ao centro: a esfera acende.
+    for (const pu of pulsos) if (!pu.sai && ms - pu.ini > DURA * 0.95 && ms - pu.ini < DURA * 0.95 + 40) amp = Math.min(1, amp + 0.35);
+    pulsos = pulsos.filter((pu) => ms - pu.ini < DURA * 1.4);
 
     // Anel com três arcos girando e 96 marcações.
     const rgb = `${cor[0] | 0},${cor[1] | 0},${cor[2] | 0}`;
@@ -202,6 +227,12 @@ export function criarNucleo(canvas: HTMLCanvasElement, nivel: (estado: EstadoNuc
   document.addEventListener("visibilitychange", aoVoltar);
 
   return {
+    /** Tarefa saindo do Fuseco para a IA da linha k (sai), ou o resultado dela voltando. */
+    pulsar(k: number, ia: Provedor, sai: boolean) {
+      if (parado.matches) return;
+      pulsos.push({ k, ia, sai, ini: agoraMs || performance.now() });
+      agendar();
+    },
     atualizar(novo: DadosNucleo) {
       d = novo;
       tamanho();

@@ -171,6 +171,7 @@ function Fuseco({ e, titulos, plano, onComecar, onAjustar }: { e: EntradaLinha; 
                   <span className="min-w-0 flex-1">
                     {t.titulo}
                     {t.motivo && <small>{t.motivo}</small>}
+                    {t.estado === "feito" && t.resultado && <small className="feito-por">{t.resultado.replace(/^[^:]+: /, "")}</small>}
                   </span>
                   {t.provedor && (
                     <span className="de-quem">
@@ -240,7 +241,8 @@ function Trabalho({ bloco: b, agente: a, parcial, inteiro, projetoId }: { bloco:
 
       {b.tarefa && (
         <button type="button" className="tarefa" aria-expanded={aberta} onClick={() => setAberta(!aberta)}>
-          <span className={aberta ? undefined : "line-clamp-2"}>{b.tarefa.texto}</span>
+          <small>O Fuseco pediu</small>
+          <span className={aberta ? undefined : "line-clamp-2"}>{b.tarefa.texto.replace(/^Tarefa \d+ de \d+ do plano do Fuseco\.[^\n]*\n+/, "").replace(/\n+Quando terminar, feche a resposta[\s\S]*$/, "")}</span>
         </button>
       )}
 
