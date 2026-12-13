@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { EstadoAssistente, FaseAssistente, MensagemVozPainel, MensagemVozServidor, PreferenciasAssistente } from "../../../src/tipos";
 import { iniciarCaptura, PRECISA_GESTO } from "./gravador";
 import { aoTocar, bipe, lerQuadro, pararAudio, tocar } from "./reprodutor";
+import { agendarVoz, calarVoz, medirMicrofone } from "./nivel";
 import { falar, falarNoNavegador } from "./avisos";
 import { enderecoWs, post } from "./socket";
 
@@ -45,6 +46,7 @@ export function useAssistente() {
   const calar = useCallback(() => {
     descartarAte.current = ultimoId.current;
     pararAudio();
+    calarVoz();
   }, []);
 
   const desligarEscuta = useCallback(() => {
@@ -80,7 +82,10 @@ export function useAssistente() {
       s.onmessage = (ev) => {
         if (ev.data instanceof ArrayBuffer) {
           const q = lerQuadro(ev.data);
-          if (q.id > descartarAte.current) tocar(q.amostras, q.taxa);
+          if (q.id > descartarAte.current) {
+            tocar(q.amostras, q.taxa);
+            agendarVoz(q.amostras, q.taxa);
+          }
           return;
         }
         let m: MensagemVozServidor;
@@ -147,6 +152,7 @@ export function useAssistente() {
       let desligar: () => void;
       try {
         desligar = await iniciarCaptura((pedaco) => {
+          medirMicrofone(pedaco);
           if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(pedaco as Float32Array<ArrayBuffer>);
         });
       } catch (e) {
@@ -244,6 +250,7 @@ export function useAssistente() {
     conversa: escuta && fase !== "parado" && fase !== "em_espera",
     falas,
     erro,
+    limparErro: () => setErro(undefined),
     aberto,
     setAberto,
     modelosProntos,
