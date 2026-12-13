@@ -1,7 +1,7 @@
 // Protocolo do WebSocket /ws-voz, uma instância por conexão: microfone -> detecção de fala -> transcrição
 // -> cérebro -> frases em texto e áudio, na ordem.
 // Com o microfone ligado a conexão fica em "espera": cada trecho é transcrito aqui mesmo e só segue se começar
-// pela palavra de ativação ("Jarvis"). Ativada, fica em "conversa" por alguns segundos depois de cada resposta,
+// pela palavra de ativação ("Fuseco"). Ativada, fica em "conversa" por alguns segundos depois de cada resposta,
 // aceitando falas sem a palavra; só nesse modo a pessoa falando por cima interrompe (barge-in).
 import type { FaseAssistente, MensagemVozPainel, MensagemVozServidor } from "../tipos.js";
 import type { Audio, Cerebro, Fala, Segmentador, Vad } from "./contratos.js";
@@ -146,11 +146,11 @@ export function atenderVoz(d: DepsVoz) {
     const cerebro = d.cerebro();
     if (pronta) falar(pronta);
     else if (impedimento || !cerebro) {
-      falar(impedimento ?? "O assistente não está disponível neste painel.", true);
+      falar(impedimento ?? "O Fuseco não está disponível neste painel.", true);
     } else {
       await cerebro
-        .conversar(texto, { frase: (t) => falar(t), fim: () => {}, erro: (m) => falar(m, true) })
-        .catch((e: Error) => falar(`O assistente falhou: ${e.message}`, true));
+        .conversar(texto, { frase: (t) => falar(t), fim: () => {}, erro: (m) => falar(m, true), abrir: (projetoId) => viva() && json({ tipo: "abrir", projetoId }) })
+        .catch((e: Error) => falar(`O Fuseco falhou: ${e.message}`, true));
     }
     await audios;
     if (viva()) {
@@ -245,7 +245,7 @@ export function atenderVoz(d: DepsVoz) {
       await vad.carregar();
     } catch (e) {
       console.error(`[jarvis] vad: ${(e as Error).message}`);
-      return json({ tipo: "erro", texto: "Não consegui carregar a detecção de fala. Baixe os modelos do assistente." });
+      return json({ tipo: "erro", texto: "Não consegui carregar a detecção de fala. Baixe os modelos do Fuseco." });
     }
     if (!ligado || seg) return;
     d.aquecer?.();

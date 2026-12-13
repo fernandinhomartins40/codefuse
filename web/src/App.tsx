@@ -56,7 +56,8 @@ export default function App() {
 
   // RF-18: o microfone do campo e Ctrl Espaço gravam; o botão do topo só liga e desliga os avisos falados.
   const proximoRef = useRef(() => {});
-  const assistente = useAssistente();
+  const abrirRef = useRef<(id: string) => void>(() => {});
+  const assistente = useAssistente((id) => abrirRef.current(id)); // "abre o projeto X"
   const gravador = useVoz({
     aberto: aba === "projetos" ? selecionado : undefined, // só o projeto escolhido pelo usuário e à vista conta como "aberto"
     onResposta: (r) => {
@@ -122,6 +123,7 @@ export default function App() {
     if (a !== abaDoHash()) history.pushState(null, "", hash);
     if (a === "projetos" && celular) setSelecionado(undefined);
   };
+  abrirRef.current = (id) => abrir(id);
   const novoProjeto = () => {
     irPara("projetos");
     if (projetos.length || !boasVindas) setTela({});

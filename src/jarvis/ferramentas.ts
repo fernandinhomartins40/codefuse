@@ -2,6 +2,7 @@
 import type { ProjetoSessoes } from "../sessoes.js";
 import type { PerfilResumo } from "../tipos.js";
 import type { FerramentasPainel } from "./contratos.js";
+import type { Coordenador } from "../coordenador.js";
 import { ErroGestao, gestaoDoServidor, type Gestao } from "../gestao.js";
 import { NOME_PROVEDOR, type Provedor } from "../motores/contrato.js";
 
@@ -11,6 +12,7 @@ export function criarFerramentas(d: {
   sessoes: Map<string, SessaoFerramentas>;
   perfis: () => PerfilResumo[];
   liberar: (projetoId: string, provedor?: Provedor) => void; // "Rodar mesmo assim"; lança se o projeto não está em espera
+  coordenador?: Pick<Coordenador, "receber" | "estadoPlano">;
   gestao?: () => Pick<Gestao, "criarProjeto" | "adicionarAgente"> | undefined; // padrão: a mesma gestão das rotas do servidor
 }): FerramentasPainel {
   // Os erros voltam ao cérebro como resultado da ferramenta, para ele explicar em vez de inventar.
@@ -52,6 +54,13 @@ export function criarFerramentas(d: {
     responderPermissao(projetoId, permissaoId, permitir) {
       if (!sessao(projetoId).responderPermissao(permissaoId, permitir)) throw new Error("Pedido de permissão não encontrado.");
     },
+    ...(d.coordenador && {
+      pedirAoCoordenador(projetoId: string, texto: string) {
+        sessao(projetoId);
+        d.coordenador!.receber(projetoId, texto.trim()).catch((e: Error) => console.error(`[fuseco] coordenador: ${e.message}`));
+      },
+      plano: (projetoId: string) => d.coordenador!.estadoPlano(projetoId),
+    }),
     parar(projetoId, agente) {
       const s = sessao(projetoId);
       const a = agenteDe(s, agente, false);

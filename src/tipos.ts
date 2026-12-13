@@ -157,7 +157,7 @@ export interface RespostaVoz {
   intencao: IntencaoVoz;
   fala: string; // frase curta para mostrar e, se for o caso, falar: "Enviado para Financeiro"
   projetoId?: string; // projeto afetado, quando houver
-  ms: { transcricao?: number; roteamento: number; origem: "regra" | "haiku" };
+  ms: { transcricao?: number; roteamento: number; origem: "regra" | "ia" };
 }
 
 // ---------- Assistente de voz ----------
@@ -175,7 +175,7 @@ export interface PreferenciasAssistente {
 export interface EstadoAssistente {
   cerebro: boolean; // módulo do cérebro carregado
   temChaveDeepSeek: boolean; // a chave fica no Gerenciador de Credenciais e nunca sai do servidor
-  temChaveFusai: boolean; // coordenador dos projetos; sem ela ele usa a do DeepSeek
+  temChaveFusai: boolean; // reserva: só é usada sem a chave do DeepSeek
   modelos: { fala: EstadoModeloVoz; vad: EstadoModeloVoz }; // ~21 MB a voz, ~2 MB a detecção de fala
   preferencias: PreferenciasAssistente;
   /** Verificação de locutor ("Ensinar minha voz"): só a impressão da voz fica em data/locutor.json. */
@@ -204,6 +204,7 @@ export type MensagemVozServidor =
   | { tipo: "interromper" } // pare de tocar já
   | { tipo: "voce"; texto: string }
   | { tipo: "assistente"; id: number; texto: string; audio: boolean; erro?: boolean } // audio false: o painel fala com speechSynthesis
+  | { tipo: "abrir"; projetoId: string } // o dono pediu para ver o projeto
   | { tipo: "erro"; texto: string }; // o modo conversa não pôde seguir
 
 /**
@@ -236,7 +237,7 @@ export type MensagemVozServidor =
  * GET  /api/jarvis/estado                   -> EstadoAssistente
  * POST /api/jarvis/preferencias             Partial<PreferenciasAssistente> -> EstadoAssistente (a voz troca na hora)
  * POST /api/jarvis/chave                    { chave } ou { esquecer: true }   chave do DeepSeek, direto para o cofre
- * POST /api/jarvis/chave-fusai              { chave } ou { esquecer: true }   chave da Fusai do coordenador, direto para o cofre
+ * POST /api/jarvis/chave-fusai              { chave } ou { esquecer: true }   chave da Fusai (reserva), direto para o cofre
  * POST /api/jarvis/baixar                   baixa a voz e a detecção de fala que faltarem; progresso no evento "assistente"
  * POST /api/jarvis/falar                    { texto } -> quadro de áudio (application/octet-stream); 409 se a voz não está pronta
  * WS   /ws-voz                              conversa por voz (MensagemVozPainel e MensagemVozServidor)

@@ -73,6 +73,9 @@ export interface FerramentasPainel {
   criarProjeto(novo: import("../tipos.js").NovoProjeto): ProjetoResumo | { erro: string };
   /** Põe outra IA no projeto, com a conta dita pelo usuário. Devolve erro em texto. */
   adicionarAgente(projetoId: string, agente: Provedor, conta: string): ProjetoResumo | { erro: string };
+  /** Pedido ao coordenador do projeto: ele monta o plano e espera o ok do dono. */
+  pedirAoCoordenador?(projetoId: string, texto: string): void;
+  plano?(projetoId: string): { tarefas: import("../tipos.js").Tarefa[]; resumo: string; aguardando?: boolean };
 }
 
 /** Histórico guardado em data/jarvis.json para lembrar da conversa após reiniciar. */
@@ -91,6 +94,12 @@ export interface OpcoesCerebro {
   /** Chave do DeepSeek lida do Gerenciador de Credenciais na hora de cada chamada. Nunca logar. */
   chave: () => string | undefined;
   modelo?: string; // padrão: o modelo de chat atual da DeepSeek
+  /** Usada só quando não há chave do DeepSeek (a Fusai). */
+  reserva?: { url: string; modelo: string; chave: () => string | undefined };
+  /** Estado atual dos projetos, montado a cada chamada: evita rodadas de ferramenta só para olhar. */
+  contexto?: () => string;
+  /** Cada chamada paga, para o contador do dia. */
+  aoChamar?: () => void;
   urlBase?: string; // padrão: https://api.deepseek.com
   historicoSalvo?: MensagemSalva[];
   aoSalvarHistorico?: (historico: MensagemSalva[]) => void;
@@ -102,6 +111,7 @@ export interface EventosResposta {
   frase(texto: string): void; // frases completas, na ordem, prontas para falar
   fim(): void;
   erro(mensagem: string): void;
+  abrir?(projetoId: string): void; // comando "abre o projeto X"
 }
 
 export interface Cerebro {

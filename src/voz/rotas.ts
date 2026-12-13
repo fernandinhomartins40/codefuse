@@ -1,13 +1,9 @@
 // RF-18: rotas /api/voz. Transcrição local, roteamento para o projeto e execução da intenção.
 import express from "express";
-import { query } from "@anthropic-ai/claude-agent-sdk";
-import { perfilDoRoteador, type Perfil } from "../config.js";
-import { ambienteDoPerfil, perfilLogado } from "../perfis.js";
 import type { ProjetoSessoes } from "../sessoes.js";
 import type { EventoWs, IntencaoVoz, RespostaVoz } from "../tipos.js";
 import { criarTranscritor } from "./transcricao.js";
-import { criarRoteador, pedidoDaVoz } from "./roteador.js";
-import { consumoIa } from "./consumo.js";
+import { criarRoteador, pedidoDaVoz, type DependenciasRoteador } from "./roteador.js";
 
 const TAXA = 16000;
 const MAX_SEGUNDOS = 60;
@@ -15,22 +11,11 @@ const MAX_BYTES = MAX_SEGUNDOS * TAXA * 4; // Float32 mono
 
 export function rotasDeVoz(
   app: express.Express,
-  d: { sessoes: Map<string, ProjetoSessoes>; perfis: Perfil[]; transmitir: (e: EventoWs) => void },
+  d: { sessoes: Map<string, ProjetoSessoes>; transmitir: (e: EventoWs) => void; pensar?: DependenciasRoteador["pensar"] },
 ): { transcritor: ReturnType<typeof criarTranscritor> } {
   // Carrega sob demanda (1ª transcrição) ou pelo assistente quando a escuta contínua está ligada (montagem.ts, R5-03).
   const transcritor = criarTranscritor();
-  const roteador = criarRoteador({
-    // Cada pergunta ao Haiku conta no consumo de IA do dia.
-    query: (...args: Parameters<typeof query>) => {
-      consumoIa().registrar();
-      return query(...args);
-    },
-    ambiente: () => {
-      // O roteador usa o Haiku: só contas do Claude.
-      const p = perfilDoRoteador(d.perfis.filter((x) => x.provedor === "claude"), perfilLogado);
-      return p && perfilLogado(p) ? ambienteDoPerfil(p) : undefined;
-    },
-  });
+  const roteador = criarRoteador({ pensar: d.pensar });
 
   const nome = (id: string) => d.sessoes.get(id)?.projeto.nome ?? id;
   const lista = () => [...d.sessoes.values()].map((s) => s.resumo()); // já em ordem de prioridade

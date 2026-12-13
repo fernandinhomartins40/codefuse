@@ -1,7 +1,7 @@
 // Liga o assistente de voz ao servidor: Fala, Vad e Cérebro (singletons), rotas /api/jarvis e o WebSocket /ws-voz.
 import express from "express";
 import type { WebSocket } from "ws";
-import { type ConfigVoz, lerConfigVoz, lerHistoricoJarvis, salvarConfigVoz, salvarHistoricoJarvis } from "../config.js";
+import { type ConfigVoz, lerConfigVoz, lerHistoricoJarvis, migrarVoz, salvarConfigVoz, salvarHistoricoJarvis } from "../config.js";
 import {
   apagarChaveDeepSeek,
   apagarChaveFusai,
@@ -19,11 +19,13 @@ import { criarFala } from "../voz/fala.js";
 import { criarVad } from "../voz/vad.js";
 import { criarLocutor, rotasDoLocutor } from "../voz/locutor.js";
 import { consumoIa } from "../voz/consumo.js";
-import { criarCerebro } from "./cerebro.js";
+import { FUSAI } from "../ia.js";
+import type { Coordenador } from "../coordenador.js";
+import { criarCerebro, retrato } from "./cerebro.js";
+import { criarComandos, criarFuseco } from "./comandos.js";
 import { criarFerramentas, type SessaoFerramentas } from "./ferramentas.js";
 import { atenderVoz, quadroDeAudio } from "./conversa.js";
 
-const SEM_CHAVE = "Falta a chave do DeepSeek. Cole a chave no campo Chave do DeepSeek, nas preferências do assistente.";
 const MAX_FALAR = 1000;
 export const MAX_CONEXOES_VOZ = 4;
 
@@ -33,6 +35,7 @@ export interface DepsJarvis {
   liberar: (projetoId: string) => void;
   transmitir: (e: EventoWs) => void;
   transcritor: Transcritor;
+  coordenador: Coordenador;
 }
 
 /** Preferências válidas do voz.json; valores estranhos voltam ao padrão. */
@@ -51,12 +54,13 @@ const palavraValida = (p: unknown): p is string => typeof p === "string" && /^[\
 const janelaValida = (s: unknown): s is number => typeof s === "number" && s >= 5 && s <= 120;
 
 export function montarJarvis(app: express.Express, d: DepsJarvis) {
+  const atualizou = migrarVoz();
   const fala = criarFala({ voz: preferencias().voz });
   const locutor = criarLocutor();
   // Trechos de outra voz (TV, gente ao redor) param aqui, antes da transcrição, se o dono ensinou a voz dele.
   const vad = criarVad({ aceitarTrecho: locutor.aceitar });
 
-  const ferramentas = criarFerramentas({ sessoes: d.sessoes, perfis: d.resumoPerfis, liberar: d.liberar });
+  const ferramentas = criarFerramentas({ sessoes: d.sessoes, perfis: d.resumoPerfis, liberar: d.liberar, coordenador: d.coordenador });
 
   function estado(): EstadoAssistente {
     return {
@@ -76,21 +80,31 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
     criarCerebro({
       ferramentas,
       chave: lerChaveDeepSeek, // lida a cada chamada; nunca logada
+      reserva: { ...FUSAI, chave: lerChaveFusai }, // só sem a chave do DeepSeek
+      contexto: () => [retrato(ferramentas), ultimasLocais().length ? `Últimas falas resolvidas no painel:\n${ultimasLocais().join("\n")}` : ""].filter(Boolean).join("\n"),
+      aoChamar: () => {
+        consumoIa().registrar();
+        avisar();
+      },
       modelo: preferencias().modeloAssistente,
       historicoSalvo: lerHistoricoJarvis<MensagemSalva>(),
       aoSalvarHistorico: salvarHistoricoJarvis,
     });
   let cerebro = novoCerebro();
-  // Cada pedido ao cérebro (IA paga) conta no consumo do dia; só chega aqui depois da palavra de ativação.
-  const cerebroContado = (): Cerebro => ({
-    ...cerebro,
-    conversar: (texto, eventos) => {
-      consumoIa().registrar();
-      avisar();
-      return cerebro.conversar(texto, eventos);
-    },
-  });
+  // Comandos conhecidos se resolvem aqui, sem IA; só o resto chega ao cérebro.
+  const { fuseco, ultimasLocais } = criarFuseco(
+    () => cerebro,
+    criarComandos({
+      projetos: ferramentas.projetos,
+      plano: (id) => d.coordenador.estadoPlano(id),
+      pedir: ferramentas.pedirAoCoordenador!,
+      responderPermissao: ferramentas.responderPermissao,
+      parar: ferramentas.parar,
+    }),
+  );
   rotasDoLocutor(app, locutor, () => avisar());
+  // Quem veio da versão anterior já usava voz: baixa a Rafael sozinho (~330 MB); até lá fala a voz do navegador.
+  if (atualizou && fala.estado().estado !== "pronto") fala.baixar(avisar).catch(registrar("baixar a voz")).finally(avisar);
 
   // Carrega sem travar: a primeira fala não paga o carregamento. São ~0,8 GB, então só quando a voz vai ser usada.
   const aquecer = () => {
@@ -160,7 +174,7 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
     res.json({ ok: true });
   });
 
-  // Chave da Fusai do coordenador dos projetos: as mesmas regras, direto para o cofre.
+  // Chave da Fusai (reserva, só sem a do DeepSeek): as mesmas regras, direto para o cofre.
   app.post("/api/jarvis/chave-fusai", (req, res) => {
     const { chave, esquecer } = req.body ?? {};
     if (esquecer !== true && !chaveFusaiValida(chave)) return void res.status(400).json({ erro: "Chave em formato inválido. Ela começa com fai_." });
@@ -191,7 +205,7 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
   app.post("/api/jarvis/falar", async (req, res) => {
     const texto = req.body?.texto;
     if (typeof texto !== "string" || !texto.trim() || texto.length > MAX_FALAR) return void res.status(400).json({ erro: "Texto inválido." });
-    if (fala.estado().estado !== "pronto") return void res.status(409).json({ erro: "A voz do assistente não está pronta." });
+    if (fala.estado().estado !== "pronto") return void res.status(409).json({ erro: "A voz do Fuseco não está pronta." });
     try {
       const audio = await fala.sintetizar(texto, preferencias().velocidade);
       res.type("application/octet-stream").send(Buffer.from(quadroDeAudio(0, 0, audio)));
@@ -213,10 +227,10 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       },
       vad: () => vad,
       fala: () => fala,
-      cerebro: cerebroContado,
+      cerebro: () => fuseco,
       transcrever: async (a) => (await d.transcritor.transcrever(a, 16000)).texto,
       velocidade: () => preferencias().velocidade,
-      impedimento: () => (lerChaveDeepSeek() === undefined ? SEM_CHAVE : undefined),
+      impedimento: () => undefined, // sem chave os comandos locais funcionam; o cérebro avisa quando precisa dela
       ativacao: () => {
         const p = preferencias();
         return { palavra: p.palavraAtivacao, janelaMs: p.janelaConversaS * 1000 };
@@ -231,5 +245,5 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
     await Promise.allSettled([cerebro.encerrar(), fala.descarregar()]);
   }
 
-  return { conectar, encerrar };
+  return { conectar, encerrar, avisar };
 }

@@ -1,4 +1,4 @@
-// Contador de chamadas a IA paga feitas pela voz (cérebro do assistente e roteador Haiku), por dia, em
+// Contador de chamadas a IA paga feitas pela voz (cérebro do Fuseco e roteador) e pelo coordenador, por dia, em
 // data/consumo-ia.json. Em espera nada aqui é chamado: a escuta é toda local (ver espera.test.ts).
 import { join } from "node:path";
 import { DADOS, gravarAtomico, lerJsonDeDados } from "../config.js";

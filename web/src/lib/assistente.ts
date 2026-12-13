@@ -20,7 +20,9 @@ const NO_APP = navigator.userAgent.includes("Electron"); // o app do Windows já
 /** "permitir": falta o primeiro clique (permissão ou áudio suspenso); "bloqueado": o navegador negou. */
 export type AvisoMicrofone = "permitir" | "bloqueado" | undefined;
 
-export function useAssistente() {
+export function useAssistente(aoAbrir?: (projetoId: string) => void) {
+  const aoAbrirRef = useRef(aoAbrir);
+  aoAbrirRef.current = aoAbrir;
   const [estado, setEstado] = useState<EstadoAssistente | null>(null);
   const [fase, setFase] = useState<FaseAssistente>("parado");
   const faseServidor = useRef<FaseAssistente>("parado"); // para o bipe de ativação
@@ -100,6 +102,7 @@ export function useAssistente() {
           faseServidor.current = m.fase;
           setFase(m.fase);
         }
+        else if (m.tipo === "abrir") aoAbrirRef.current?.(m.projetoId);
         else if (m.tipo === "interromper") calar();
         else if (m.tipo === "voce") anotar({ de: "voce", texto: m.texto });
         else if (m.tipo === "assistente") {

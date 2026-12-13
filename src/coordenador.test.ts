@@ -154,7 +154,7 @@ test("Começar pela rota e ajuste: outro texto refaz o plano com o ajuste", asyn
   assert.throws(() => c.comecar(id), /Nenhum plano/);
 });
 
-test("sem chave da Fusai nem do DeepSeek: vai direto para a IA principal e avisa", async () => {
+test("sem chave do DeepSeek nem da Fusai: vai direto para a IA principal e avisa", async () => {
   const { c, id, motores, coordenador } = montar([], { semCerebro: true });
   await c.receber(id, "corrige o rodapé");
   await esperar(() => motores.claude.turnos.length === 1);

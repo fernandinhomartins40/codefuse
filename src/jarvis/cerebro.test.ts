@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { criarDivisor, limpar } from "./frases.js";
-import { criarCerebro, DADOS_DO_AGENTE, executarFerramenta, falaPede, FERRAMENTAS, SEM_CHAVE } from "./cerebro.js";
+import { criarCerebro, DADOS_DO_AGENTE, executarFerramenta, falaPede, FERRAMENTAS, retrato, SEM_CHAVE } from "./cerebro.js";
 import { PERSONA } from "./persona.js";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -153,7 +153,7 @@ test("ferramentas com agente: pergunta qual quando há mais de um, repassa o pro
     ["adicionar", "fin", "codex", "pessoal"],
     ["criar", { nome: "Site", pasta: "C:\\dev\\site", perfil: "pessoal", prioridade: undefined, provedor: "claude" }],
   ]);
-  assert.match(PERSONA, /Se o projeto tem mais de um agente e o Luiz não disse qual, pergunte qual/);
+  assert.match(PERSONA, /Se o Luiz não disse qual IA, não pergunte: passe ao coordenador/);
   assert.match(PERSONA, /"Pede pro Codex", "manda o Antigravity", "o Claude"/);
 });
 
@@ -216,7 +216,7 @@ test("criar_projeto repassa a conta dita pelo usuário e devolve o erro; listar_
 
 test("nenhuma ferramenta troca ou escolhe conta", () => {
   for (const t of FERRAMENTAS) assert.doesNotMatch(`${t.nome} ${t.descricao}`, /troca(r)? (de )?conta|trocar_conta|perfil\b|escolher conta|mudar conta/i);
-  assert.deepEqual(FERRAMENTAS.map((t) => t.nome).sort(), ["adicionar_agente", "criar_projeto", "enviar_mensagem", "liberar", "listar_pastas", "listar_projetos", "parar", "responder_permissao", "uso_das_contas", "ver_projeto"]);
+  assert.deepEqual(FERRAMENTAS.map((t) => t.nome).sort(), ["adicionar_agente", "criar_projeto", "enviar_mensagem", "liberar", "listar_pastas", "listar_projetos", "parar", "pedir_ao_coordenador", "responder_permissao", "uso_das_contas", "ver_projeto"]);
   assert.match(PERSONA, /NUNCA troque, escolha ou sugira trocar de conta/);
 });
 
@@ -333,4 +333,31 @@ test("R1-01: tool_call de aprovação sem pedido do usuário não resolve o pedi
   const c = criarCerebro({ ferramentas: painel.f, chave: () => "k", fetch: f });
   await c.conversar("o que a loja está pedindo?", coletor().eventos);
   assert.deepEqual(painel.acoes, []);
+});
+
+test("sem chave do DeepSeek usa a reserva; o retrato atual vai antes da última fala e cada chamada é contada", async () => {
+  const urls: string[] = [];
+  const { f, corpos } = fetchFalso([sse([texto("Tudo certo.")]), sse([texto("Certo.")])]);
+  const espiao = ((u: string, i: RequestInit) => (urls.push(u), f(u, i))) as typeof fetch;
+  let chamadas = 0;
+  let deepSeek: string | undefined;
+  const { f: painel } = painelFalso();
+  const c = criarCerebro({
+    ferramentas: painel,
+    chave: () => deepSeek,
+    reserva: { url: "https://reserva.exemplo/v1", modelo: "fuse/auto", chave: () => "chave-de-teste" },
+    contexto: () => retrato(painel),
+    aoChamar: () => chamadas++,
+    fetch: espiao,
+  });
+  const { eventos } = coletor();
+  await c.conversar("e a loja?", eventos);
+  deepSeek = "chave-de-teste";
+  await c.conversar("e o financeiro?", eventos);
+  assert.deepEqual(urls.map((u) => new URL(u).host), ["reserva.exemplo", "api.deepseek.com"]);
+  assert.deepEqual(corpos.map((x) => x.model), ["fuse/auto", "deepseek-flash"]);
+  assert.equal(chamadas, 2);
+  const m = corpos[1].messages;
+  assert.equal(m.at(-1).content, "e o financeiro?");
+  assert.match(m.at(-2).content, /Painel agora:[\s\S]*Loja virtual[\s\S]*id=p1/);
 });

@@ -202,24 +202,8 @@ export function salvarLinhas(linhas: Record<string, EntradaLinha[]>): void {
   }
 }
 
-/**
- * RF-18: perfil fixo do roteador de voz, em config/voz.json { "perfilRoteador": "<id>" }.
- * Sem arquivo, o primeiro perfil logado. Nunca escolhido pelo limite restante.
- */
-export function perfilDoRoteador(perfis: Perfil[], logado: (p: Perfil) => boolean): Perfil | undefined {
-  const arquivo = join(DADOS, "config", "voz.json");
-  let id: unknown;
-  try {
-    if (existsSync(arquivo)) id = JSON.parse(lerTexto(arquivo))?.perfilRoteador;
-  } catch {
-    console.error("config/voz.json inválido; usando o primeiro perfil logado.");
-  }
-  return typeof id === "string" ? perfis.find((p) => p.id === id) : perfis.find(logado);
-}
-
-/** Assistente de voz: preferências em config/voz.json, ao lado do perfilRoteador. */
+/** Assistente de voz: preferências em config/voz.json. */
 export interface ConfigVoz {
-  perfilRoteador?: string;
   voz?: string;
   velocidade?: number;
   modeloAssistente?: string;
@@ -240,14 +224,30 @@ export function salvarConfigVoz(mudanca: Partial<ConfigVoz>): void {
   gravarAtomico(ARQUIVO_VOZ(), JSON.stringify({ ...lerConfigVoz(), ...mudanca }, null, 2) + "\n");
 }
 
-/** Histórico da conversa com o assistente, em data/jarvis.json. */
-const ARQUIVO_JARVIS = () => join(DADOS, "data", "jarvis.json");
+/** Histórico da conversa com o Fuseco, em data/fuseco.json. O data/jarvis.json da versão antiga é lido enquanto o novo não existe. */
+const ARQUIVO_FUSECO = () => join(DADOS, "data", "fuseco.json");
+const ARQUIVO_ANTIGO = () => join(DADOS, "data", "jarvis.json");
 
 export function lerHistoricoJarvis<T>(): T[] {
-  const h = (lerJsonDeDados(ARQUIVO_JARVIS()) as { historico?: unknown } | null | undefined)?.historico;
+  const arquivo = existsSync(ARQUIVO_FUSECO()) ? ARQUIVO_FUSECO() : ARQUIVO_ANTIGO();
+  const h = (lerJsonDeDados(arquivo) as { historico?: unknown } | null | undefined)?.historico;
   return Array.isArray(h) ? h : [];
 }
 
+/**
+ * Devolve true se havia preferências de uma versão anterior.
+ * Primeira abertura desta versão: a voz salva antes passa para a Rafael e "Jarvis", se estava salvo, para "Fuseco".
+ * Só uma vez (marca em voz.json): a escolha feita depois disso fica.
+ */
+export function migrarVoz(): boolean {
+  const c = lerConfigVoz() as ConfigVoz & { fuseco?: boolean; palavraAtivacao?: unknown };
+  if (c.fuseco) return false;
+  const havia = Object.keys(c).length > 0;
+  const antiga = typeof c.palavraAtivacao === "string" && c.palavraAtivacao.trim().toLowerCase() === "jarvis";
+  salvarConfigVoz({ voz: "canora-rafael", fuseco: true, ...(antiga && { palavraAtivacao: "Fuseco" }) } as Partial<ConfigVoz>);
+  return havia;
+}
+
 export function salvarHistoricoJarvis(historico: unknown[]): void {
-  gravarAtomico(ARQUIVO_JARVIS(), JSON.stringify({ historico }, null, 2));
+  gravarAtomico(ARQUIVO_FUSECO(), JSON.stringify({ historico }, null, 2));
 }

@@ -1,22 +1,22 @@
 // Coordenador do projeto: recebe o pedido sem menção, propõe tarefas no plano, espera o ok do dono e leva o trabalho
-// entre as IAs (código: Claude; imagem e vídeo: a IA de mídia do projeto). Pensa com a API da Fusai ou, sem ela, a do
-// DeepSeek: nunca gasta o limite das contas Claude. Nunca troca de conta, nunca aprova permissão e nunca junta cópia
+// entre as IAs (código: Claude; imagem e vídeo: a IA de mídia do projeto). Pensa com a API do DeepSeek ou, sem ela, a da
+// Fusai: nunca gasta o limite das contas Claude. Nunca troca de conta, nunca aprova permissão e nunca junta cópia
 // isolada: isso é sempre do dono.
 import { join } from "node:path";
 import { DADOS, gravarAtomico, lerJsonDeDados } from "./config.js";
 import { criarTarefa, editarTarefa, listarTarefas, ondeParei, apagarTarefa } from "./plano.js";
 import { iaDeMidia, tipoDoArquivo, type PedidoMidia } from "./midia.js";
 import { NOME_PROVEDOR, type Provedor } from "./motores/contrato.js";
-import { lerChaveDeepSeek, lerChaveFusai } from "./chaves.js";
-import { MODELO_PADRAO as MODELO_DEEPSEEK, URL_PADRAO as URL_DEEPSEEK, DADOS_DO_AGENTE } from "./jarvis/cerebro.js";
+import { iaDoCofre, type IaPaga } from "./ia.js";
+import { consumoIa } from "./voz/consumo.js";
+import { DADOS_DO_AGENTE } from "./jarvis/cerebro.js";
 import type { ProjetoSessoes, Sessao } from "./sessoes.js";
 import type { EntradaLog, EstadoTarefa, EventoWs, Tarefa } from "./tipos.js";
 
 /** Uma pergunta ao modelo: instrução de sistema e texto do usuário; devolve o texto da resposta. */
 export type Pensar = (sistema: string, usuario: string) => Promise<string>;
 
-export const FUSAI = { url: "https://api.fusai.com.br/v1", modelo: "fuse/auto" }; // a mesma do Fuseco do Fuse Control
-export const SEM_CHAVE_COORDENADOR = "Sem chave da Fusai nem do DeepSeek: mandei direto para a IA principal. Cadastre a chave da Fusai em Preferências.";
+export const SEM_CHAVE_COORDENADOR = "Sem a chave do DeepSeek: mandei direto para a IA principal. Cadastre a chave do DeepSeek em Preferências do Fuseco.";
 
 const FALHAS: Record<number, string> = {
   401: "A chave não vale mais. Cole uma nova em Preferências.",
@@ -26,12 +26,13 @@ const FALHAS: Record<number, string> = {
 };
 
 /** Chat completions compatível com OpenAI, sem streaming. A chave só vai no cabeçalho; nunca é logada. */
-export function criarPensar(o: { nome: string; url: string; modelo: string; chave: () => string | undefined; fetch?: typeof fetch }): Pensar {
+export function criarPensar(o: IaPaga & { fetch?: typeof fetch; aoChamar?: () => void }): Pensar {
   const buscar = o.fetch ?? fetch;
   return async (sistema, usuario) => {
     const chave = o.chave()?.trim();
     if (!chave) throw new Error(`Falta a chave ${o.nome}.`);
     let r: Response;
+    o.aoChamar?.();
     try {
       r = await buscar(`${o.url.replace(/\/+$/, "")}/chat/completions`, {
         method: "POST",
@@ -56,11 +57,10 @@ export function criarPensar(o: { nome: string; url: string; modelo: string; chav
   };
 }
 
-/** Fusai se houver chave no cofre; senão DeepSeek (a chave do assistente); senão nenhum. Lido a cada pedido. */
-export function pensarDoCofre(): Pensar | undefined {
-  if (lerChaveFusai()) return criarPensar({ nome: "da Fusai", ...FUSAI, chave: lerChaveFusai });
-  if (lerChaveDeepSeek()) return criarPensar({ nome: "do DeepSeek", url: URL_DEEPSEEK, modelo: MODELO_DEEPSEEK, chave: lerChaveDeepSeek });
-  return undefined;
+/** A IA paga do cofre (ia.ts), contando cada chamada no consumo do dia. undefined sem chave nenhuma. */
+export function pensarDoCofre(aoChamar?: () => void): Pensar | undefined {
+  const ia = iaDoCofre();
+  return ia && criarPensar({ ...ia, aoChamar: () => (consumoIa().registrar(), aoChamar?.()) });
 }
 
 type TipoPasso = "codigo" | "imagem" | "video";
@@ -342,7 +342,7 @@ export function criarCoordenador(d: DepsCoordenador) {
 
   /**
    * Mensagem sem menção. Com plano esperando: ok começa, outro texto ajusta. Sem plano: pedido novo.
-   * Sem chave da Fusai nem do DeepSeek, vai direto para a IA principal, como antes.
+   * Sem chave do DeepSeek (nem da Fusai, a reserva), vai direto para a IA principal, como antes.
    */
   async function receber(id: string, texto: string): Promise<void> {
     const p = projeto(id);

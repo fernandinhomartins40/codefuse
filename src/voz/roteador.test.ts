@@ -46,7 +46,7 @@ test("palavra do nome repetida em dois projetos não vira apelido", () => {
   assert.deepEqual(regraLocal("loja nova, roda os testes", c), msg("a", "roda os testes"));
 });
 
-test("ambíguo sem Haiku e sem projeto aberto pergunta; a próxima fala responde", async () => {
+test("ambíguo sem IA e sem projeto aberto pergunta; a próxima fala responde", async () => {
   const r = criarRoteador();
   const p = await r.rotear("roda os testes", ctx);
   assert.equal(p.intencao.tipo, "pergunta");
@@ -66,65 +66,43 @@ test("resposta com instrução nova e cancelamento", async () => {
   assert.ok(!r.temPergunta());
 });
 
-test("sem Haiku e com projeto aberto, vai para o aberto", async () => {
+test("sem IA e com projeto aberto, vai para o aberto", async () => {
   const r = criarRoteador();
   assert.deepEqual((await r.rotear("roda os testes", { ...ctx, aberto: "blog" })).intencao, msg("blog", "roda os testes"));
 });
 
-type Q = NonNullable<Parameters<typeof criarRoteador>[0]>["query"];
-function haiku(resposta: unknown, espiar?: (opcoes: any) => void): Q {
-  return ((args: { prompt: string; options: any }) => {
-    espiar?.(args);
-    return (async function* () {
-      yield { type: "result", subtype: "success", structured_output: resposta };
-    })();
-  }) as unknown as Q;
-}
-const ambiente = () => ({ CLAUDE_CONFIG_DIR: "C:\\perfis\\pessoal" });
+/** IA falsa: devolve o JSON pedido e guarda o que recebeu. */
+const ia = (resposta: unknown, espiar?: (usuario: string) => void) => () => async (_s: string, usuario: string) => (espiar?.(usuario), JSON.stringify(resposta));
+const proibida = () => async () => assert.fail("não podia chamar a IA");
 
-test("Haiku resolve o projeto, sem ferramentas e com saída estruturada", async () => {
-  let visto: any;
-  const r = criarRoteador({ ambiente, query: haiku({ intencao: "mensagem", projetoId: "financeiro", texto: "rode os testes" }, (a) => (visto = a)) });
-  const res = await r.rotear("roda os testes das contas a pagar", ctx);
-  assert.deepEqual(res, { intencao: msg("financeiro", "rode os testes"), origem: "haiku" });
-  assert.equal(visto.options.model, "haiku");
-  assert.deepEqual(visto.options.tools, []);
-  assert.equal(visto.options.outputFormat.type, "json_schema");
-  assert.equal(visto.options.env.CLAUDE_CONFIG_DIR, "C:\\perfis\\pessoal");
-  assert.match(visto.prompt, /financeiro/);
+test("IA barata resolve o que as regras não resolvem", async () => {
+  let visto = "";
+  const r = criarRoteador({ pensar: ia({ intencao: "mensagem", projetoId: "financeiro", texto: "rode os testes" }, (u) => (visto = u)) });
+  assert.deepEqual(await r.rotear("roda os testes das contas a pagar", ctx), { intencao: msg("financeiro", "rode os testes"), origem: "ia" });
+  assert.match(visto, /contas a pagar/);
 });
 
-test("Haiku ambíguo gera pergunta; projeto inventado cai na regra", async () => {
-  const r = criarRoteador({ ambiente, query: haiku({ intencao: "ambiguo", projetoId: null, texto: "" }) });
-  const res = await r.rotear("roda os testes", ctx);
-  assert.equal(res.intencao.tipo, "pergunta");
-  assert.match((res.intencao as { pergunta: string }).pergunta, /Loja virtual, App Financeiro ou Blog Pessoal/);
-
-  const r2 = criarRoteador({ ambiente, query: haiku({ intencao: "mensagem", projetoId: "inventado", texto: "x" }) });
-  assert.equal((await r2.rotear("roda os testes", ctx)).intencao.tipo, "pergunta");
+test("IA ambígua gera pergunta; projeto inventado, permitir inventado e falha caem na regra", async () => {
+  const p = await criarRoteador({ pensar: ia({ intencao: "ambiguo", projetoId: null, texto: "" }) }).rotear("roda os testes", ctx);
+  assert.match((p.intencao as { pergunta: string }).pergunta, /Loja virtual, App Financeiro ou Blog Pessoal/);
+  for (const resposta of [{ intencao: "mensagem", projetoId: "inventado", texto: "x" }, { intencao: "permitir", projetoId: "loja", texto: "" }]) {
+    assert.equal((await criarRoteador({ pensar: ia(resposta) }).rotear("roda os testes", ctx)).intencao.tipo, "pergunta");
+  }
+  const falha = () => async () => { throw new Error("sem rede"); };
+  assert.deepEqual(await criarRoteador({ pensar: falha }).rotear("roda os testes", { ...ctx, aberto: "loja" }), { intencao: msg("loja", "roda os testes"), origem: "regra" });
 });
 
-test("Haiku que falha cai na regra; sem perfil não chama o Haiku", async () => {
-  const falha = (() => {
-    throw new Error("sem rede");
-  }) as unknown as Q;
-  const r = criarRoteador({ ambiente, query: falha });
-  assert.deepEqual((await r.rotear("roda os testes", { ...ctx, aberto: "loja" })), { intencao: msg("loja", "roda os testes"), origem: "regra" });
-
-  let chamou = false;
-  const r2 = criarRoteador({ ambiente: () => undefined, query: haiku({}, () => (chamou = true)) });
-  await r2.rotear("roda os testes", ctx);
-  assert.equal(chamou, false);
-});
-
-test("regra local não chama o Haiku", async () => {
-  let chamou = false;
-  const r = criarRoteador({ ambiente, query: haiku({}, () => (chamou = true)) });
-  const t0 = performance.now();
-  const res = await r.rotear("no financeiro, roda os testes", ctx);
-  assert.ok(performance.now() - t0 < 50);
-  assert.equal(res.origem, "regra");
-  assert.equal(chamou, false);
+test("nome do projeto quase certo ou no meio da frase: resolvido aqui, sem IA", async () => {
+  const c: Contexto = { projetos: [...ctx.projetos, { id: "kondify", nome: "Kondify", status: "parado" }, { id: "velomail", nome: "VeloMail", status: "parado" }] };
+  const r = criarRoteador({ pensar: proibida });
+  const casos: [string, string, string][] = [
+    ["no financeiro, roda os testes", "financeiro", "roda os testes"],
+    ["no finançeiro roda os testes", "financeiro", "roda os testes"],
+    ["No Condify, corrige as reservas", "kondify", "corrige as reservas"],
+    ["no velo mail muda a cor do botão", "velomail", "muda a cor do botão"],
+    ["roda os testes do financeiro", "financeiro", "roda os testes do financeiro"],
+  ];
+  for (const [fala, id, tarefa] of casos) assert.deepEqual(await r.rotear(fala, c), { intencao: msg(id, tarefa), origem: "regra" }, fala);
 });
 
 test("um projeto só: fala que abre com outro nome não vai para ele (R3-05)", () => {

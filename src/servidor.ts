@@ -173,11 +173,12 @@ const gestao = criarGestao({
   persistir,
 });
 registrarGestao(gestao);
-// Coordenador de cada projeto: mensagem sem menção vira plano; pensa com a Fusai ou o DeepSeek, nunca com as contas Claude.
+// Coordenador de cada projeto: mensagem sem menção vira plano; pensa com o DeepSeek (a Fusai é reserva), nunca com as contas Claude.
+const pensar = () => pensarDoCofre(() => jarvis.avisar()); // cada chamada atualiza "IA hoje" na tela
 const coordenador = criarCoordenador({
   sessoes,
   transmitir: (e) => transmitir(e),
-  pensar: pensarDoCofre,
+  pensar,
   gerarMidia: (pedido, projeto) => gerarMidia(pedido, { projeto, motor: motorDe, logado: contaLogada, lerChave }),
 });
 registrarRotas(app, { gestao, sessoes, persistir, reavaliar, liberar, coordenador });
@@ -205,10 +206,10 @@ function liberar(projetoId: string, provedor?: Provedor): void {
 }
 
 // RF-18: transcrição local e roteamento da fala para o projeto.
-const { transcritor } = rotasDeVoz(app, { sessoes, perfis, transmitir: (e) => transmitir(e) });
+const { transcritor } = rotasDeVoz(app, { sessoes, transmitir: (e) => transmitir(e), pensar });
 
 // Assistente de voz: rotas /api/jarvis e conversa contínua pelo /ws-voz.
-const jarvis = montarJarvis(app, { sessoes, resumoPerfis, liberar, transmitir: (e) => transmitir(e), transcritor });
+const jarvis = montarJarvis(app, { sessoes, resumoPerfis, liberar, coordenador, transmitir: (e) => transmitir(e), transcritor });
 
 // Túnel para o super painel (menu Projetos): atende de lá chamando este servidor em 127.0.0.1.
 const ponte = registrarPonte(app, PORTA);
