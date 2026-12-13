@@ -300,6 +300,13 @@ export default function App() {
           onMic={() => (assistente.fase === "ouvindo" ? alternarEscuta.current() : void assistente.ativarConversa(transcricaoPronta))}
           onAbrir={abrir}
           onNovo={novoProjeto}
+          aviso={
+            assistente.estado?.modelos.fala.estado === "baixando" || gravador.modelo?.estado === "baixando"
+              ? "Baixando a voz. Enquanto isso, escreva."
+              : assistente.estado && gravador.modelo && pendencias(assistente, gravador.modelo).faltaModelo
+                ? "Falta baixar a voz. Toque no microfone."
+                : undefined
+          }
           onProjetos={() => irPara("projetos")}
           pendencia={
             <>

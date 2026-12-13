@@ -81,6 +81,7 @@ export function Central({
   onNovo,
   onProjetos,
   pendencia,
+  aviso,
 }: {
   projetos: ProjetoResumo[];
   perfis: PerfilResumo[];
@@ -91,6 +92,7 @@ export function Central({
   onNovo: () => void;
   onProjetos: () => void;
   pendencia?: ReactNode; // o que falta para a voz (chave, modelos), com os botões de sempre
+  aviso?: string; // no lugar do rótulo da espera: falta baixar a voz, por exemplo
 }) {
   const palco = useRef<HTMLElement>(null);
   const tela = useRef<HTMLCanvasElement>(null);
@@ -167,7 +169,7 @@ export function Central({
       ? ROTULO[estado]
       : a.escuta
         ? `Em espera. Diga “${palavra}”.`
-        : "Microfone desligado. Toque no microfone ou escreva.";
+        : (aviso ?? "Microfone desligado. Toque no microfone ou escreva.");
 
   const pede = projetos.flatMap((p) => p.agentes.flatMap((ag) => ag.permissoes.map((pedido) => ({ p, ag, pedido }))))[0];
   const roda = pede && ["Bash", "PowerShell", "shell"].includes(pede.pedido.ferramenta);
