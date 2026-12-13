@@ -1,6 +1,6 @@
 # codefuse
 
-Painel local para Windows que controla vários projetos numa tela só, com três IAs: Claude, Codex e Antigravity. Cada projeto tem uma aba por IA, cada uma com a conta que você escolher.
+Painel local para Windows que controla vários projetos numa tela só, com três IAs: Claude, Codex e Antigravity. Cada projeto pode ter uma equipe de IAs, cada uma com a conta que você escolher, numa conversa só, com um coordenador que monta o plano.
 
 Especificação em `docs/PRD.md`, decisões em `docs/CONTEXTO-CONVERSA.md`, referência visual em `docs/design/proposta-visual.html`. O protótipo antigo está em `docs/referencia/prototipo/` só como referência.
 
@@ -36,11 +36,11 @@ Mensagem enviada sem login volta com um erro claro: "Conta ChatGPT sem login. Cl
 
 **Uma conta Google por usuário do Windows.** O `agy` guarda o login no Gerenciador de Credenciais do Windows, com um nome fixo. A pasta de cada conta separa configuração e conversas, mas não o login: entrar numa segunda conta Google tende a trocar a conta de todas. Para duas contas Google, use dois usuários do Windows. Claude e Codex não têm esse limite: cada conta guarda o login na própria pasta.
 
-**Abas por projeto.** Um projeto nasce com uma IA. As outras entram pelas abas do projeto aberto, cada uma com a própria conversa, fila, permissões e conta. Remover uma aba pede a IA parada, e o projeto precisa de pelo menos uma.
+**Equipe por projeto.** Um projeto nasce com uma IA. As outras entram por "Adicionar IA", no quadro Equipe agora, cada uma com a própria fila, permissões e conta, e todas na mesma conversa (veja Projeto com equipe). Remover uma IA pede ela parada, e o projeto precisa de pelo menos uma.
 
 **Rodar juntas: cópia isolada.** Se outra IA já está trabalhando na mesma pasta de um repositório git, a que chega vai para uma cópia isolada (`git worktree`, no branch `codefuse/<ia>`) e fica nela. Juntar traz o trabalho para a pasta principal; se houver conflito, a pasta fica como estava e o painel lista os arquivos. Descartar apaga a cópia. Fora de um repositório git não há cópia: o painel avisa no log e as IAs dividem a pasta.
 
-**Troca de conta só manual.** A conta de cada aba muda só pelo seletor do projeto aberto, com a IA parada, e só para outra conta da mesma IA. O codefuse nunca troca de conta nem de IA sozinho. Quando o limite acaba, a aba pausa e retoma na mesma conta.
+**Troca de conta só manual.** A conta de cada IA muda só pelo seletor do projeto aberto, com a IA parada, e só para outra conta da mesma IA. O codefuse nunca troca de conta nem de IA sozinho. Quando o limite acaba, a aba pausa e retoma na mesma conta.
 
 ## Configurar
 
@@ -80,11 +80,25 @@ Para recriar o ícone a partir da marca do design: `powershell -ExecutionPolicy 
 ## Como funciona
 
 - **Contas.** Todas ficam logadas ao mesmo tempo, cada uma na sua pasta. A troca de conta de um projeto é sempre manual, no cabeçalho do projeto aberto, só com o projeto parado. A conversa é copiada para a conta nova.
-- **Limite.** Quando a conta de um projeto atinge o limite, o projeto fica "Pausado" e retoma sozinho na mesma conta 1 minuto após a renovação. O painel nunca troca de conta sozinho. Para seguir antes, ative créditos extras na própria conta ou use uma chave de API no projeto.
+- **Limite.** Quando a conta de um projeto atinge o limite, o projeto fica "Pausado" e retoma sozinho na mesma conta 1 minuto após a renovação. O painel nunca troca de conta sozinho. Para seguir antes, use o aviso de limite (outra conta ou outra IA com um toque), ative créditos extras na própria conta ou use uma chave de API no projeto.
 - **Cobrança.** Cada sessão roda sem `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` e `CLAUDE_CODE_OAUTH_TOKEN`, então usa a assinatura mesmo que essas variáveis existam no sistema. A exceção é o modo API de um projeto (abaixo).
 - **Prioridade.** Com o uso de uma conta em 80% ou mais, os projetos dessa conta com prioridade menor ficam "Em espera": o turno em andamento termina, mas a próxima mensagem só começa quando o uso cair abaixo de 80% ou a conta renovar. O botão "Rodar mesmo assim" libera o projeto até o uso cair e subir de novo. A conta nunca muda. Projetos em modo API não entram nessa conta nem no indicador de uso.
 - **Permissões.** Edições de arquivo são aceitas sozinhas. Comandos e outras ferramentas pedem Permitir ou Negar no painel.
 - **Segurança.** O servidor escuta só em `127.0.0.1`. O painel nunca lê as credenciais; só verifica se `.credentials.json` existe.
+
+## Projeto com equipe
+
+- **Equipe agora.** O quadro no topo do projeto mostra cada IA, o que ela faz e a conta. "Adicionar IA" põe outra IA no projeto. Os pedidos de permissão de todas ficam num cartão só, "Precisa de você". No celular, com mais de um pedido, só o primeiro fica aberto, com Permitir e Negar; os outros ficam em "Ver os outros".
+- **Conversa única.** Você, as IAs e o coordenador falam na mesma conversa. `@claude`, `@codex` ou `@antigravity` manda a mensagem direto para aquela IA.
+- **Coordenador.** Mensagem sem `@` vai ao coordenador do projeto: ele monta um plano, mostra e espera o seu ok ("ok", "pode começar"); outro texto ajusta o plano. Depois do ok, ele passa as tarefas às IAs na ordem. Ele usa a chave da Fusai, cadastrada em Assistente > Preferências; sem ela, usa a chave do DeepSeek; sem nenhuma das duas, a mensagem vai direto à IA principal, como antes. As chaves ficam no Gerenciador de Credenciais do Windows.
+- **Onde parei.** Ao abrir o projeto, uma faixa resume o plano: o que foi feito, o que falta e o que está bloqueado.
+- **Central de mídia.** Toda IA do projeto tem as ferramentas `gerar_imagem` e `gerar_video` (MCP local, só em `127.0.0.1`). Quem gera é a IA de mídia do projeto, escolhida no menu "⋯" (imagem e vídeo separados). A imagem ou o vídeo aparece na conversa.
+- **Aviso de limite.** Quando a conta de uma IA chega ao limite, aparece um aviso com o que estava sendo feito e as saídas: continuar em outra conta da mesma IA ou passar para outra IA do projeto, com um toque. Nada troca sozinho: sem resposta, a IA retoma na mesma conta quando o limite renova.
+- **Rascunho.** O texto digitado fica guardado por projeto enquanto o app estiver aberto, mesmo ao voltar para a lista no celular.
+
+## Pelo celular (túnel)
+
+O codefuse conecta ao super painel (Fuse Control) por um túnel de saída: nada abre porta no computador e o servidor continua só em `127.0.0.1`. No app, clique no indicador do túnel na barra superior, cole o endereço do painel e a chave do túnel (`PONTE_TOKEN` do painel; vai para o Gerenciador de Credenciais) e ligue. No celular, entre no super painel e abra **Projetos** na barra de baixo: são as mesmas telas do app, em duas telas (lista e projeto). Com o computador desligado, a tela avisa. "Computador (plano B)", um link discreto em Projetos e no "Mais", mostra a tela do computador para quando o codefuse não responde.
 
 ## Hooks do VS Code (removidos)
 

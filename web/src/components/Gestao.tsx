@@ -654,6 +654,14 @@ export function BoasVindas({
             )}
           </Passo>
         </ol>
+        <h2 className="m-0 mt-5 text-[15px] font-semibold">Como funciona</h2>
+        <ul className="m-0 mt-2 flex list-disc flex-col gap-1.5 pl-5 text-[13px] text-fg-2">
+          <li>Um projeto pode ter uma equipe: Claude, Codex e Antigravity, em Adicionar IA. Use @claude, @codex ou @antigravity para falar com uma só.</li>
+          <li>Mensagem sem @ vai ao coordenador, que monta um plano e espera o seu ok. Ele usa a chave da Fusai em Assistente &gt; Preferências; sem ela, a do DeepSeek. Sem nenhuma, vai direto à IA principal.</li>
+          <li>Imagem e vídeo: qualquer IA pede à IA de mídia do projeto, escolhida no menu ⋯.</li>
+          <li>Limite da conta: um aviso mostra as saídas, como passar para outra IA ou conta com um toque. Nada troca sozinho.</li>
+          <li>Celular: ligue o túnel na barra superior e abra o menu Projetos do super painel.</li>
+        </ul>
       </div>
     </div>
   );

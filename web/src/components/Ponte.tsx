@@ -55,7 +55,7 @@ export function IndicadorPonte() {
           className="fixed top-[12vh] left-1/2 z-50 flex w-[min(480px,92vw)] -translate-x-1/2 flex-col gap-3 rounded-xl border border-line bg-panel p-5 text-[13px] text-fg"
         >
           <DialogPrimitive.Title className="m-0 text-base font-semibold">Preferências do túnel</DialogPrimitive.Title>
-          <p className="m-0 text-fg-2">Abre estas telas no super painel, no menu Projetos.</p>
+          <p className="m-0 text-fg-2">Abre estas telas no super painel, no menu Projetos. No celular, use esse menu.</p>
           <p className="m-0" role="status">
             {!e.ligado ? "Túnel desligado." : !e.temChave ? "Falta a chave do túnel." : e.conectado ? "Conectado ao painel." : "Desconectado. Tentando de novo."}
           </p>

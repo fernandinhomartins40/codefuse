@@ -240,7 +240,7 @@ export function PainelAssistente({
             if (chaveFusai.trim() && (await a.salvarChaveFusai(chaveFusai.trim()))) setChaveFusai("");
           }}
         >
-          <p className="m-0 basis-full text-fg-2">O coordenador dos projetos usa a Fusai. Sem ela, usa a chave do DeepSeek.</p>
+          <p className="m-0 basis-full text-fg-2">O coordenador dos projetos usa a Fusai. Sem ela, usa a chave do DeepSeek. Sem nenhuma, a mensagem vai direto à IA principal.</p>
           <input
             type="password"
             className="campo min-w-0 flex-1"
