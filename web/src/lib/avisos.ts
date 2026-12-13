@@ -9,7 +9,7 @@ export const textoFalado = (texto: string, provedor?: Provedor) =>
 
 /** Fala com a voz Piper do servidor quando ela está pronta; senão, com a voz do navegador. */
 export function falar(texto: string) {
-  fetch("/api/jarvis/falar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texto }) })
+  fetch("api/jarvis/falar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texto }) })
     .then(async (r) => {
       if (!r.ok) throw new Error(String(r.status));
       const q = lerQuadro(await r.arrayBuffer());

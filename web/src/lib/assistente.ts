@@ -5,7 +5,7 @@ import type { EstadoAssistente, FaseAssistente, MensagemVozPainel, MensagemVozSe
 import { iniciarCaptura, PRECISA_GESTO } from "./gravador";
 import { aoTocar, lerQuadro, pararAudio, tocar } from "./reprodutor";
 import { falar, falarNoNavegador } from "./avisos";
-import { post } from "./socket";
+import { enderecoWs, post } from "./socket";
 
 export interface FalaAssistente {
   de: "voce" | "assistente";
@@ -62,7 +62,7 @@ export function useAssistente() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let fechado = false;
     const conectar = () => {
-      const s = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws-voz`);
+      const s = new WebSocket(enderecoWs("ws-voz"));
       s.binaryType = "arraybuffer";
       ws.current = s;
       s.onopen = () => {
@@ -70,7 +70,7 @@ export function useAssistente() {
         // Os ids das respostas recomeçam em cada conexão (e a cada reinício do servidor).
         ultimoId.current = 0;
         descartarAte.current = 0;
-        fetch("/api/jarvis/estado")
+        fetch("api/jarvis/estado")
           .then((r) => r.json())
           .then(setEstado)
           .catch(() => {});

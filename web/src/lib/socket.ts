@@ -6,6 +6,9 @@ type Voz = Extract<EventoWs, { tipo: "voz" }>;
 type Assistente = Extract<EventoWs, { tipo: "assistente" }>;
 type FimLogin = Extract<EventoWs, { tipo: "login" }>;
 
+/** Socket relativo à página: ws://127.0.0.1:4777/ws no app, wss://<painel>/projetos/ws no super painel. */
+export const enderecoWs = (caminho: string) => new URL(caminho, location.href).href.replace(/^http/, "ws");
+
 export function aplicarEvento(estado: EstadoCompleto | null, ev: EventoWs): EstadoCompleto | null {
   if (ev.tipo === "estado") return { perfis: ev.perfis, projetos: ev.projetos };
   if (!estado) return estado;
@@ -41,7 +44,7 @@ export function useEstado(onAtencao: (ev: Atencao) => void, onVoz?: (ev: Voz) =>
     let primeiroEstadoEm = 0;
 
     const conectar = () => {
-      ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws`);
+      ws = new WebSocket(enderecoWs("ws"));
       ws.onopen = () => {
         espera = 500;
         setConectado(true);
@@ -102,7 +105,7 @@ export async function api<T = unknown>(
   corpo?: unknown,
 ): Promise<{ ok: true; dados: T } | { ok: false; erro: string; arquivos?: string[] }> {
   try {
-    const r = await fetch(`/api${rota}`, {
+    const r = await fetch(`api${rota}`, {
       method: metodo,
       headers: corpo === undefined ? undefined : { "Content-Type": "application/json" },
       body: corpo === undefined ? undefined : JSON.stringify(corpo),

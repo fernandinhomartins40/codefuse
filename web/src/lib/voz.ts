@@ -31,7 +31,7 @@ export function useVoz(opcoes: { aberto?: string; onResposta: (r: RespostaVoz) =
   modeloRef.current = estado.modelo;
 
   useEffect(() => {
-    fetch("/api/voz/estado")
+    fetch("api/voz/estado")
       .then((r) => r.json())
       .then((modelo: EstadoModeloVoz) => setEstado((e) => ({ ...e, modelo })))
       .catch(() => {});
@@ -59,7 +59,7 @@ export function useVoz(opcoes: { aberto?: string; onResposta: (r: RespostaVoz) =
     const t0 = performance.now();
     try {
       const aberto = op.current.aberto ? `?aberto=${encodeURIComponent(op.current.aberto)}` : "";
-      const r = await fetch(`/api/voz/transcrever${aberto}`, {
+      const r = await fetch(`api/voz/transcrever${aberto}`, {
         method: "POST",
         headers: { "Content-Type": "application/octet-stream" },
         body: amostras as Float32Array<ArrayBuffer>,
