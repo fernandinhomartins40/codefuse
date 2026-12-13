@@ -25,6 +25,7 @@ import { registrarRotas } from "./rotas.js";
 import { contaLogada, motorDe } from "./motores/index.js";
 import type { Provedor } from "./motores/contrato.js";
 import { hostLocal, origemLocal, pedidoLocal } from "./origem.js";
+import { registrarPonte } from "./ponte.js";
 import type { EntradaLinha, EstadoCompleto, EventoWs, MotivoAtencao, PerfilResumo } from "./tipos.js";
 
 const PORTA = Number(process.env.PORTA ?? 4777);
@@ -176,6 +177,9 @@ const { transcritor } = rotasDeVoz(app, { sessoes, perfis, transmitir: (e) => tr
 // Assistente de voz: rotas /api/jarvis e conversa contínua pelo /ws-voz.
 const jarvis = montarJarvis(app, { sessoes, resumoPerfis, liberar, transmitir: (e) => transmitir(e), transcritor });
 
+// Túnel para o super painel (menu Projetos): atende de lá chamando este servidor em 127.0.0.1.
+const ponte = registrarPonte(app, PORTA);
+
 app.use("/api", (_req, res) => {
   res.status(404).json({ erro: "Rota não encontrada." });
 });
@@ -247,6 +251,7 @@ export async function encerrar(): Promise<void> {
   for (const s of sessoes.values()) if (s.ocupado) s.parar();
   for (const cliente of wss.clients) cliente.terminate();
   for (const cliente of wssVoz.clients) cliente.terminate();
+  ponte.encerrar();
   await jarvis.encerrar();
   const fechado = new Promise((resolve) => servidorHttp.close(resolve));
   servidorHttp.closeAllConnections();
