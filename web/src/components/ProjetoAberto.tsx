@@ -152,9 +152,9 @@ export function ProjetoAberto({
 
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 border-b border-line px-5 pt-3.5">
-        <div className="flex min-w-0 flex-1 basis-48 flex-col gap-0.5">
-          <h1 className="m-0 flex items-center gap-2 truncate text-[22px] leading-tight font-semibold tracking-[-0.02em]">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 border-b border-line px-5 pt-3.5 pb-3 max-md:gap-x-2 max-md:px-4 max-md:py-2">
+        <div className="flex min-w-0 flex-1 basis-48 flex-col gap-0.5 max-md:basis-0">
+          <h1 className="m-0 flex items-center gap-2 truncate text-[22px] leading-tight max-md:text-lg font-semibold tracking-[-0.02em]">
             <span className="truncate">{p.nome}</span>
             {a.cobranca === "api" && (
               <span className="kbd" title={`${nomeIa} cobrado pela chave de API deste projeto`}>
@@ -162,18 +162,18 @@ export function ProjetoAberto({
               </span>
             )}
           </h1>
-          <span className="truncate font-mono text-xs text-fg-3" title={p.pasta}>
+          <span className="truncate font-mono text-xs text-fg-3 max-md:hidden" title={p.pasta}>
             {p.pasta}
           </span>
         </div>
         {contas.length ? (
           <label
-            className="flex min-w-0 items-center gap-1.5 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-[13px]"
+            className="flex min-w-0 items-center gap-1.5 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-[13px] max-md:order-last max-md:min-h-11 max-md:basis-full"
             title={travado ? "Pare o agente para trocar a conta" : `Conta do ${nomeIa} neste projeto`}
           >
             <span className="dica">Conta {nomeIa}</span>
             <select
-              className="min-w-0 border-0 bg-transparent text-fg"
+              className="min-w-0 border-0 bg-transparent text-fg max-md:flex-1"
               disabled={travado}
               value={contaPendente ?? (contaExiste ? a.perfil : "")}
               onChange={(e) => {
