@@ -195,6 +195,8 @@
 
 /* Projeto aberto: o mesmo espaço da Central, de perto. As IAs orbitam o núcleo e a conversa flutua ao lado. */
 .projeto .palco { position: absolute; inset: 0; }
+/* Acima da conversa (.lado): por baixo dela, o cartão arrastado para a direita não recebia mais o toque. */
+.projeto .orbita { z-index: 5; }
 .projeto .legenda { transition: none; animation: surge .8s ease-out both; }
 .projeto[data-conversando="true"] .legenda .fala { -webkit-line-clamp: 5; font-size: 16px; line-height: 1.5; letter-spacing: 0; color: var(--c-ink2); }
 @keyframes surge { from { opacity: 0; } }

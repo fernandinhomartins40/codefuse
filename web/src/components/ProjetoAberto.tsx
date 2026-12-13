@@ -173,7 +173,8 @@ export function ProjetoAberto({
   function mover(el: HTMLElement, ia: string, x: number, y: number) {
     const mx = el.offsetWidth / 2 + 6;
     const my = el.offsetHeight / 2 + 6;
-    const novo = { ...soltos, [ia]: { x: Math.min(tamanho.w - mx, Math.max(mx, x)) / tamanho.w, y: Math.min(tamanho.h - my, Math.max(my, y)) / tamanho.h } };
+    const topo = (document.querySelector<HTMLElement>(".cabeca-projeto")?.offsetHeight ?? 0) + my; // abaixo do nome e dos botões
+    const novo = { ...soltos, [ia]: { x: Math.min(tamanho.w - mx, Math.max(mx, x)) / tamanho.w, y: Math.min(tamanho.h - my, Math.max(topo, y)) / tamanho.h } };
     setSoltos(novo);
     return novo;
   }
@@ -281,14 +282,14 @@ export function ProjetoAberto({
             title="Arraste para mudar de lugar"
             onPointerDown={(e) => {
               if (e.button) return;
+              e.currentTarget.setPointerCapture(e.pointerId); // já no toque: um puxão rápido não escapa do cartão
               const pt = lugar.pontos[i];
               arrasto.current = { ia: x.provedor, dx: pt.x - e.clientX, dy: pt.y - e.clientY, x0: e.clientX, y0: e.clientY, moveu: false };
             }}
             onPointerMove={(e) => {
               const a = arrasto.current;
-              if (a?.ia !== x.provedor) return;
+              if (a?.ia !== x.provedor || !e.buttons) return;
               if (!a.moveu && Math.hypot(e.clientX - a.x0, e.clientY - a.y0) < 6) return;
-              if (!a.moveu) e.currentTarget.setPointerCapture(e.pointerId);
               a.moveu = true;
               setArrastando(x.provedor);
               mover(e.currentTarget, x.provedor, e.clientX + a.dx, e.clientY + a.dy);

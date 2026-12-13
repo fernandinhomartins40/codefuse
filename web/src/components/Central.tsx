@@ -218,14 +218,14 @@ export function Central({
                 title="Arraste para mudar de lugar"
                 onPointerDown={(e) => {
                   if (e.button) return;
+                  e.currentTarget.setPointerCapture(e.pointerId); // já no toque: um puxão rápido não escapa do cartão
                   const { x, y } = lugar.pontos[i];
                   arrasto.current = { id: p.id, dx: x - e.clientX, dy: y - e.clientY, x0: e.clientX, y0: e.clientY, moveu: false };
                 }}
                 onPointerMove={(e) => {
                   const a = arrasto.current;
-                  if (a?.id !== p.id) return;
+                  if (a?.id !== p.id || !e.buttons) return;
                   if (!a.moveu && Math.hypot(e.clientX - a.x0, e.clientY - a.y0) < 6) return; // mão tremendo num toque não arrasta
-                  if (!a.moveu) e.currentTarget.setPointerCapture(e.pointerId);
                   a.moveu = true;
                   setArrastando(p.id);
                   mover(e.currentTarget, p.id, e.clientX + a.dx, e.clientY + a.dy);
