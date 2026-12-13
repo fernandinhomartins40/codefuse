@@ -22,6 +22,9 @@ const traduzir = (detalhe: string) => (semLogin(detalhe) ? MSG_SEM_LOGIN : /inva
 /** O SDK manda o próprio erro como texto do assistente ("Not logged in · Please run /login"): não vai para a conversa. */
 const soAvisoDoSdk = (texto: string) => /^(not logged in|invalid api key)\b/i.test(texto.trim()) && texto.trim().length < 120;
 
+const textoDoResultado = (c: unknown): string =>
+  typeof c === "string" ? c : Array.isArray(c) ? c.map((x) => (x?.type === "text" ? x.text : "")).filter(Boolean).join("\n") : "";
+
 /** utilization vem em 0-1 ou 0-100; resetsAt em segundos ou ms. Pausa só se recusou e não há excedente liberado. */
 export function infoDoLimite(info: SDKRateLimitInfo): InfoLimite {
   const creditosExtras = info.overageStatus === "allowed" || info.overageStatus === "allowed_warning";
@@ -41,6 +44,7 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
     op.sinal.addEventListener("abort", aoParar, { once: true });
     let resultado: ResultadoTurno = { ok: true };
     let limiteAtingido = false;
+    let escrevendo = "";
     try {
       const conversa = consultar({
         prompt: op.texto,
@@ -51,6 +55,7 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
           abortController: abort,
           ...(op.modelo && op.modelo !== "default" && { model: op.modelo }),
           ...(op.esforco && { effort: op.esforco as EffortLevel }),
+          includePartialMessages: true, // o texto aparece enquanto ele escreve
           permissionMode: "acceptEdits", // sem isto o SDK usa 'auto' (RF-09)
           settingSources: ["user", "project", "local"],
           // Opcional: usar o Claude Code instalado na máquina em vez do binário do SDK.
@@ -74,10 +79,27 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
       });
       for await (const msg of conversa as AsyncIterable<SDKMessage>) {
         if ("session_id" in msg && msg.session_id) op.eventos.sessao(msg.session_id);
-        if (msg.type === "assistant") {
+        if (msg.type === "stream_event") {
+          const ev = msg.event;
+          if (msg.parent_tool_use_id) continue; // ajudante: só o resultado dele interessa
+          if (ev.type === "content_block_start") escrevendo = "";
+          else if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") {
+            escrevendo += ev.delta.text;
+            op.eventos.parcial?.(escrevendo);
+          }
+          continue;
+        }
+        if (msg.type === "user" && Array.isArray(msg.message.content)) {
+          for (const b of msg.message.content)
+            if (typeof b === "object" && b.type === "tool_result") op.eventos.resultado?.(b.tool_use_id, { ok: !b.is_error, saida: textoDoResultado(b.content) });
+          continue;
+        }
+        if (msg.type === "assistant" && msg.parent_tool_use_id) {
+          for (const b of msg.message.content) if (b.type === "tool_use") op.eventos.ajudante?.(msg.parent_tool_use_id, b.name, b.input);
+        } else if (msg.type === "assistant") {
           for (const bloco of msg.message.content) {
             if (bloco.type === "text" && bloco.text.trim() && !soAvisoDoSdk(bloco.text)) op.eventos.texto(bloco.text);
-            if (bloco.type === "tool_use") op.eventos.ferramenta(bloco.name, bloco.input);
+            if (bloco.type === "tool_use") op.eventos.ferramenta(bloco.name, bloco.input, bloco.id);
           }
         } else if (msg.type === "rate_limit_event") {
           const info = infoDoLimite(msg.rate_limit_info);

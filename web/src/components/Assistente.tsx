@@ -90,7 +90,7 @@ export function PainelAssistente({ a, transcricao, baixarTranscricao, onAjustes 
   const baixando = e?.modelos.fala.estado === "baixando" || e?.modelos.vad.estado === "baixando" || transcricao?.estado === "baixando";
   if (!a.erro && !semChave && !faltaModelo) return null;
   return (
-    <section className="falta" aria-label="O que falta para o Fuseco">
+    <section className="o-que-falta" aria-label="O que falta para o Fuseco">
       {a.erro && <p role="alert">{a.erro}</p>}
       {faltaModelo && (
         <div>

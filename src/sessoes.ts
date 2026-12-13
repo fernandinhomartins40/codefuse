@@ -3,7 +3,9 @@ import { existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { autorPadrao, type AgenteProjeto, type EstadoProjetoSalvo, type Perfil, type Projeto } from "./config.js";
-import type { AgenteResumo, Autor, EntradaLinha, EntradaLog, ProjetoResumo, Status } from "./tipos.js";
+import type { AgenteResumo, Autor, EntradaLinha, EntradaLog, PassoTrabalho, ProjetoResumo, Status } from "./tipos.js";
+import { fimDaSaida, lerPasso } from "./passos.js";
+import { frasear } from "./frases-passos.js";
 import { NOME_PROVEDOR, type InfoLimite, type Motor, type PedidoPermissao, type Provedor, type RespostaPermissao } from "./motores/contrato.js";
 import { acessoMcp } from "./mcp-acesso.js";
 import { iaDeMidia } from "./midia.js";
@@ -33,6 +35,8 @@ const agendarPadrao: Agendar = (fn, ms) => {
 };
 
 const MAX_LOG = 80;
+const MAX_RESPOSTA = 12_000; // letras de uma resposta da IA
+const RITMO_PARCIAL_MS = 90;
 export const MAX_LINHA = 300; // entradas da linha do tempo guardadas por projeto
 export const MENSAGEM_RETOMADA = "Continue de onde parou.";
 
@@ -50,6 +54,8 @@ export const comoTrabalhaA = (p: Provedor) => comoTrabalha(p);
  * - "mudou" ()                                  qualquer mudança visível no resumo
  * - "persistir" ()                              sessionId, log ou cópia isolada mudaram (RF-08)
  * - "registro" (entrada: EntradaLog)            entrada nova no log (vai para a linha do tempo do projeto)
+ * - "passo" (entrada: EntradaLog)               um passo do log terminou (a mesma entrada, mudada)
+ * - "parcial" (texto)                           o que a IA escreve agora; "" quando o bloco acaba
  * - "atencao" (motivo, texto)                   MotivoAtencao
  * - "uso" (perfilId, percentual, renovaEm?)     uso da conta em modo assinatura; exibição e espera do RF-17, nunca escolha de conta
  */
@@ -64,6 +70,7 @@ export class Sessao extends EventEmitter {
   temChave = false; // definido pelo servidor; a chave em si nunca fica aqui
   copia?: string; // pasta da cópia isolada (git worktree), quando houver
   arquivo?: string; // arquivo da última ferramenta do turno em andamento; some quando o turno acaba
+  private desde?: number; // começo do turno em andamento
   private espera?: string; // RF-17: motivo da espera, definido pelo servidor
   private fila: string[] = [];
   private permissoes = new Map<string, PermissaoPendente>();
@@ -85,7 +92,7 @@ export class Sessao extends EventEmitter {
   ) {
     super();
     this.sessionId = salvo.sessionId;
-    this.log = salvo.log ?? [];
+    this.log = (salvo.log ?? []).map(semFicarFazendo);
     this.copia = typeof salvo.copia === "string" && existsSync(salvo.copia) ? salvo.copia : undefined;
     this.ultimoResumo = [...this.log].reverse().find((e) => e.tipo === "claude")?.texto.slice(0, 600) ?? "";
     this.agendar = deps.agendar ?? agendarPadrao;
@@ -157,6 +164,7 @@ export class Sessao extends EventEmitter {
       pasta: this.pastaEfetiva,
       isolado: this.copia !== undefined,
       ...(this.arquivo && { arquivo: this.arquivo }),
+      ...(this.desde && { desde: this.desde }),
     };
   }
 
@@ -270,6 +278,7 @@ export class Sessao extends EventEmitter {
       await this.turno(texto);
     } finally {
       this.emTurno = false;
+      this.desde = undefined;
       if (this.arquivo) {
         this.arquivo = undefined;
         this.mudou();
@@ -284,6 +293,7 @@ export class Sessao extends EventEmitter {
     this.limiteAtingidoNesteTurno = false;
     this.definirStatus("trabalhando", "Pensando");
     const abort = (this.abort = new AbortController());
+    this.desde = Date.now();
 
     if (this.antesDoTurno) {
       await this.antesDoTurno(this).catch((e: Error) => this.registrar("sistema", e.message));
@@ -326,14 +336,19 @@ export class Sessao extends EventEmitter {
             }
           },
           texto: (t) => {
+            this.parcial("");
             if (t.trim()) this.registrar("claude", t);
           },
-          ferramenta: (nome, entrada) => {
+          ferramenta: (nome, entrada, id) => {
+            this.parcial("");
             const arquivo = arquivoDaFerramenta(entrada);
             if (arquivo) this.arquivo = arquivo;
-            this.registrar("ferramenta", `${nome} ${resumirEntrada(entrada)}`, { arquivo });
+            this.registrar("ferramenta", `${nome} ${resumirEntrada(entrada)}`, { arquivo, passo: { id: id ?? randomUUID(), estado: "fazendo", ...lerPasso(nome, entrada) } });
             if (this.status === "trabalhando") this.atividade = descreverFerramenta(nome, entrada);
           },
+          resultado: (id, r) => this.terminarPasso(id, r.ok, r.saida, r.nome ? lerPasso(r.nome, r.entrada) : undefined),
+          parcial: (t) => this.parcial(t),
+          ajudante: (pai, nome, entrada) => this.passoDoAjudante(pai, nome, entrada),
           pedirPermissao: (p, sinal) => this.pedirPermissao(p.ferramenta, p.resumo, p.podeSempre, sinal),
           limite: (info) => this.tratarLimite(info),
         },
@@ -342,6 +357,8 @@ export class Sessao extends EventEmitter {
       r = { ok: false, erro: `Erro: ${(erro as Error)?.message ?? String(erro)}` }; // o motor não deveria lançar
     }
 
+    this.parcial("");
+    this.fecharPassos(r.ok && !abort.signal.aborted);
     if (abort.signal.aborted) {
       this.registrar("sistema", "Interrompido.");
       this.definirStatus("parado", "Interrompido.");
@@ -445,15 +462,60 @@ export class Sessao extends EventEmitter {
   }
 
   /** Sem autor: pelo tipo (voce, sistema) ou o provedor do agente (claude, ferramenta). */
-  registrar(tipo: EntradaLog["tipo"], texto: string, extra: { autor?: Autor; arquivo?: string; para?: "coordenador" } = {}): void {
-    const entrada: EntradaLog = { tipo, autor: extra.autor ?? autorPadrao(tipo, this.provedor), texto: ocultarSegredos(texto).slice(0, 2000), quando: Date.now() };
+  registrar(tipo: EntradaLog["tipo"], texto: string, extra: { autor?: Autor; arquivo?: string; para?: "coordenador"; passo?: PassoTrabalho } = {}): void {
+    const entrada: EntradaLog = { tipo, autor: extra.autor ?? autorPadrao(tipo, this.provedor), texto: ocultarSegredos(texto).slice(0, tipo === "claude" ? MAX_RESPOSTA : 2000), quando: Date.now() };
     if (extra.arquivo) entrada.arquivo = ocultarSegredos(extra.arquivo).slice(0, 300);
     if (extra.para) entrada.para = extra.para;
+    if (extra.passo) entrada.passo = limparPasso(extra.passo);
     this.log.push(entrada);
     if (this.log.length > MAX_LOG) this.log.splice(0, this.log.length - MAX_LOG);
     this.emit("registro", entrada);
     this.emit("persistir");
     this.mudou();
+  }
+
+  private passoAberto(id: string): (EntradaLog & { passo: PassoTrabalho }) | undefined {
+    return this.log.filter((x): x is EntradaLog & { passo: PassoTrabalho } => x.passo?.id === id && x.passo.estado === "fazendo").at(-1);
+  }
+
+  /** Um ajudante chamado pela IA deu mais um passo: conta nele, sem encher a conversa. */
+  private passoDoAjudante(pai: string, nome: string, entrada: unknown): void {
+    const e = this.passoAberto(pai);
+    if (!e) return;
+    const { acao, alvo } = lerPasso(nome, entrada);
+    e.passo = limparPasso({ ...e.passo, ajudante: { passos: (e.passo.ajudante?.passos ?? 0) + 1, acao, alvo: alvo && ocultarSegredos(alvo).slice(0, 200) } });
+    this.emit("passo", e);
+  }
+
+  /** A ferramenta respondeu: o passo fecha com o resultado. Sem o passo (já saiu do log), nada. */
+  terminarPasso(id: string, ok: boolean, saida = "", visto?: Partial<PassoTrabalho>): void {
+    const e = this.passoAberto(id);
+    if (!e) return;
+    const p = { ...e.passo, ...visto, id, estado: ok ? ("ok" as const) : ("erro" as const), fim: Date.now() };
+    // Leitura e busca que deram certo: o conteúdo do arquivo não interessa. Comando e erro, sim.
+    if (saida.trim() && (!ok || p.acao === "rodar")) p.trecho = fimDaSaida(saida);
+    e.passo = limparPasso(p);
+    this.emit("passo", e);
+    this.emit("persistir");
+  }
+
+  /** Fim do turno: nenhum passo fica "fazendo" para sempre. */
+  private fecharPassos(ok: boolean): void {
+    for (const e of this.log) if (e.passo?.estado === "fazendo") this.terminarPasso(e.passo.id, ok);
+  }
+
+  private textoParcial = "";
+  private timerParcial?: ReturnType<typeof setTimeout>;
+  /** O texto que a IA escreve agora, para a tela. Só passa; não é guardado. */
+  private parcial(texto: string): void {
+    if (!texto && !this.textoParcial) return;
+    this.textoParcial = texto;
+    const mandar = () => {
+      this.timerParcial = undefined;
+      this.emit("parcial", ocultarSegredos(this.textoParcial).slice(0, MAX_RESPOSTA));
+    };
+    if (!texto) return clearTimeout(this.timerParcial), mandar();
+    this.timerParcial ??= setTimeout(mandar, RITMO_PARCIAL_MS);
   }
 
   private definirStatus(s: Status, atividade: string): void {
@@ -512,7 +574,8 @@ function motorIndisponivel(provedor: Provedor): Motor {
  * - "atencao" (motivo, texto, provedor)
  * - "uso" (perfilId, percentual, renovaEm?)
  * - "agente" (sessao)                           agente novo adicionado
- * - "linha" (entrada: EntradaLinha)             entrada nova na linha do tempo
+ * - "linha" (entrada: EntradaLinha)             entrada nova na linha do tempo, ou a mesma n com o passo terminado
+ * - "parcial" (provedor, texto)
  */
 export class ProjetoSessoes extends EventEmitter {
   agentes: Sessao[] = [];
@@ -522,7 +585,7 @@ export class ProjetoSessoes extends EventEmitter {
   constructor(public projeto: Projeto, private d: DepsProjeto) {
     super();
     for (const a of projeto.agentes) this.abrir(a);
-    this.linha = d.linha?.slice(-MAX_LINHA) ?? juntarLogs(this.agentes);
+    this.linha = d.linha?.slice(-MAX_LINHA).map(semFicarFazendo) ?? juntarLogs(this.agentes);
   }
 
   private anotar(s: Sessao, e: EntradaLog): void {
@@ -543,6 +606,11 @@ export class ProjetoSessoes extends EventEmitter {
     });
     s.on("mudou", () => this.emit("mudou"));
     s.on("registro", (e: EntradaLog) => this.anotar(s, e));
+    s.on("passo", (e: EntradaLog) => {
+      const i = this.linha.map((x) => x.agente === s.provedor && x.passo?.id === e.passo?.id).lastIndexOf(true);
+      if (i >= 0) this.emit("linha", (this.linha[i] = { ...this.linha[i], passo: e.passo }));
+    });
+    s.on("parcial", (texto: string) => this.emit("parcial", s.provedor, texto));
     s.on("persistir", () => this.emit("persistir", s));
     s.on("atencao", (motivo: string, texto: string) => this.emit("atencao", motivo, texto, s.provedor));
     s.on("uso", (...a: unknown[]) => this.emit("uso", ...a));
@@ -662,6 +730,17 @@ function juntarLogs(agentes: Sessao[]): EntradaLinha[] {
     .map((e, i) => ({ ...e, n: i + 1 }));
 }
 
+/** O app fechou no meio do turno: o passo salvo como "fazendo" não volta a andar. */
+const semFicarFazendo = <E extends EntradaLog>(e: E): E => (e.passo?.estado === "fazendo" ? { ...e, passo: { ...e.passo, estado: "erro" as const } } : e);
+
+function limparPasso(p: PassoTrabalho): PassoTrabalho {
+  const limpo = { ...p };
+  if (p.alvo) limpo.alvo = ocultarSegredos(p.alvo).slice(0, 400);
+  if (p.trecho) limpo.trecho = ocultarSegredos(p.trecho);
+  else delete limpo.trecho;
+  return limpo;
+}
+
 /** Caminho do arquivo que a ferramenta toca: Claude (file_path, notebook_path, path), Codex (arquivos), Antigravity (locations). */
 export function arquivoDaFerramenta(entrada: unknown): string | undefined {
   if (!entrada || typeof entrada !== "object") return undefined;
@@ -694,12 +773,8 @@ function ultimaLinha(texto: string): string {
 }
 
 function descreverFerramenta(nome: string, entrada: unknown): string {
-  const e = (entrada && typeof entrada === "object" ? entrada : {}) as Record<string, unknown>;
-  const arquivo = typeof e.file_path === "string" ? basename(e.file_path) : typeof e.notebook_path === "string" ? basename(e.notebook_path) : "";
-  if (["Edit", "MultiEdit", "Write", "NotebookEdit"].includes(nome)) return `Editando ${arquivo}`.trim();
-  if (nome === "Read") return `Lendo ${arquivo}`.trim();
-  if ((nome === "Bash" || nome === "PowerShell") && typeof e.command === "string") return `Rodando ${primeiraLinha(e.command).slice(0, 120)}`;
-  return `Usando ${nome}`;
+  const f = frasear(lerPasso(nome, entrada), false);
+  return [f.texto, f.alvo].filter(Boolean).join(" ").slice(0, 140);
 }
 
 /** Uma linha da entrada de uma ferramenta: comando, caminho, padrão... Usado no log e nos pedidos de permissão. */

@@ -135,6 +135,7 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
   let ultimoLimite: InfoLimite | undefined;
   const arquivos = new Map<string, string[]>();
   const comandos = new Map<string, string>();
+  let escrevendo = { id: "", texto: "" };
 
   proc.stderr.on("data", () => {}); // só drena: o Codex escreve log no stderr
   proc.on("error", (e: NodeJS.ErrnoException) =>
@@ -189,19 +190,25 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
       const it = (params as P.ItemNotification).item as any;
       if (it.type === "commandExecution") {
         comandos.set(it.id, it.command);
-        op.eventos.ferramenta("shell", { comando: it.command, pasta: it.cwd });
+        op.eventos.ferramenta("shell", { comando: it.command, pasta: it.cwd }, it.id);
       } else if (it.type === "fileChange") {
         const lista = (it.changes as P.FileUpdateChange[]).map((c) => c.path);
         arquivos.set(it.id, lista);
-        op.eventos.ferramenta("apply_patch", { arquivos: lista });
-      } else if (it.type === "mcpToolCall") op.eventos.ferramenta(`${it.server}.${it.tool}`, it.arguments);
-      else if (it.type === "webSearch") op.eventos.ferramenta("web_search", { consulta: it.query });
+        const mudancas = (it.changes as (P.FileUpdateChange & { diff?: string; kind?: unknown })[]).map((c) => ({ path: c.path, diff: c.diff, novo: JSON.stringify(c.kind ?? "").includes("add") }));
+        op.eventos.ferramenta("apply_patch", { arquivos: lista, mudancas }, it.id);
+      } else if (it.type === "mcpToolCall") op.eventos.ferramenta(`${it.server}.${it.tool}`, it.arguments, it.id);
+      else if (it.type === "webSearch") op.eventos.ferramenta("web_search", { consulta: it.query }, it.id);
     } else if (method === "item/completed") {
       const it = (params as P.ItemNotification).item as any;
       if (it.type === "agentMessage" && it.text) {
         resumo = it.text;
         op.eventos.texto(it.text);
-      }
+      } else if (it.type === "commandExecution") op.eventos.resultado?.(it.id, { ok: !it.exitCode && it.status !== "failed" && it.status !== "declined", saida: it.aggregatedOutput ?? "" });
+      else if (["fileChange", "mcpToolCall", "webSearch"].includes(it.type)) op.eventos.resultado?.(it.id, { ok: it.status !== "failed" && it.status !== "declined", saida: it.error?.message });
+    } else if (method === "item/agentMessage/delta") {
+      if (params.itemId !== escrevendo.id) escrevendo = { id: params.itemId, texto: "" };
+      escrevendo.texto += params.delta ?? "";
+      op.eventos.parcial?.(escrevendo.texto);
     } else if (method === "account/rateLimits/updated") {
       ultimoLimite = infoLimite((params as P.AccountRateLimitsUpdatedNotification).rateLimits);
       op.eventos.limite(ultimoLimite);

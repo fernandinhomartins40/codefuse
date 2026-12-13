@@ -102,6 +102,7 @@ function abrirSessao(projeto: Projeto): ProjetoSessoes {
       salvarLinhas(linhas);
     });
   });
+  sessao.on("parcial", (agente: Provedor, texto: string) => transmitir({ tipo: "parcial", projetoId: projeto.id, agente, texto }));
   sessao.on("atencao", (motivo: MotivoAtencao, texto: string, provedor?: Provedor) => {
     if (motivo === "pronto") memoria.aoTerminar(projeto.id);
     transmitir({ tipo: "atencao", projetoId: projeto.id, motivo, texto, ...(provedor && { provedor }) });

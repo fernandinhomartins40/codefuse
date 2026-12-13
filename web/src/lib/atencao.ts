@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ProjetoResumo } from "../../../src/tipos";
 import { escolherNaFila, filaAtencao, resumoAoVoltar, textoAtencao } from "../../../src/voz/atencao";
-import { falar } from "./avisos";
+import { avisoFalado, falar } from "./avisos";
 import { NOME_PROVEDOR } from "./projetos";
 
 const OCIOSO_MS = 20 * 60_000;
@@ -13,6 +13,7 @@ function textoDoAgente(p: ProjetoResumo) {
   if (!a) return textoAtencao(p);
   const nome = p.agentes.length > 1 ? `${p.nome}, ${NOME_PROVEDOR[a.provedor]}` : p.nome;
   // O Antigravity manda um título pronto ("Rodar pnpm lint"), não o nome de uma ferramenta.
+  if (!a.permissoes.length) return avisoFalado("erro", p, a.provedor);
   if (a.provedor === "antigravity" && a.permissoes[0]) return `${nome} pede permissão: ${a.permissoes[0].ferramenta}`;
   const permissoes = a.permissoes.map((x) => (x.ferramenta === "shell" ? { ...x, ferramenta: "Bash" } : x)); // "shell" é o comando do Codex
   return textoAtencao({ ...p, nome, permissoes });

@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 import type { AgenteResumo, EntradaLinha, Provedor } from "../../../src/tipos";
 import { COR_IA } from "@/lib/nucleo";
+import { frase } from "@/lib/conversa";
 
 /** Gaveta da direita (embaixo, no celular). `aberta`: o que ela mostra agora; sem ele, desliza para fora com o conteúdo. */
 export function Gaveta({ aberta, titulo, marca, acao, onFechar, children }: { aberta?: string; titulo: string; marca?: ReactNode; acao?: ReactNode; onFechar: () => void; children: ReactNode }) {
@@ -53,22 +54,16 @@ export const PontoIa = ({ ia, ativa = false }: { ia: Provedor; ativa?: boolean }
   <i className={`ponto-ia${ativa ? " ativa" : ""}`} style={{ background: `rgb(${COR_IA[ia]})`, color: `rgb(${COR_IA[ia]})` }} aria-hidden="true" />
 );
 
-const VERBO: Record<string, string> = { Read: "Leu", Edit: "Editou", MultiEdit: "Editou", Write: "Escreveu", Bash: "Rodou", PowerShell: "Rodou", shell: "Rodou", Grep: "Procurou", Glob: "Procurou", WebFetch: "Abriu", WebSearch: "Pesquisou", apply_patch: "Alterou arquivos", TodoWrite: "Atualizou a lista de tarefas" };
-/** "Edit C:\...\Inicio.tsx" -> "Editou" + "Inicio.tsx". */
-function passo(e: EntradaLinha): { texto: string; codigo?: string } {
-  const [nome, ...resto] = e.texto.split(" ");
-  const entrada = resto.join(" ").split("\n")[0];
-  const curto = e.arquivo?.split(/[\\/]/).pop() ?? (/[\\/]/.test(entrada) && !/[ *]/.test(entrada) ? entrada.split(/[\\/]/).pop()! : entrada);
-  const verbo = VERBO[nome] ?? (/gerar_(imagem|video)/.test(nome) ? "Gerou mídia" : `Usou ${nome}`);
-  return { texto: verbo, codigo: ["TodoWrite", "apply_patch"].includes(nome) ? undefined : curto || undefined };
-}
-
 /** O que a IA fez por último e o que faz agora. */
 export function PassosDaIa({ agente: a, linha }: { agente: AgenteResumo; linha: EntradaLinha[] }) {
   const feitos = linha
     .filter((e) => e.agente === a.provedor && e.autor !== "coordenador" && (e.detalhe || (e.tipo === "claude" && e.texto.trim())))
     .slice(-9)
-    .map((e) => (e.detalhe ? passo(e) : { texto: e.texto.split("\n")[0].slice(0, 160), codigo: undefined }));
+    .map((e) => {
+      if (!e.detalhe) return { texto: e.texto.split("\n")[0].replace(/[*#`]+/g, "").slice(0, 160), codigo: undefined };
+      const f = frase(e);
+      return { texto: f.codigo || !f.alvo ? f.texto : `${f.texto} ${f.alvo}`, codigo: f.codigo ? f.alvo : undefined };
+    });
   const pedido = a.permissoes[0];
   const agora = pedido ? { texto: "Esperando você para rodar", codigo: pedido.resumo.split("\n")[0] } : a.status === "trabalhando" ? { texto: a.atividade || "Trabalhando", codigo: undefined } : undefined;
   return (

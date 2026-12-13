@@ -65,7 +65,8 @@ export function useEstado(onAtencao: (ev: Atencao) => void, onVoz?: (ev: Voz) =>
         if (ev.tipo === "voz") return onVozRef.current?.(ev);
         if (ev.tipo === "assistente") return onAssistenteRef.current?.(ev);
         if (ev.tipo === "login") return onLoginRef.current?.(ev);
-        if (ev.tipo === "linha" || ev.tipo === "estado") ouvintesLinha.forEach((fn) => fn(ev));
+        if (ev.tipo === "linha" || ev.tipo === "estado" || ev.tipo === "parcial") ouvintesLinha.forEach((fn) => fn(ev));
+        if (ev.tipo === "parcial") return; // passa dez vezes por segundo: não mexe no estado geral
         setEstado((e) => aplicarEvento(e, ev));
       };
       ws.onclose = () => {
@@ -92,7 +93,7 @@ export function useEstado(onAtencao: (ev: Atencao) => void, onVoz?: (ev: Voz) =>
   return { estado, conectado, recarregar };
 }
 
-type EventoLinha = Extract<EventoWs, { tipo: "linha" | "estado" }>;
+type EventoLinha = Extract<EventoWs, { tipo: "linha" | "estado" | "parcial" }>;
 const ouvintesLinha = new Set<(ev: EventoLinha) => void>();
 
 /** Linha do tempo do projeto: a rota ao abrir e a cada (re)conexão; depois as entradas novas do /ws, sem repetir n. */
@@ -102,9 +103,10 @@ export function useLinha(projetoId: string) {
     let vivo = true;
     const juntar = (novas: EntradaLinha[]) =>
       setLinha((l) => {
-        const ultimo = l.at(-1)?.n ?? 0;
-        const extra = novas.filter((e) => e.n > ultimo);
-        return extra.length ? [...l, ...extra].slice(-300) : l;
+        // Um n que já veio é o passo que terminou: troca no lugar.
+        const porN = new Map(l.map((e) => [e.n, e]));
+        for (const e of novas) porN.set(e.n, e);
+        return [...porN.values()].sort((a, b) => a.n - b.n).slice(-300);
       });
     const carregar = async () => {
       const r = await api<{ entradas: EntradaLinha[] }>("GET", `/projetos/${encodeURIComponent(projetoId)}/linha`);
@@ -112,7 +114,7 @@ export function useLinha(projetoId: string) {
     };
     const ouvir = (ev: EventoLinha) => {
       if (ev.tipo === "estado") void carregar();
-      else if (ev.projetoId === projetoId) juntar(ev.novas);
+      else if (ev.tipo === "linha" && ev.projetoId === projetoId) juntar(ev.novas);
     };
     ouvintesLinha.add(ouvir);
     void carregar();
@@ -122,6 +124,21 @@ export function useLinha(projetoId: string) {
     };
   }, [projetoId]);
   return linha;
+}
+
+/** O que cada IA do projeto está escrevendo agora. Some quando o texto completo chega pela linha do tempo. */
+export function useParciais(projetoId: string) {
+  const [parciais, setParciais] = useState<Partial<Record<Provedor, string>>>({});
+  useEffect(() => {
+    setParciais({});
+    const ouvir = (ev: EventoLinha) => {
+      if (ev.tipo === "estado") setParciais({});
+      else if (ev.tipo === "parcial" && ev.projetoId === projetoId) setParciais((p) => ({ ...p, [ev.agente]: ev.texto || undefined }));
+    };
+    ouvintesLinha.add(ouvir);
+    return () => void ouvintesLinha.delete(ouvir);
+  }, [projetoId]);
+  return parciais;
 }
 
 type OuvinteErro = (msg: string) => void;

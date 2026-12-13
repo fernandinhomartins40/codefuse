@@ -29,10 +29,28 @@ export interface EntradaLog {
   quando: number; // epoch ms
   arquivo?: string; // só em "ferramenta": o arquivo que a ferramenta tocou, como o motor mandou
   para?: "coordenador"; // só em "voce": a mensagem foi ao coordenador, não à IA do agente
+  passo?: PassoTrabalho; // só em "ferramenta": o que ela fez e no que deu
+}
+
+export type AcaoPasso = "ler" | "editar" | "criar" | "rodar" | "procurar" | "web" | "midia" | "tarefas" | "ajudante" | "pensar" | "outra";
+
+/** Um passo de trabalho, igual para as três IAs (passos.ts). Começa "fazendo" e muda quando a ferramenta responde. */
+export interface PassoTrabalho {
+  id: string;
+  acao: AcaoPasso;
+  alvo?: string; // arquivo, comando, busca
+  outros?: number; // quantos arquivos além do alvo
+  estado: "fazendo" | "ok" | "erro";
+  fim?: number; // epoch ms
+  mais?: number; // linhas
+  menos?: number;
+  ajudante?: { passos: number; acao: AcaoPasso; alvo?: string }; // só em "ajudante": quantos passos ele já deu e o último
+  trecho?: string; // linhas "+" e "-" da mudança, ou o fim da saída do comando
 }
 
 /**
  * Linha do tempo do projeto: as entradas de todos os agentes juntas, em ordem de chegada (quando crescente).
+ * Uma entrada pode voltar com o mesmo n: é o passo que terminou, e a nova vale no lugar da antiga.
  * Guardada em data/linha-do-tempo.json (projeto -> lista), só as últimas MAX_LINHA (300) por projeto.
  * Sem o arquivo (estado antigo), começa com os logs salvos dos agentes juntados por quando.
  */
@@ -79,6 +97,7 @@ export interface AgenteResumo {
   temChave: boolean;
   pasta: string; // onde o agente trabalha: a cópia isolada ou a pasta do projeto
   isolado: boolean; // trabalha numa cópia isolada (git worktree, branch codefuse/<projeto>-<provedor>)
+  desde?: number; // começo do turno em andamento, epoch ms
   arquivo?: string; // arquivo em que mexe agora: o da última ferramenta do turno em andamento (quadro Equipe agora)
 }
 
@@ -156,6 +175,7 @@ export type EventoWs =
   | ({ tipo: "estado" } & EstadoCompleto) // enviado ao conectar
   | { tipo: "projeto"; projeto: ProjetoResumo }
   | { tipo: "linha"; projetoId: string; novas: EntradaLinha[] } // entradas novas da linha do tempo; ao conectar, use a rota
+  | { tipo: "parcial"; projetoId: string; agente: Provedor; texto: string } // o que a IA está escrevendo agora, desde o começo do bloco; "" quando acabou
   | { tipo: "perfis"; perfis: PerfilResumo[] }
   | { tipo: "plano"; projetoId: string; tarefas: Tarefa[]; resumo: string; aguardando?: boolean } // o plano inteiro depois de cada mudança; aguardando: o coordenador espera o ok
   | { tipo: "login"; perfil: string; fim: true } // a janela de login da conta fechou ou o login foi detectado; não vem ao cancelar

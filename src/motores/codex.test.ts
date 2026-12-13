@@ -107,7 +107,7 @@ test("ferramentas viram eventos", async () => {
   const t = turno("ferramenta");
   assert.equal((await t.resultado()).ok, true);
   assert.deepEqual(t.ev.ferramentas[0], ["shell", { comando: "npm test", pasta: t.op.pasta }]);
-  assert.deepEqual(t.ev.ferramentas[1], ["apply_patch", { arquivos: ["a.ts"] }]);
+  assert.deepEqual(t.ev.ferramentas[1], ["apply_patch", { arquivos: ["a.ts"], mudancas: [{ path: "a.ts", diff: "", novo: true }] }]);
 });
 
 test("aprovação de comando: sempre, sim e não", async () => {

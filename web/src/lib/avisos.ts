@@ -2,6 +2,30 @@
 import type { Provedor } from "../../../src/tipos";
 import { NOME_PROVEDOR } from "./projetos";
 import { lerQuadro, tocar } from "./reprodutor";
+import type { ProjetoResumo } from "../../../src/tipos";
+
+const sorteia = <T,>(l: T[]) => l[Math.floor(Math.random() * l.length)];
+/** Primeira frase do que a IA disse no fim, sem formatação: "Corrigi o login e os testes passaram". */
+const primeiraFrase = (t = "") => t.replace(/[*#`_>|]+/g, "").split(/\n|(?<=[.!?])\s/).map((x) => x.trim()).find((x) => x.length > 12)?.replace(/[.:;,]+$/, "");
+
+/**
+ * Aviso dito como uma pessoa diria. "pronto" usa o resumo da IA: "O Claude terminou no Boramarca: corrigi o login".
+ * Sem projeto à mão, volta ao texto do servidor.
+ */
+export function avisoFalado(motivo: string, projeto?: ProjetoResumo, provedor?: Provedor, texto = ""): string {
+  if (!projeto) return textoFalado(texto, provedor);
+  const ia = provedor ? `o ${NOME_PROVEDOR[provedor]}` : projeto.agentes.length === 1 ? `o ${NOME_PROVEDOR[projeto.agentes[0].provedor]}` : "a equipe";
+  const Ia = ia.charAt(0).toUpperCase() + ia.slice(1);
+  const no = `no ${projeto.nome}`;
+  if (motivo === "pronto") {
+    const r = primeiraFrase(projeto.agentes.find((a) => a.provedor === provedor)?.ultimoResumo ?? projeto.ultimoResumo);
+    return r && r.length < 140 ? `${sorteia([`Pronto ${no}.`, `${Ia} terminou ${no}.`, `Terminou ${no}.`])} ${r}.` : sorteia([`${Ia} terminou ${no}.`, `Prontinho, ${ia} acabou ${no}.`]);
+  }
+  if (motivo === "erro") return sorteia([`${Ia} travou ${no}. Quer que eu peça para tentar de novo?`, `Deu um problema ${no}: ${ia} parou com erro.`]);
+  if (motivo === "limite") return `${Ia} chegou no limite da conta ${no}. Dá uma olhada quando puder para escolher como seguir.`;
+  if (motivo === "espera") return `${Ia} ficou na fila ${no}, para poupar a conta. Ele segue sozinho depois.`;
+  return textoFalado(texto, provedor);
+}
 
 /** O servidor manda "Financeiro (Codex) terminou"; falado fica "Financeiro, Codex terminou". */
 export const textoFalado = (texto: string, provedor?: Provedor) =>

@@ -79,9 +79,6 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: 0.55; }
   @keyframes respira { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
 }
 
-.msg { max-width: 68ch; font-size: 15.5px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg.voce { align-self: flex-end; background: rgba(255, 255, 255, .1); padding: 10px 16px; border-radius: 22px 22px 6px 22px; max-width: min(52ch, 88%); }
-.msg.sistema { font-size: 13px; line-height: 1.5; color: var(--fg-3); }
 /* RF-18: faixa de voz acima do campo, como .listening da proposta. */
 .listening { display: flex; align-items: center; gap: 10px; padding: 9px 18px; border-radius: 20px; background: rgba(142, 162, 255, .14); font-size: 13.5px; color: var(--accent); }
 .listening.erro { background: var(--err-bg); color: var(--err); }

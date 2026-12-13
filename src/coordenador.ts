@@ -313,12 +313,18 @@ export function criarCoordenador(d: DepsCoordenador) {
     const tipo = passo.tipo as "imagem" | "video";
     const descricao = `${passo.instrucao}${anexos(prop, passo)}`;
     p.agente(ia)?.registrar("voce", `${tipo === "imagem" ? "Gerar imagem" : "Gerar vídeo"}: ${descricao}`, { autor: "coordenador" });
+    const id = `midia-${passo.tarefa}-${Date.now()}`;
+    p.agente(ia)?.registrar("ferramenta", `gerar_${tipo} ${descricao}`, { passo: { id, acao: "midia", alvo: passo.instrucao, estado: "fazendo" } });
     d.gerarMidia({ tipo, descricao }, p).then(
       (arquivos) => {
+        p.agente(ia)?.terminarPasso(id, true);
         passo.arquivos = arquivos;
         concluir(p, prop, passo, ia, "feito");
       },
-      (e: Error) => concluir(p, prop, passo, ia, "bloqueado", curto(e.message, 480)),
+      (e: Error) => {
+        p.agente(ia)?.terminarPasso(id, false, e.message);
+        concluir(p, prop, passo, ia, "bloqueado", curto(e.message, 480));
+      },
     );
   }
 

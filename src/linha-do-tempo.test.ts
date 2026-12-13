@@ -62,7 +62,7 @@ test("linha do tempo junta os agentes em ordem, com autor, agente, detalhe e seq
       [6, "codex", "codex", "claude", false, undefined],
     ],
   );
-  assert.deepEqual(eventos, [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(eventos, [1, 2, 3, 2, 4, 5, 6, 5]); // o passo volta com o mesmo n quando termina
   for (let i = 1; i < ps.linha.length; i++) assert.ok(ps.linha[i].quando >= ps.linha[i - 1].quando);
 });
 

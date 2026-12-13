@@ -3,7 +3,7 @@ import { ListaProjetos } from "@/components/ListaProjetos";
 import { ProjetoAberto } from "@/components/ProjetoAberto";
 import { CommandDialog, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { aoErro, post, responder, useEstado } from "@/lib/socket";
-import { falar, notificar, pedirNotificacaoNoPrimeiroClique, textoFalado } from "@/lib/avisos";
+import { avisoFalado, falar, notificar, pedirNotificacaoNoPrimeiroClique, textoFalado } from "@/lib/avisos";
 import { agenteAberto, agenteOcupado, ordenar, primeiroPedido, rotaAgente } from "@/lib/projetos";
 import { Button } from "@/components/ui/button";
 import { BotaoMicCampo, FaixaVoz } from "@/components/Voz";
@@ -20,7 +20,7 @@ import { Fundo } from "@/components/Fundo";
 import { Topo, type Aba } from "@/components/Topo";
 import { iniciarVidro } from "@/lib/vidro";
 import { X } from "lucide-react";
-import type { Provedor } from "../../src/tipos";
+import type { ProjetoResumo, Provedor } from "../../src/tipos";
 
 // O projeto aberto fica no hash, para o Voltar do navegador funcionar.
 const projetoDoHash = () => decodeURIComponent(location.hash.match(/^#projeto-(.+)/)?.[1] ?? "") || undefined;
@@ -62,7 +62,7 @@ export default function App() {
     (ev) => {
       // Permissão e erro são falados pela fila de atenção, um por vez (RF-19).
       const texto = textoFalado(ev.texto, ev.provedor);
-      if (voz && ev.motivo !== "permissao" && ev.motivo !== "erro") falar(texto);
+      if (voz && ev.motivo !== "permissao" && ev.motivo !== "erro") falar(avisoFalado(ev.motivo, projetosRef.current.find((p) => p.id === ev.projetoId), ev.provedor, ev.texto));
       if (document.hidden || ev.motivo === "limite") notificar(texto); // limite: avisa também no celular com a tela aberta
     },
     (ev) => gravador.aoEventoModelo(ev.modelo),
@@ -97,7 +97,9 @@ export default function App() {
   }, [pararDeFalar]);
   if (estado) carregou.current = true;
 
+  const projetosRef = useRef<ProjetoResumo[]>([]);
   const projetos = useMemo(() => ordenar(estado?.projetos ?? []), [estado]);
+  projetosRef.current = projetos;
   const aberto = projetos.find((p) => p.id === selecionado);
   // Voltar à lista fecha o projeto, mas ele continua sendo o que está em uso (amarelo na Central).
   const ultimoAberto = useRef<string>(undefined);

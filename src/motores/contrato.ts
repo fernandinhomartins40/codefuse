@@ -36,7 +36,13 @@ export interface InfoLimite {
 export interface EventosTurno {
   sessao(id: string): void; // id da conversa para retomar depois
   texto(texto: string): void; // resposta do agente (blocos completos)
-  ferramenta(nome: string, entrada: unknown): void; // ação em andamento, para o log e a atividade
+  ferramenta(nome: string, entrada: unknown, id?: string): void; // ação em andamento, para o log e a atividade
+  /** A ferramenta respondeu. nome e entrada só quando o fim trouxe mais do que o começo (o diff do Antigravity). */
+  resultado?(id: string, r: { ok: boolean; saida?: string; nome?: string; entrada?: unknown }): void;
+  /** Um ajudante (subagente) aberto pela ferramenta `pai` usou uma ferramenta. */
+  ajudante?(pai: string, nome: string, entrada: unknown): void;
+  /** O texto que a IA está escrevendo, inteiro até aqui. O bloco completo chega depois em texto(). */
+  parcial?(texto: string): void;
   pedirPermissao(p: PedidoPermissao, sinal: AbortSignal): Promise<RespostaPermissao>;
   limite(info: InfoLimite): void;
 }

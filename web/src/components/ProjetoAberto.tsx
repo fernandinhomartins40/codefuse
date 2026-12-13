@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AgenteResumo, PerfilResumo, ProjetoResumo, Provedor, Status } from "../../../src/tipos";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { ArrowLeft, ArrowUp, ChevronDown, Ellipsis, ListTodo, Square } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Ellipsis, ListTodo, Square } from "lucide-react";
 import { Conversa } from "./Conversa";
 import { Plano } from "./Plano";
 import { AvisoLimite } from "./AvisoLimite";
@@ -14,7 +14,7 @@ import { usePlano } from "@/lib/plano";
 import { useResposta, type Assistente } from "@/lib/assistente";
 import { criarNucleo, type EstadoNucleo } from "@/lib/nucleo";
 import { nivelMicrofone, nivelVoz } from "@/lib/nivel";
-import { api, mostrarErro, post, responder, useLinha } from "@/lib/socket";
+import { api, mostrarErro, post, responder, useLinha, useParciais } from "@/lib/socket";
 import { agenteOcupado, naMesmaPasta, NOME_PROVEDOR, ocupado, primeiroPedido, PROVEDORES, rotaAgente } from "@/lib/projetos";
 
 /** @claude, @codex, @antigravity ou @fuseco em qualquer ponto; no começo, a menção sai do texto. */
@@ -110,6 +110,7 @@ export function ProjetoAberto({
   const [texto, setTexto] = useState(() => sessionStorage.getItem(chaveRascunho) ?? "");
   const { plano, recarregar } = usePlano(p.id);
   const linha = useLinha(p.id);
+  const parciais = useParciais(p.id);
   const { ultima, recente } = useResposta(assistente);
   const conversaRef = useRef<HTMLDivElement>(null);
   const campoRef = useRef<HTMLInputElement>(null);
@@ -167,10 +168,18 @@ export function ProjetoAberto({
     if (texto) sessionStorage.setItem(chaveRascunho, texto);
     else sessionStorage.removeItem(chaveRascunho);
   }, [texto, chaveRascunho]);
+  // Acompanha o fim enquanto o dono está no fim; subiu para ler, a conversa não o arranca dali.
+  const [noFim, setNoFim] = useState(true);
+  const dentroRef = useRef<HTMLDivElement>(null);
+  const seguir = useRef(true);
+  const ultimoTopo = useRef(0);
+  const irAoFim = (suave = false) => conversaRef.current?.scrollTo({ top: conversaRef.current.scrollHeight, behavior: suave ? "smooth" : "auto" });
   useEffect(() => {
-    const c = conversaRef.current;
-    if (c) c.scrollTop = c.scrollHeight;
-  }, [linha.length, p.status, logCompleto, conversando]);
+    const ro = new ResizeObserver(() => seguir.current && irAoFim());
+    ro.observe(dentroRef.current!);
+    ro.observe(conversaRef.current!);
+    return () => ro.disconnect();
+  }, []);
 
   const parcial = texto.match(MENCAO_PARCIAL);
   const sugestoes = parcial ? [...p.agentes.map((x) => x.provedor as string), "fuseco"].filter((x) => x.startsWith(parcial[2].toLowerCase())) : [];
@@ -192,6 +201,7 @@ export function ProjetoAberto({
       return setTexto("");
     }
     if (alvo && !p.agentes.some((x) => x.provedor === alvo)) return mostrarErro(`O ${NOME_PROVEDOR[alvo as Provedor]} não está neste projeto.`);
+    seguir.current = true; // mandou mensagem: volta a acompanhar
     if (await post(alvo ? `${rotaAgente(p.id, alvo as Provedor)}/mensagem` : `/projetos/${p.id}/mensagem`, { texto: corpo })) setTexto("");
   }
 
@@ -210,7 +220,8 @@ export function ProjetoAberto({
         : pedidos.length
           ? "Esperando você"
           : `${junta(p.agentes.map((x) => NOME_PROVEDOR[x.provedor]))} ${varios ? "prontos" : "pronto"}`;
-  const legenda = recente ? ultima : plano && plano.tarefas.length > 0 ? plano.resumo : conversando ? "" : `O que vamos fazer no ${p.nome}?`;
+  // Com as IAs trabalhando, o plano e os cartões já contam tudo: aqui fica só quem trabalha.
+  const legenda = recente ? ultima : plano?.aguardando || ocupado(p) ? "" : plano && plano.tarefas.length > 0 ? plano.resumo : conversando ? "" : `O que vamos fazer no ${p.nome}?`;
 
   return (
     <main className="central projeto" data-estado={estado} data-conversando={conversando}>
@@ -305,9 +316,32 @@ export function ProjetoAberto({
       </div>
 
       <div className="lado" style={{ left: lugar.inicio, paddingTop: lugar.topo }}>
-        <div ref={conversaRef} role="log" aria-label={`Conversa de ${p.nome}`} className="fluxo">
-          <div className="fluxo-dentro">
-            <Conversa linha={linha} logCompleto={logCompleto} varios={varios} projetoId={p.id} />
+        <div
+          ref={conversaRef}
+          role="log"
+          aria-label={`Conversa de ${p.nome}`}
+          className="fluxo"
+          onScroll={(e) => {
+            // Só subir a conversa para de acompanhar: o conteúdo crescer também dispara este evento, e não é escolha do dono.
+            const c = e.currentTarget;
+            const perto = c.scrollHeight - c.scrollTop - c.clientHeight < 60;
+            if (perto) seguir.current = true;
+            else if (c.scrollTop < ultimoTopo.current - 2) seguir.current = false;
+            ultimoTopo.current = c.scrollTop;
+            setNoFim(perto || seguir.current);
+          }}
+        >
+          <div className="fluxo-dentro" ref={dentroRef}>
+            <Conversa
+              linha={linha}
+              parciais={parciais}
+              agentes={p.agentes}
+              plano={plano}
+              logCompleto={logCompleto}
+              projetoId={p.id}
+              onComecar={() => void post(`/projetos/${p.id}/coordenador/comecar`)}
+              onAjustar={() => campoRef.current?.focus()}
+            />
             {juntos.length > 1 && <p className="nota">{junta(juntos.map((x) => NOME_PROVEDOR[x.provedor]))} estão na mesma pasta ao mesmo tempo, sem cópia isolada.</p>}
             {p.agentes.map((x) => {
               const base = rotaAgente(p.id, x.provedor);
@@ -350,21 +384,15 @@ export function ProjetoAberto({
                 </p>
               ) : null;
             })}
-            {/* O coordenador propôs um plano: nada vai às IAs antes do ok do dono. */}
-            {plano?.aguardando && (
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className="botao claro" onClick={() => void post(`/projetos/${p.id}/coordenador/comecar`)}>
-                  Começar
-                </button>
-                <button type="button" className="botao" onClick={() => campoRef.current?.focus()}>
-                  Ajustar
-                </button>
-              </div>
-            )}
           </div>
         </div>
 
         <div className="pe">
+          {conversando && !noFim && (
+            <button type="button" className="ir-ao-fim" aria-label="Ir para o fim da conversa" onClick={() => irAoFim(true)}>
+              <ArrowDown size={17} aria-hidden="true" />
+            </button>
+          )}
           {estreita && conversando && recente && <p className="nota m-0 text-center">{ultima}</p>}
           {pedido && (
             <PedidoPermissao

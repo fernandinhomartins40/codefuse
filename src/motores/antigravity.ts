@@ -65,6 +65,12 @@ function resumoDaFerramenta(t: any): string {
   return t?.title || (e ? JSON.stringify(e).slice(0, 300) : t?.kind || "ferramenta");
 }
 
+/** A entrada da ferramenta com o tipo e os diffs, que o agy manda fora dela. */
+const entradaDaFerramenta = (t: any) => {
+  const diffs = (t?.content ?? []).filter((c: any) => c?.type === "diff");
+  return { ...(t?.rawInput && typeof t.rawInput === "object" ? t.rawInput : {}), kind: t?.kind, locations: t?.locations, ...(diffs.length && { diffs }) };
+};
+
 const ehErroLogin = (e: unknown) => e instanceof ErroRpc && (e.code === -32000 || /auth/i.test(e.message));
 const ehErroLimite = (e: unknown) => /quota|RESOURCE_EXHAUSTED|rate.?limit|\b429\b/i.test(String((e as Error)?.message ?? e));
 
@@ -108,13 +114,25 @@ export function criarMotorAntigravity(comando: () => ComandoBase = () => ({ exe:
       aoNotificar(metodo, params) {
         if (metodo !== "session/update" || carregando || params?.sessionId !== sessionId) return;
         const u = params.update ?? {};
-        if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") bloco += u.content.text;
+        if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") {
+          bloco += u.content.text; // fora da chamada: sem quem ouça o parcial, o argumento nem seria calculado
+          op.eventos.parcial?.(bloco);
+        }
         else if (u.sessionUpdate === "tool_call") {
           ferramentas.set(u.toolCallId, u);
           soltarTexto();
-          op.eventos.ferramenta(u.title || u.kind || "ferramenta", u.rawInput ?? { locations: u.locations });
-        } else if (u.sessionUpdate === "tool_call_update" && u.toolCallId)
-          ferramentas.set(u.toolCallId, { ...ferramentas.get(u.toolCallId), ...u });
+          op.eventos.ferramenta(u.title || u.kind || "ferramenta", entradaDaFerramenta(u), u.toolCallId);
+        } else if (u.sessionUpdate === "tool_call_update" && u.toolCallId) {
+          const t = { ...ferramentas.get(u.toolCallId), ...u };
+          ferramentas.set(u.toolCallId, t);
+          if (u.status === "completed" || u.status === "failed")
+            op.eventos.resultado?.(u.toolCallId, {
+              ok: u.status === "completed",
+              saida: (t.content ?? []).map((c: any) => (c?.type === "content" && c.content?.type === "text" ? c.content.text : "")).filter(Boolean).join("\n"),
+              nome: t.title || t.kind || "ferramenta",
+              entrada: entradaDaFerramenta(t),
+            });
+        }
       },
       async aoPedir(metodo, params) {
         if (metodo !== "session/request_permission") throw metodoInexistente(metodo);

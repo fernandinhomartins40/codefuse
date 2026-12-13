@@ -57,3 +57,35 @@ test("a lista de modelos é perguntada uma vez; uma falha não fica guardada", a
   assert.equal((await modelosDe("claude"))[0].id, "a");
   assert.equal(vezes, 2);
 });
+
+test("passos ao vivo: fecham com o resultado, o ajudante conta no pai, o texto parcial passa e nada fica fazendo", async () => {
+  const { ProjetoSessoes } = await import("./sessoes.js");
+  const motor = {
+    provedor: "claude",
+    executarTurno: async ({ eventos: e }: OpcoesTurno) => {
+      e.parcial?.("Vou olh");
+      e.texto("Vou olhar.");
+      e.ferramenta("Bash", { command: "npm test" }, "1");
+      e.resultado?.("1", { ok: false, saida: "falhou TOKEN=abcdefghij" });
+      e.ferramenta("Agent", { description: "Revisar" }, "2");
+      e.ajudante?.("2", "Read", { file_path: "a.ts" });
+      e.ajudante?.("2", "Edit", { file_path: "b.ts", old_string: "a", new_string: "b" });
+      e.ferramenta("Read", { file_path: "c.ts" }, "3");
+      return { ok: true, resumo: "fim" };
+    },
+  } as unknown as Motor;
+  const p = new ProjetoSessoes({ id: "y", nome: "Y", pasta: tmpdir(), prioridade: 1, agentes: [{ provedor: "claude", perfil: "c" }] }, { perfil: () => ({ id: "c", nome: "C", pasta: tmpdir(), provedor: "claude" }), motor: () => motor });
+  const parciais: string[] = [];
+  const mandadas: number[] = [];
+  p.on("parcial", (_ia: string, t: string) => parciais.push(t));
+  p.on("linha", (e: { n: number }) => mandadas.push(e.n));
+  await p.enviar("vai");
+  const passos = p.linha.filter((e) => e.passo).map((e) => e.passo!);
+  assert.deepEqual(passos.map((x) => [x.acao, x.estado]), [["rodar", "erro"], ["ajudante", "ok"], ["ler", "ok"]]);
+  assert.equal(passos[0].trecho, "falhou TOKEN=***");
+  assert.deepEqual(passos[1].ajudante, { passos: 2, acao: "editar", alvo: "b.ts" });
+  assert.ok(passos.every((x) => x.fim));
+  assert.equal(parciais.at(-1), "", "o parcial some quando o texto completo chega");
+  assert.equal(new Set(mandadas).size, p.linha.length, "passo terminado volta com o mesmo n");
+  assert.ok(mandadas.length > p.linha.length);
+});

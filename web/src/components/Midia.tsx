@@ -19,10 +19,10 @@ export function Midia({ projetoId, arquivo }: { projetoId: string; arquivo: stri
       </span>
     );
   if (VIDEO.test(arquivo))
-    return <video src={url} controls preload="metadata" className="max-h-72 w-full max-w-md rounded-lg border border-line" onError={() => setFalhou(true)} />;
+    return <video src={url} controls preload="metadata" className="midia" onError={() => setFalhou(true)} />;
   return (
     <a href={url} target="_blank" rel="noreferrer" className="block w-fit" title={`Abrir ${nome}`}>
-      <img src={url} alt={nome} loading="lazy" className="max-h-72 w-auto max-w-full rounded-lg border border-line sm:max-w-md" onError={() => setFalhou(true)} />
+      <img src={url} alt={nome} loading="lazy" className="midia" onError={() => setFalhou(true)} />
     </a>
   );
 }
