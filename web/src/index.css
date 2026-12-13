@@ -13,6 +13,8 @@
   --need: #f2b04b; --need-bg: rgba(242, 176, 75, 0.12);
   --work: #8ea2ff; --done: #5fcb8f; --done-bg: rgba(95, 203, 143, 0.12);
   --err: #f07a72; --err-bg: rgba(240, 122, 114, 0.12); --paused: #7d8490;
+  /* Cor de cada IA e do coordenador na conversa e no quadro Equipe agora. */
+  --ia-claude: #e8a07a; --ia-codex: #5fcbb8; --ia-antigravity: #7fb0ff; --ia-coordenador: #c9a2ff;
   color-scheme: dark;
 }
 :root[data-theme="light"] {
@@ -22,6 +24,7 @@
   --need: #9a5b00; --need-bg: rgba(214, 138, 22, 0.13);
   --work: #3f55d9; --done: #1e7a47; --done-bg: rgba(30, 122, 71, 0.1);
   --err: #b3352d; --err-bg: rgba(179, 53, 45, 0.09); --paused: #6e7581;
+  --ia-claude: #a4501f; --ia-codex: #0f7365; --ia-antigravity: #2a62c4; --ia-coordenador: #7340c2;
   color-scheme: light;
 }
 
@@ -43,6 +46,10 @@
   --color-err: var(--err);
   --color-err-bg: var(--err-bg);
   --color-paused: var(--paused);
+  --color-ia-claude: var(--ia-claude);
+  --color-ia-codex: var(--ia-codex);
+  --color-ia-antigravity: var(--ia-antigravity);
+  --color-ia-coordenador: var(--ia-coordenador);
   --font-sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
 }
@@ -106,4 +113,9 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: 0.55; }
 .campo { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; font-size: 14px; }
 /* Assistente de voz: faixa expansível acima do campo, no tom da .listening. Na camada para os utilitários poderem sobrescrever. */
 .assistente { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); background: var(--raised); }
+/* Celular: alvos de toque de 44 px. */
+@media (max-width: 767px) {
+  .iconbtn { width: 44px; height: 44px; }
+  .campo { min-height: 44px; }
+}
 }

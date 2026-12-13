@@ -45,6 +45,14 @@ export function atividadeDaLista(p: ProjetoResumo) {
     .join(" · ");
 }
 
+/** Linha da lista com a equipe: "Claude e Codex trabalhando"; sem ninguém trabalhando, a atividade de cada IA. */
+export function quemTrabalha(p: ProjetoResumo) {
+  const nomes = p.agentes.filter((a) => a.status === "trabalhando").map((a) => NOME_PROVEDOR[a.provedor]);
+  if (!nomes.length) return atividadeDaLista(p);
+  const juntos = nomes.length === 1 ? nomes[0] : `${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)}`;
+  return `${juntos} trabalhando`;
+}
+
 /** Agentes trabalhando agora na mesma pasta: acontece sem cópia isolada (isolar desligado ou pasta sem git). */
 export function naMesmaPasta(p: ProjetoResumo) {
   const ativos = p.agentes.filter(agenteOcupado);

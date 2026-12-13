@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 
 // Só um botão "solido" por vez na área principal (regra do PRD).
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 rounded-lg border px-3 py-1.5 text-[13px] leading-5 whitespace-nowrap transition-opacity",
+  "inline-flex items-center justify-center gap-2 rounded-lg border px-3 py-1.5 text-[13px] leading-5 whitespace-nowrap transition-opacity max-md:min-h-11",
   {
     variants: {
       variant: {

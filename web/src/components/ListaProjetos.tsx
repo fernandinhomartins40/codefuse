@@ -1,6 +1,6 @@
 import type { ProjetoResumo } from "../../../src/tipos";
 import { Button } from "@/components/ui/button";
-import { atividadeDaLista, GRUPOS, hora, tempoRelativo } from "@/lib/projetos";
+import { GRUPOS, hora, quemTrabalha, tempoRelativo } from "@/lib/projetos";
 import { Plus } from "lucide-react";
 
 export function ListaProjetos(props: {
@@ -59,13 +59,22 @@ export function ListaProjetos(props: {
                 <span className={`dot s-${p.status}`} aria-hidden="true" />
                 <span className="min-w-0">
                   <span className="block text-sm font-semibold tracking-[-0.01em]">{p.nome}</span>
-                  <span className="row-sub block" title={atividadeDaLista(p)}>
-                    {atividadeDaLista(p)}
+                  <span className="row-sub block" title={quemTrabalha(p)}>
+                    {quemTrabalha(p)}
                   </span>
                 </span>
-                <span className="mt-0.5 font-mono text-xs text-fg-3">
-                  {p.status === "pausado_limite" && p.pausadoAte ? hora(p.pausadoAte) : tempoRelativo(p.atualizadoEm, props.agora)}
-                </span>
+                {p.permissoes.length > 0 ? (
+                  <span
+                    className="mt-0.5 rounded-full bg-need-bg px-1.5 font-mono text-[11px] text-need"
+                    aria-label={p.permissoes.length === 1 ? "1 pedido esperando" : `${p.permissoes.length} pedidos esperando`}
+                  >
+                    {p.permissoes.length}
+                  </span>
+                ) : (
+                  <span className="mt-0.5 font-mono text-xs text-fg-3">
+                    {p.status === "pausado_limite" && p.pausadoAte ? hora(p.pausadoAte) : tempoRelativo(p.atualizadoEm, props.agora)}
+                  </span>
+                )}
               </button>
             ))}
           </section>

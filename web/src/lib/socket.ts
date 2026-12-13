@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { EstadoCompleto, EventoWs } from "../../../src/tipos";
+import type { EntradaLinha, EstadoCompleto, EventoWs } from "../../../src/tipos";
 
 type Atencao = Extract<EventoWs, { tipo: "atencao" }>;
 type Voz = Extract<EventoWs, { tipo: "voz" }>;
@@ -65,6 +65,7 @@ export function useEstado(onAtencao: (ev: Atencao) => void, onVoz?: (ev: Voz) =>
         if (ev.tipo === "voz") return onVozRef.current?.(ev);
         if (ev.tipo === "assistente") return onAssistenteRef.current?.(ev);
         if (ev.tipo === "login") return onLoginRef.current?.(ev);
+        if (ev.tipo === "linha" || ev.tipo === "estado") ouvintesLinha.forEach((fn) => fn(ev));
         setEstado((e) => aplicarEvento(e, ev));
       };
       ws.onclose = () => {
@@ -89,6 +90,38 @@ export function useEstado(onAtencao: (ev: Atencao) => void, onVoz?: (ev: Voz) =>
   };
 
   return { estado, conectado, recarregar };
+}
+
+type EventoLinha = Extract<EventoWs, { tipo: "linha" | "estado" }>;
+const ouvintesLinha = new Set<(ev: EventoLinha) => void>();
+
+/** Linha do tempo do projeto: a rota ao abrir e a cada (re)conexão; depois as entradas novas do /ws, sem repetir n. */
+export function useLinha(projetoId: string) {
+  const [linha, setLinha] = useState<EntradaLinha[]>([]);
+  useEffect(() => {
+    let vivo = true;
+    const juntar = (novas: EntradaLinha[]) =>
+      setLinha((l) => {
+        const ultimo = l.at(-1)?.n ?? 0;
+        const extra = novas.filter((e) => e.n > ultimo);
+        return extra.length ? [...l, ...extra].slice(-300) : l;
+      });
+    const carregar = async () => {
+      const r = await api<{ entradas: EntradaLinha[] }>("GET", `/projetos/${encodeURIComponent(projetoId)}/linha`);
+      if (vivo && r.ok) setLinha(r.dados.entradas);
+    };
+    const ouvir = (ev: EventoLinha) => {
+      if (ev.tipo === "estado") void carregar();
+      else if (ev.projetoId === projetoId) juntar(ev.novas);
+    };
+    ouvintesLinha.add(ouvir);
+    void carregar();
+    return () => {
+      vivo = false;
+      ouvintesLinha.delete(ouvir);
+    };
+  }, [projetoId]);
+  return linha;
 }
 
 type OuvinteErro = (msg: string) => void;

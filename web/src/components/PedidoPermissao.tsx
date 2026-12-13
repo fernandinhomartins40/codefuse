@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { PermissaoResumo, Provedor } from "../../../src/tipos";
 import { Button } from "@/components/ui/button";
 
@@ -11,6 +12,7 @@ function titulo(ferramenta: string, provedor: Provedor) {
 export function PedidoPermissao(props: {
   pedido: PermissaoResumo;
   provedor: Provedor;
+  nome?: ReactNode; // quem pede, quando há mais de uma IA à vista
   principal: boolean; // só o primeiro pedido tem o botão sólido
   onResponder: (permitir: boolean, sempre?: boolean) => void;
 }) {
@@ -23,6 +25,7 @@ export function PedidoPermissao(props: {
       className="flex max-w-[560px] flex-col gap-2.5 rounded-xl border border-need bg-need-bg px-3.5 py-3"
     >
       <div className="text-[13px] font-medium text-need">
+        {props.nome && <>{props.nome} · </>}
         {titulo(pedido.ferramenta, props.provedor)}
       </div>
       <div className="cmd">{pedido.resumo}</div>
