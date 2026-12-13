@@ -2,6 +2,9 @@
 // Partículas brancas e lentas em espera; vermelhas ouvindo, roxas pensando e verdes falando, movidas pelo nível do som.
 import type { Provedor } from "../../../src/tipos";
 
+/** Janela minimizada ou na bandeja: o app do Windows marca data-oculta (a página nunca fica "hidden" lá). */
+export const oculta = () => document.hidden || document.documentElement.hasAttribute("data-oculta");
+
 export type EstadoNucleo = "espera" | "ouvindo" | "pensando" | "falando";
 export interface DadosNucleo {
   estado: EstadoNucleo;
@@ -160,9 +163,9 @@ export function criarNucleo(canvas: HTMLCanvasElement, nivel: (estado: EstadoNuc
     agendar();
   }
   function agendar() {
-    if (!quadroId && !parado.matches && !document.hidden) quadroId = requestAnimationFrame(quadro);
+    if (!quadroId && !parado.matches && !oculta()) quadroId = requestAnimationFrame(quadro);
   }
-  const aoVoltar = () => (document.hidden ? (cancelAnimationFrame(quadroId), (quadroId = 0)) : agendar());
+  const aoVoltar = () => (oculta() ? (cancelAnimationFrame(quadroId), (quadroId = 0)) : agendar());
   document.addEventListener("visibilitychange", aoVoltar);
 
   return {

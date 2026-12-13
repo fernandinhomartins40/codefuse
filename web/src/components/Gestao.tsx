@@ -281,7 +281,7 @@ export function Contas({
                     </span>
                     {removendo === p.id && (
                       <div className="basis-full rounded-lg border border-line px-3 py-2.5 text-[13px] text-fg-2" role="group" aria-label="Confirmar remoção da conta">
-                        Remover a conta {p.nome} do codefuse? O login continua na pasta <span className="font-mono text-xs">{p.pasta}</span>.
+                        Remover a conta {p.nome} do Fuseco? O login continua na pasta <span className="font-mono text-xs">{p.pasta}</span>.
                         <div className="mt-2 flex gap-2">
                           <Button
                             variant="solido"
@@ -655,7 +655,7 @@ export function BoasVindas({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-6">
       <div className="mx-auto flex w-full max-w-[560px] flex-col">
-        <h1 className="m-0 text-[22px] leading-tight font-semibold tracking-[-0.02em]">Bem-vindo ao codefuse</h1>
+        <h1 className="m-0 text-[22px] leading-tight font-semibold tracking-[-0.02em]">Bem-vindo ao Fuseco</h1>
         <p className="m-0 mt-1 text-[13px] text-fg-2">Três passos para começar.</p>
         <ol className="m-0 mt-3 list-none border-t border-line p-0">
           <Passo n={1} titulo={logada ? `Conta ${logada.nome} ${logada.logado ? "conectada" : "adicionada"}` : "Conecte uma conta"} feito={!!logada}>
@@ -670,7 +670,7 @@ export function BoasVindas({
                 </span>
                 <p className="m-0 text-[13px] text-fg-2">
                   Uma janela de login abre. Entre na conta pelo navegador.
-                  <br />O codefuse atualiza sozinho quando terminar.
+                  <br />O Fuseco atualiza sozinho quando terminar.
                 </p>
               </>
             )}
@@ -689,7 +689,7 @@ export function BoasVindas({
               </>
             )}
           </Passo>
-          <Passo n={3} titulo="Opcional: assistente de voz" feito={vozPronta}>
+          <Passo n={3} titulo="Opcional: Fuseco por voz" feito={vozPronta}>
             {!vozPronta && (
               <>
                 <p className="m-0 text-[13px] text-fg-2">Chave do DeepSeek e modelos de voz.</p>
@@ -703,7 +703,7 @@ export function BoasVindas({
         <h2 className="m-0 mt-5 text-[15px] font-semibold">Como funciona</h2>
         <ul className="m-0 mt-2 flex list-disc flex-col gap-1.5 pl-5 text-[13px] text-fg-2">
           <li>Um projeto pode ter uma equipe: Claude, Codex e Antigravity, em Adicionar IA. Use @claude, @codex ou @antigravity para falar com uma só.</li>
-          <li>Mensagem sem @ vai ao coordenador, que monta um plano e espera o seu ok. Ele usa a chave da Fusai em Assistente &gt; Preferências; sem ela, a do DeepSeek. Sem nenhuma, vai direto à IA principal.</li>
+          <li>Mensagem sem @ vai ao coordenador, que monta um plano e espera o seu ok. Ele usa a chave do DeepSeek, em Mais opções &gt; Preferências do Fuseco. Sem ela, vai direto à IA principal.</li>
           <li>Imagem e vídeo: qualquer IA pede à IA de mídia do projeto, escolhida no menu ⋯.</li>
           <li>Limite da conta: um aviso mostra as saídas, como passar para outra IA ou conta com um toque. Nada troca sozinho.</li>
           <li>Celular: ligue o túnel na barra superior e abra o menu Projetos do super painel.</li>

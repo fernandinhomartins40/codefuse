@@ -103,7 +103,7 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
     arquivoLogin: (conta) => join(conta.pasta, ".credentials.json"),
     comandoLogin(conta) {
       const exe = acharClaude();
-      if (!exe) throw new Error("Claude Code não encontrado. Reinstale o codefuse.");
+      if (!exe) throw new Error("Claude Code não encontrado. Reinstale o Fuseco.");
       // ambienteDoPerfil: sem ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN e CLAUDE_CODE_OAUTH_TOKEN, com CLAUDE_CONFIG_DIR da conta.
       return { exe, args: ["auth", "login", "--claudeai"], env: ambienteDoPerfil(conta) };
     },

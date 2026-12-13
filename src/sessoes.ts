@@ -482,7 +482,7 @@ export interface DepsProjeto {
 
 /** Motor que só explica por que o agente não roda (motor ausente nesta versão). */
 function motorIndisponivel(provedor: Provedor): Motor {
-  const erro = `O ${NOME_PROVEDOR[provedor]} não está disponível nesta versão do codefuse.`;
+  const erro = `O ${NOME_PROVEDOR[provedor]} não está disponível nesta versão do Fuseco.`;
   return {
     provedor,
     executarTurno: async () => ({ ok: false, erro }),

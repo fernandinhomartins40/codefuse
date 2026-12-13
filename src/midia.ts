@@ -125,7 +125,7 @@ export interface ContextoMidia {
 function prompt(provedor: Provedor, p: PedidoMidia, caminhos: string[]): string {
   const n = caminhos.length;
   if (p.tipo === "imagem" && provedor === "codex")
-    return `$imagegen ${p.descricao}\n\nGere ${n === 1 ? "uma imagem" : `${n} imagens diferentes`} com a ferramenta de gerar imagem. Não crie, copie nem altere arquivos: o codefuse pega a imagem gerada sozinho. No fim, responda só ok.`;
+    return `$imagegen ${p.descricao}\n\nGere ${n === 1 ? "uma imagem" : `${n} imagens diferentes`} com a ferramenta de gerar imagem. Não crie, copie nem altere arquivos: o Fuseco pega a imagem gerada sozinho. No fim, responda só ok.`;
   if (p.tipo === "imagem")
     return `Gere ${n === 1 ? "uma imagem" : `${n} imagens diferentes`} com a sua ferramenta de gerar imagem: ${p.descricao}\n\nSalve ${n === 1 ? "a imagem" : "as imagens"} exatamente em:\n${caminhos.join("\n")}\nNão altere outros arquivos do projeto. No fim, responda só com o caminho.`;
   return `Faça um vídeo MP4 de cerca de ${p.duracao ?? 10} segundos: ${p.descricao}\n\nUse o que houver na máquina (ffmpeg, Python, Node, Remotion). Trabalhe numa pasta temporária fora do projeto e salve só o MP4 final exatamente em:\n${caminhos[0]}\nNão altere outros arquivos do projeto. No fim, responda só com o caminho.`;
@@ -158,7 +158,7 @@ export async function gerarMidia(p: PedidoMidia, ctx: ContextoMidia): Promise<st
   }
   if (agente.status === "pausado_limite") throw new ErroMidia(`A conta ${conta.nome} do ${nome} está sem limite agora. ${naoGerou} Tente quando a conta renovar.`);
   const motor = ctx.motor(provedor);
-  if (!motor) throw new ErroMidia(`O ${nome} não está disponível nesta versão do codefuse. ${naoGerou}`);
+  if (!motor) throw new ErroMidia(`O ${nome} não está disponível nesta versão do Fuseco. ${naoGerou}`);
 
   const pedinte = ctx.pedinte ? ctx.projeto.agente(ctx.pedinte) : undefined;
   const raiz = pedinte?.pastaEfetiva ?? ctx.projeto.projeto.pasta;

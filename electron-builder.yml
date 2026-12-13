@@ -1,4 +1,6 @@
-# Instalador do Windows (RF-20): npm run dist gera release\codefuse Setup <versão>.exe
+# Instalador do Windows (RF-20): npm run dist gera release\Fuseco Setup <versão>.exe
+# O app se chamava codefuse: appId e nome do exe continuam os mesmos, para o instalador novo substituir o antigo,
+# fechar o app aberto e o "Iniciar com o Windows" seguir valendo sem duplicar.
 appId: com.codefuse.app
 directories:
   output: release
@@ -30,6 +32,7 @@ npmRebuild: false
 electronFuses:
   runAsNode: false
 win:
+  executableName: codefuse
   target:
     - target: nsis
       arch: [x64]
@@ -41,7 +44,7 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: always
   createStartMenuShortcut: true
-  shortcutName: codefuse
+  shortcutName: Fuseco
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
   # Os dados ficam em %APPDATA%\codefuse e sobrevivem à desinstalação.

@@ -23,7 +23,7 @@ if (-not ($claude -and (Test-Path $claude))) {
   $claude = if ($comando) { $comando.Source } else { Join-Path (Split-Path -Parent $PSScriptRoot) "node_modules\@anthropic-ai\claude-agent-sdk-win32-x64\claude.exe" }
 }
 if (-not (Test-Path $claude)) {
-  Write-Host "Claude Code não encontrado. Rode 'npm install' na pasta do codefuse ou instale o Claude Code." -ForegroundColor Red
+  Write-Host "Claude Code não encontrado. Rode 'npm install' na pasta do Fuseco ou instale o Claude Code." -ForegroundColor Red
   exit 1
 }
 

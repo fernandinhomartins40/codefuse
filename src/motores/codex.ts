@@ -135,7 +135,7 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
 
   proc.stderr.on("data", () => {}); // só drena: o Codex escreve log no stderr
   proc.on("error", (e: NodeJS.ErrnoException) =>
-    fim({ ok: false, erro: e.code === "ENOENT" ? "Codex não encontrado. Reinstale o codefuse." : `Codex: ${curto(e.message)}` }),
+    fim({ ok: false, erro: e.code === "ENOENT" ? "Codex não encontrado. Reinstale o Fuseco." : `Codex: ${curto(e.message)}` }),
   );
   proc.on("close", () => {
     for (const p of pendentes.values()) p.falha(new Error("o Codex fechou"));

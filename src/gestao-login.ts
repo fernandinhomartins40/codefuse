@@ -36,14 +36,14 @@ const argumento = (a: string) => (/^[\w.:=/-]+$/.test(a) ? a : aspas(a));
 
 /** Script do PowerShell da janela de login. Textos explícitos: o usuário precisa saber qual conta está entrando. */
 export function scriptLogin(nomeConta: string, exe: string, args = ["auth", "login", "--claudeai"], nomeProvedor = "Claude"): string {
-  const aviso = `codefuse: entrar na conta ${nomeConta}. O navegador vai abrir; entre com a conta ${nomeProvedor} que deve ficar em ${nomeConta}. Esta janela fecha sozinha quando terminar.`;
+  const aviso = `Fuseco: entrar na conta ${nomeConta}. O navegador vai abrir; entre com a conta ${nomeProvedor} que deve ficar em ${nomeConta}. Esta janela fecha sozinha quando terminar.`;
   return [
-    `$Host.UI.RawUI.WindowTitle = ${aspas(`codefuse: entrar na conta ${nomeConta}`)}`,
+    `$Host.UI.RawUI.WindowTitle = ${aspas(`Fuseco: entrar na conta ${nomeConta}`)}`,
     `Write-Host ${aspas(aviso)} -ForegroundColor Cyan`,
     `Write-Host ${aspas(`Se o navegador já estiver em outra conta ${nomeProvedor}, saia dela antes ou copie o link para uma janela anônima.`)} -ForegroundColor Yellow`,
     [`&`, aspas(exe), ...args.map(argumento)].join(" "),
     `if ($LASTEXITCODE -eq 0) { Write-Host 'Pronto, pode fechar. A janela fecha em 5 segundos.' -ForegroundColor Green; Start-Sleep -Seconds 5; exit 0 }`,
-    `Write-Host 'O login não terminou. Feche esta janela e tente de novo pelo codefuse.' -ForegroundColor Red`,
+    `Write-Host 'O login não terminou. Feche esta janela e tente de novo pelo Fuseco.' -ForegroundColor Red`,
   ].join("\n");
 }
 

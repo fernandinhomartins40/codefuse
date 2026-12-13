@@ -92,7 +92,7 @@ export interface DepsCoordenador {
 const ARQUIVO = () => join(DADOS, "data", "coordenador.json");
 const MAX_PASSOS = 8;
 
-const SISTEMA_PLANO = `Você é o coordenador de um projeto no codefuse. O dono pede algo; você divide em tarefas pequenas para as IAs do projeto.
+const SISTEMA_PLANO = `Você é o coordenador de um projeto no Fuseco. O dono pede algo; você divide em tarefas pequenas para as IAs do projeto.
 Tipos de tarefa: "codigo" (escrever código, arquivos de texto, comandos), "imagem" (gerar uma imagem), "video" (gerar um vídeo).
 Responda só com JSON, sem nada fora dele:
 {"resposta": "uma frase curta para o dono", "tarefas": [{"titulo": "até 80 letras", "tipo": "codigo", "instrucao": "instrução completa e autossuficiente para a IA", "depende": [1]}]}

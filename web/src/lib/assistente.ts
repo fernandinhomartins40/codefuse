@@ -144,7 +144,7 @@ export function useAssistente(aoAbrir?: (projetoId: string) => void) {
       if (falta || !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) {
         if (peloUsuario) {
           setAberto(true);
-          setErro(falta ? "Baixe os modelos do assistente para conversar por voz." : "Este navegador não grava áudio.");
+          setErro(falta ? "Baixe os modelos do Fuseco para conversar por voz." : "Este navegador não grava áudio.");
         }
         return false;
       }

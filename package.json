@@ -1,9 +1,9 @@
 {
   "name": "codefuse",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "productName": "codefuse",
-  "description": "Painel local para controlar vários projetos do Claude Code",
+  "productName": "Fuseco",
+  "description": "Fuseco: central que coordena várias IAs de programação",
   "author": "Luiz Fernando Martins Oliveira",
   "type": "module",
   "main": "dist/main.js",

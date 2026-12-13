@@ -1,4 +1,4 @@
-# codefuse
+# Fuseco (nome interno: codefuse)
 
 Painel local para Windows que controla vários projetos do Claude Code ao mesmo tempo. Especificação em `docs/PRD.md`; contexto e decisões em `docs/CONTEXTO-CONVERSA.md`; referência visual em `docs/design/proposta-visual.html`.
 

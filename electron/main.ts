@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
-import { migrarDados } from "./migracao.js";
+import { migrarDados, pastaDeDados } from "./migracao.js";
 
 const PORTA = Number(process.env.PORTA ?? 4777);
 const ORIGEM = `http://127.0.0.1:${PORTA}`;
@@ -25,8 +25,9 @@ let avisouBandeja = false;
 let janelaPronta = false;
 const ESPERA_JANELA_MS = 20_000;
 
+// O app mudou de nome, a pasta de dados não: contas, projetos e preferências continuam em %APPDATA%\codefuse.
 // PAINEL_DADOS definido (testes, instalação portátil) leva também janela.json, cache e trava de instância única para lá.
-if (process.env.PAINEL_DADOS) app.setPath("userData", process.env.PAINEL_DADOS);
+app.setPath("userData", pastaDeDados(app.getPath("appData")));
 
 if (!app.requestSingleInstanceLock()) {
   app.exit(0);
@@ -38,7 +39,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 function falhar(mensagem: string): void {
-  dialog.showMessageBoxSync({ type: "error", title: "codefuse", message: mensagem });
+  dialog.showMessageBoxSync({ type: "error", title: "Fuseco", message: mensagem });
   encerrado = true;
   app.exit(1);
 }
@@ -64,7 +65,7 @@ async function iniciar(): Promise<void> {
   if (process.argv.includes("--diagnostico")) diagnosticar(claudeExe, codexExe);
 
   if (!(await portaLivre())) {
-    return falhar(`A porta ${PORTA} já está em uso. Feche o outro codefuse (ou o npm start) e abra de novo.`);
+    return falhar(`A porta ${PORTA} já está em uso. Feche o outro Fuseco (ou o npm start) e abra de novo.`);
   }
   try {
     servidor = await import(pathToFileURL(join(RAIZ_APP, "dist", "servidor.js")).href);
@@ -149,7 +150,7 @@ function salvarEstadoJanela(): void {
 function criarJanela(visivel: boolean): void {
   const e = lerEstadoJanela();
   janela = new BrowserWindow({
-    title: "codefuse",
+    title: "Fuseco",
     icon: ICONE,
     x: e.x,
     y: e.y,
@@ -188,6 +189,12 @@ function criarJanela(visivel: boolean): void {
     if (principal) setTimeout(() => janela?.loadURL(ORIGEM), 1000);
   });
 
+  // backgroundThrottling desligado (a voz segue na bandeja) deixa a página "visível" sempre: avisa quando parar as animações.
+  const ocultar = (oculta: boolean) =>
+    void janela?.webContents.executeJavaScript(`document.documentElement.toggleAttribute("data-oculta", ${oculta}); document.dispatchEvent(new Event("visibilitychange"))`).catch(() => {});
+  for (const ev of ["hide", "minimize"] as const) janela.on(ev as "hide", () => ocultar(true));
+  for (const ev of ["show", "restore"] as const) janela.on(ev as "show", () => ocultar(false));
+
   janela.on("close", (ev) => {
     salvarEstadoJanela();
     if (saindo) return;
@@ -196,7 +203,7 @@ function criarJanela(visivel: boolean): void {
     janela?.hide();
     if (!avisouBandeja) {
       avisouBandeja = true;
-      bandeja?.displayBalloon({ title: "codefuse", content: "O codefuse continua na bandeja. Para encerrar, use Sair no menu do ícone." });
+      bandeja?.displayBalloon({ title: "Fuseco", content: "O Fuseco continua na bandeja. Para encerrar, use Sair no menu do ícone." });
     }
   });
   void janela.loadURL(ORIGEM);
@@ -207,12 +214,12 @@ function avisarSemJanela(): void {
   void shell.openExternal(ORIGEM);
   void dialog.showMessageBox({
     type: "warning",
-    title: "codefuse",
-    message: "A janela do codefuse não abriu. O painel foi aberto no navegador.",
+    title: "Fuseco",
+    message: "A janela do Fuseco não abriu. O painel foi aberto no navegador.",
     detail:
       "O Windows pode estar bloqueando o app por falta de assinatura digital (Controle Inteligente de Aplicativos, em Segurança do Windows). Os projetos funcionam normalmente pelo navegador, em " +
       ORIGEM +
-      ", e o codefuse continua na bandeja.",
+      ", e o Fuseco continua na bandeja.",
   });
 }
 
@@ -226,14 +233,14 @@ function mostrar(): void {
 
 function criarBandeja(): void {
   bandeja = new Tray(ICONE);
-  bandeja.setToolTip("codefuse");
+  bandeja.setToolTip("Fuseco");
   bandeja.on("click", mostrar);
   const login = { args: [ARG_OCULTO] };
   bandeja.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Abrir painel", click: mostrar },
       // Com a janela na bandeja o microfone do assistente continua ouvindo a palavra de ativação.
-      { label: "Pausar ou retomar o microfone do codefuse", accelerator: "Ctrl+Shift+Space", click: () => void chamarVoz("alternarEscuta") },
+      { label: "Pausar ou retomar o microfone do Fuseco", accelerator: "Ctrl+Shift+Space", click: () => void chamarVoz("alternarEscuta") },
       {
         label: "Iniciar com o Windows",
         type: "checkbox",

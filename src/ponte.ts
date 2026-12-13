@@ -74,7 +74,7 @@ export async function atenderPedido(m: Pedido, porta: number) {
     });
     return { id: m.id, tipo: "resposta", status: r.status, cabecalhos: cab, corpo: dados.toString("base64") };
   } catch {
-    return texto(502, "O codefuse não respondeu.");
+    return texto(502, "O Fuseco não respondeu.");
   }
 }
 

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { migrarDados } from "./migracao.js";
+import { migrarDados, pastaDeDados } from "./migracao.js";
 
 let raiz: string, antiga: string, nova: string;
 
@@ -53,4 +53,9 @@ test("cópia interrompida recomeça e completa", async () => {
   assert.equal(await migrarDados(antiga, nova), true);
   assert.equal(readFileSync(join(nova, "data/estado.json"), "utf8"), "estado");
   assert.equal(readFileSync(join(nova, "config/perfis.json"), "utf8"), "antigo");
+});
+
+test("o nome novo do app não muda a pasta de dados", () => {
+  assert.equal(pastaDeDados("C:\\Users\\x\\AppData\\Roaming", undefined), join("C:\\Users\\x\\AppData\\Roaming", "codefuse"));
+  assert.equal(pastaDeDados("C:\\y", "D:\\teste"), "D:\\teste");
 });

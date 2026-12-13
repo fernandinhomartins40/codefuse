@@ -173,11 +173,11 @@ test("comando de login: janela explícita, env limpo, CLAUDE_CONFIG_DIR da conta
   // WaitForExit espera só a janela; -Wait esperaria também o navegador aberto pelo login
   const interno = externo.match(/^\$p = Start-Process powershell\.exe -PassThru -ArgumentList '-NoProfile','-NoExit','-EncodedCommand','([A-Za-z0-9+/=]+)'; \$p\.WaitForExit\(\)$/)![1];
   assert.equal(Buffer.from(interno, "base64").toString("utf16le"), scriptLogin("Casa d'Ana", "C:\\x\\claude.exe"));
-  assert.match(c.script, /WindowTitle = 'codefuse: entrar na conta Casa d''Ana'/);
-  assert.match(c.script, /codefuse: entrar na conta Casa d''Ana\. O navegador vai abrir; entre com a conta Claude que deve ficar em Casa d''Ana\. Esta janela fecha sozinha quando terminar\./);
+  assert.match(c.script, /WindowTitle = 'Fuseco: entrar na conta Casa d''Ana'/);
+  assert.match(c.script, /Fuseco: entrar na conta Casa d''Ana\. O navegador vai abrir; entre com a conta Claude que deve ficar em Casa d''Ana\. Esta janela fecha sozinha quando terminar\./);
   assert.match(c.script, /& 'C:\\x\\claude\.exe' auth login --claudeai/);
   // o PowerShell também fecha a string em ‘ ’ ‚ ‛: todas dobradas
-  assert.match(scriptLogin("Casa d\u2019Ana \u2018\u201A\u201B", "x"), /WindowTitle = 'codefuse: entrar na conta Casa d\u2019\u2019Ana \u2018\u2018\u201A\u201A\u201B\u201B'/);
+  assert.match(scriptLogin("Casa d\u2019Ana \u2018\u201A\u201B", "x"), /WindowTitle = 'Fuseco: entrar na conta Casa d\u2019\u2019Ana \u2018\u2018\u201A\u201A\u201B\u201B'/);
 });
 
 test("login: simular só devolve o comando; abrir de novo cancela a janela anterior; cancelar", () => {

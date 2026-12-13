@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { oculta } from "@/lib/nucleo";
 
 /** Fundo de todas as abas: duas luzes, grade de pontos e o campo de estrelas, que sobe devagar. */
 export function Fundo() {
@@ -29,9 +30,9 @@ export function Fundo() {
       agendar();
     };
     const agendar = () => {
-      if (!id && !parado && !document.hidden) id = requestAnimationFrame(quadro);
+      if (!id && !parado && !oculta()) id = requestAnimationFrame(quadro);
     };
-    const aoVoltar = () => (document.hidden ? (cancelAnimationFrame(id), (id = 0)) : agendar());
+    const aoVoltar = () => (oculta() ? (cancelAnimationFrame(id), (id = 0)) : agendar());
     document.addEventListener("visibilitychange", aoVoltar);
     const ro = new ResizeObserver(() => parado && requestAnimationFrame(quadro));
     ro.observe(c);

@@ -14,7 +14,7 @@ export const COR_AUTOR: Record<Autor, string> = {
   sistema: "text-fg-3",
 };
 
-const nomeAutor = (a: Autor) => (a === "coordenador" ? "Coordenador" : a === "voce" ? "Você" : a === "sistema" ? "codefuse" : NOME_PROVEDOR[a]);
+const nomeAutor = (a: Autor) => (a === "coordenador" ? "Coordenador" : a === "voce" ? "Você" : a === "sistema" ? "Fuseco" : NOME_PROVEDOR[a]);
 
 type Bloco = { tipo: "entrada"; e: EntradaLinha } | { tipo: "acoes"; itens: EntradaLinha[] };
 

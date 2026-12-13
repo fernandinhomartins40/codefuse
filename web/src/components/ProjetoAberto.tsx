@@ -473,14 +473,14 @@ export function ProjetoAberto({
             onChange={(e) => setDestino(e.target.value as "projeto" | "assistente")}
           >
             <option value="projeto">Equipe</option>
-            <option value="assistente">Assistente</option>
+            <option value="assistente">Fuseco</option>
           </select>
         )}
         <input
           ref={campoRef}
           className="campo min-w-0 flex-1"
-          aria-label={destino === "assistente" ? "Mensagem para o assistente" : `Mensagem para ${p.nome}`}
-          placeholder={destino === "assistente" ? "Mensagem para o assistente" : plano?.aguardando ? "Escreva o ajuste ou ok para começar" : varios ? "Para o coordenador. Use @ para uma IA só" : `Mensagem para ${p.nome}`}
+          aria-label={destino === "assistente" ? "Mensagem para o Fuseco" : `Mensagem para ${p.nome}`}
+          placeholder={destino === "assistente" ? "Mensagem para o Fuseco" : plano?.aguardando ? "Escreva o ajuste ou ok para começar" : varios ? "Para o coordenador. Use @ para uma IA só" : `Mensagem para ${p.nome}`}
           autoComplete="off"
           value={texto}
           onChange={(e) => setTexto(e.target.value)}

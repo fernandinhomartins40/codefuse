@@ -6,19 +6,18 @@ import type { Assistente } from "@/lib/assistente";
 import { MinhaVoz } from "@/components/MinhaVoz";
 import { MessageCircle } from "lucide-react";
 
-const NOMES_VOZ: Record<Voz, string> = {
-  "canora-rafael": "Rafael (masculina, melhor qualidade, padrão)",
-  "canora-beatriz": "Beatriz (feminina, melhor qualidade)",
+// Só vozes masculinas, a pedido do dono; as femininas seguem no motor, fora da lista.
+const NOMES_VOZ: Partial<Record<Voz, string>> = {
+  "canora-rafael": "Rafael (melhor qualidade, padrão)",
   "miro-high": "Miro (masculina, leve)",
   "faber-medium": "Faber (masculina)",
   "cadu-medium": "Cadu (masculina grave)",
   "jeff-medium": "Jeff (masculina)",
-  "dii-high": "Dii (feminina)",
   "edresson-low": "Edresson (masculina, baixa qualidade)",
 };
 
 const ROTULO_FASE = { parado: "Microfone desligado", em_espera: "Em espera", ouvindo: "Ouvindo", pensando: "Pensando", falando: "Falando" };
-const palavraDe = (a: Assistente) => a.estado?.preferencias.palavraAtivacao ?? "Jarvis";
+const palavraDe = (a: Assistente) => a.estado?.preferencias.palavraAtivacao ?? "Fuseco";
 
 const IconeConversa = () => <MessageCircle size={16} aria-hidden="true" />;
 
@@ -36,7 +35,7 @@ export function IndicadorEscuta({ a, onAlternar, onPermitir }: { a: Assistente; 
   }
   const rotulo = a.conversa ? "Conversando" : a.escuta ? `Ouvindo "${palavraDe(a)}"` : a.aviso === "bloqueado" ? "Microfone bloqueado" : "Microfone desligado";
   const dica = a.escuta
-    ? `O codefuse só envia o que vem depois de "${palavraDe(a)}". Clique para pausar o microfone (Ctrl Shift Espaço).`
+    ? `O Fuseco só envia o que vem depois de "${palavraDe(a)}". Clique para pausar o microfone (Ctrl Shift Espaço).`
     : a.aviso === "bloqueado"
       ? "Libere o microfone nas permissões do site e clique para tentar de novo."
       : "Clique para ligar o microfone (Ctrl Shift Espaço).";
@@ -91,7 +90,7 @@ function Progresso({ nome, m }: { nome: string; m: EstadoModeloVoz }) {
 
 /** O que o assistente ainda pede antes de funcionar; cada pendência tem um botão sólido na faixa. */
 export function pendencias(a: Assistente, transcricao: EstadoModeloVoz | null) {
-  const semChave = !!a.estado?.cerebro && !a.estado.temChaveDeepSeek;
+  const semChave = !!a.estado?.cerebro && !a.estado.temChaveDeepSeek && !a.estado.temChaveFusai;
   const faltaModelo = !a.modelosProntos || transcricao?.estado !== "pronto";
   return { semChave, faltaModelo, alguma: semChave || faltaModelo };
 }
@@ -117,7 +116,7 @@ export function PainelAssistente({
   const [erroPrefs, setErroPrefs] = useState<string | null>(null);
   const lista = useRef<HTMLOListElement>(null);
   const campoChave = useRef<HTMLInputElement>(null);
-  const semChaveAgora = !!a.estado?.cerebro && !a.estado.temChaveDeepSeek;
+  const semChaveAgora = !!a.estado?.cerebro && !a.estado.temChaveDeepSeek && !a.estado.temChaveFusai;
   useEffect(() => {
     const l = lista.current;
     if (l) l.scrollTop = l.scrollHeight;
@@ -146,7 +145,7 @@ export function PainelAssistente({
   const baixando = e?.modelos.fala.estado === "baixando" || e?.modelos.vad.estado === "baixando" || transcricao?.estado === "baixando";
 
   return (
-    <section className={`assistente${cheio ? " min-h-0 flex-1 border-t-0 bg-transparent px-5 py-4" : ""}`} aria-label="Assistente de voz">
+    <section className={`assistente${cheio ? " min-h-0 flex-1 border-t-0 bg-transparent px-5 py-4" : ""}`} aria-label="Fuseco">
       <div className="flex flex-wrap items-center gap-2.5">
         {a.fase === "ouvindo" || a.fase === "falando" ? (
           <span className="wave" aria-hidden="true">
@@ -215,7 +214,7 @@ export function PainelAssistente({
           }}
         >
           {semChave && (
-            <p className="m-0 basis-full text-fg-2">O assistente usa a API do DeepSeek, cobrada à parte, e não gasta o limite das contas Claude.</p>
+            <p className="m-0 basis-full text-fg-2">O Fuseco e o coordenador usam a API do DeepSeek, cobrada à parte, e não gastam o limite das contas Claude. Comandos conhecidos funcionam sem chave.</p>
           )}
           <input
             ref={campoChave}
@@ -235,15 +234,17 @@ export function PainelAssistente({
       )}
 
       {prefs && e && (
+        <details className="text-[13px] text-fg-2">
+        <summary className="cursor-pointer">Avançado: chave reserva da Fusai</summary>
         <form
-          className="flex flex-wrap items-center gap-2 text-[13px]"
+          className="mt-2 flex flex-wrap items-center gap-2"
           aria-label="Chave da Fusai"
           onSubmit={async (ev) => {
             ev.preventDefault();
             if (chaveFusai.trim() && (await a.salvarChaveFusai(chaveFusai.trim()))) setChaveFusai("");
           }}
         >
-          <p className="m-0 basis-full text-fg-2">O coordenador dos projetos usa a Fusai. Sem ela, usa a chave do DeepSeek. Sem nenhuma, a mensagem vai direto à IA principal.</p>
+          <p className="m-0 basis-full text-fg-2">Opcional. Só é usada quando não há chave do DeepSeek.</p>
           <input
             type="password"
             className="campo min-w-0 flex-1"
@@ -258,6 +259,7 @@ export function PainelAssistente({
           </Button>
           {e.temChaveFusai && <Button onClick={() => void a.esquecerChaveFusai()}>Esquecer</Button>}
         </form>
+        </details>
       )}
 
       {prefs && e && (
@@ -344,18 +346,18 @@ export function PainelAssistente({
       )}
 
       {cheio && a.falas.length === 0 && (
-        <p className="dica m-0 text-[13px]">Nenhum projeto aberto. Diga "{palavraDe(a)}" ou escreva para o assistente abaixo.</p>
+        <p className="dica m-0 text-[13px]">Nenhum projeto aberto. Diga "{palavraDe(a)}" ou escreva para o Fuseco abaixo.</p>
       )}
       {a.falas.length > 0 && (
         <ol
           ref={lista}
-          aria-label="Conversa com o assistente"
+          aria-label="Conversa com o Fuseco"
           aria-live="polite"
           className={`m-0 flex list-none flex-col gap-1 overflow-y-auto p-0 text-[13px] ${cheio ? "min-h-0 flex-1 text-[14.5px]" : "max-h-48"}`}
         >
           {a.falas.map((f, i) => (
             <li key={i} className={f.erro ? "text-err" : f.de === "voce" ? "text-fg-2" : "text-fg"}>
-              <span className="font-medium">{f.de === "voce" ? "Você: " : "Assistente: "}</span>
+              <span className="font-medium">{f.de === "voce" ? "Você: " : "Fuseco: "}</span>
               {f.texto}
             </li>
           ))}
@@ -388,8 +390,8 @@ export function CampoAssistente({
     >
       <input
         className="campo min-w-0 flex-1"
-        aria-label="Mensagem para o assistente"
-        placeholder="Mensagem para o assistente"
+        aria-label="Mensagem para o Fuseco"
+        placeholder="Mensagem para o Fuseco"
         autoComplete="off"
         value={texto}
         onChange={(e) => setTexto(e.target.value)}
