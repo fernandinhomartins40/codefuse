@@ -23,7 +23,8 @@ import { montarJarvis } from "./jarvis/montagem.js";
 import { criarGestao, registrarGestao } from "./gestao.js";
 import { registrarRotas } from "./rotas.js";
 import { contaLogada, motorDe } from "./motores/index.js";
-import type { Provedor } from "./motores/contrato.js";
+import { PROVEDORES, type Provedor } from "./motores/contrato.js";
+import { contaPadrao } from "./jarvis/fluxos.js";
 import { hostLocal, origemLocal, pedidoLocal } from "./origem.js";
 import { registrarPonte } from "./ponte.js";
 import { registrarMcp } from "./mcp.js";
@@ -125,7 +126,7 @@ function abrirSessao(projeto: Projeto): ProjetoSessoes {
 for (const projeto of carregarProjetos()) abrirSessao(projeto);
 
 function resumoPerfis(): PerfilResumo[] {
-  return perfis.map((p) => ({
+  const lista = perfis.map((p): PerfilResumo => ({
     id: p.id,
     nome: p.nome,
     provedor: p.provedor,
@@ -135,7 +136,11 @@ function resumoPerfis(): PerfilResumo[] {
     usoPercentual: usoPorPerfil.get(p.id),
     email: identidades.de(p)?.email,
     plano: identidades.de(p)?.plano,
+    padrao: p.padrao,
   }));
+  // A tela mostra a conta que o Fuseco vai mesmo usar, marcada pelo dono ou não.
+  const usadas = PROVEDORES.map((x) => contaPadrao(lista, x)?.id);
+  return lista.map((p) => ({ ...p, padrao: usadas.includes(p.id) }));
 }
 
 function estadoCompleto(): EstadoCompleto {
@@ -177,7 +182,10 @@ registrarGestao(gestao);
 const pensar = () => pensarDoCofre(() => jarvis.avisar()); // cada chamada atualiza "IA hoje" na tela
 const coordenador = criarCoordenador({
   sessoes,
-  transmitir: (e) => transmitir(e),
+  transmitir: (e) => {
+    transmitir(e);
+    if (e.tipo === "plano") jarvis.aoPlano(e.projetoId, e.tarefas, !!e.aguardando);
+  },
   pensar,
   gerarMidia: (pedido, projeto) => gerarMidia(pedido, { projeto, motor: motorDe, logado: contaLogada, lerChave }),
 });
@@ -206,7 +214,13 @@ function liberar(projetoId: string, provedor?: Provedor): void {
 }
 
 // RF-18: transcrição local e roteamento da fala para o projeto.
-const { transcritor } = rotasDeVoz(app, { sessoes, transmitir: (e) => transmitir(e), pensar });
+const { transcritor } = rotasDeVoz(app, {
+  sessoes,
+  transmitir: (e) => transmitir(e),
+  pensar,
+  melhor: (a) => jarvis.transcreverMelhor(a),
+  vocabulario: () => jarvis.vocabulario(),
+});
 
 // Assistente de voz: rotas /api/jarvis e conversa contínua pelo /ws-voz.
 const jarvis = montarJarvis(app, { sessoes, resumoPerfis, liberar, coordenador, transmitir: (e) => transmitir(e), transcritor });

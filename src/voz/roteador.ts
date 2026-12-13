@@ -140,7 +140,7 @@ export function projetosCitados(texto: string, projetos: ProjetoRoteavel[]): str
 }
 
 /** Distância de edição entre duas palavras. */
-function distancia(a: string, b: string): number {
+export function distancia(a: string, b: string): number {
   let ant = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
     const at = [i];
@@ -150,7 +150,7 @@ function distancia(a: string, b: string): number {
   return ant[b.length];
 }
 /** Letras que a transcrição troca entre si: "Condifai" e "Kondify", "Vello Meil" e "VeloMail". */
-const som = (t: string) =>
+export const som = (t: string) =>
   normalizar(t).replace(/[^a-z0-9]/g, "").replace(/ph/g, "f").replace(/[wv]/g, "v").replace(/[kq]/g, "c").replace(/z/g, "s").replace(/y/g, "i").replace(/(.)\1+/g, "$1");
 
 /** O projeto que a palavra (ou palavras) quer dizer, aceitando nome quase certo. undefined: nenhum ou mais de um. */

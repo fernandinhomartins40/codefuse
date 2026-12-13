@@ -2,7 +2,8 @@
 // O que não casa devolve undefined e segue para o cérebro. Permitir só acontece com a palavra do dono, num pedido claro.
 import { NOME_PROVEDOR } from "../motores/contrato.js";
 import type { ProjetoResumo, Tarefa } from "../tipos.js";
-import type { Cerebro } from "./contratos.js";
+import type { Cerebro, EventosResposta } from "./contratos.js";
+import { iasDitas, nomeDito, type Fluxos } from "./fluxos.js";
 import { controle, normalizar, pedidoDaVoz, prefixoDeProjeto, prefixoParecido, projetoParecido } from "../voz/roteador.js";
 
 export interface DepsComandos {
@@ -12,6 +13,7 @@ export interface DepsComandos {
   pedir(projetoId: string, texto: string): void;
   responderPermissao(projetoId: string, permissaoId: string, permitir: boolean): void;
   parar(projetoId: string): void;
+  fluxos?: Fluxos; // abrir, criar, incluir IA, trocar conta: com cartão na tela
 }
 
 export interface RespostaLocal {
@@ -31,6 +33,15 @@ const COMO_ESTA = new RegExp(`^(?:como (?:esta|ta|anda|vai|ficou)|status|resumo|
 const FALTA_NO = new RegExp(`^(?:o )?(?:que (?:ainda )?falta(?: fazer)?|onde (?:eu )?parei|onde paramos|plano)${DE_PROJETO}(.+)$`);
 const ABRIR = /^(?:troc\w*|mud[ae]r?|abr[ae]r?|abrir|abre|vai|ir|entr[ae]r?|mostr[ae]r?)(?: (?:de projeto|para|pro|pra|no|na|o|a|ao))*(?: projeto)? (.+)$/;
 const RESPONDE = /^(permit[ei]r?|aprov[ae]r?|autoriz[ae]r?|neg[ae]r?|recus[ae]r?|par[ae]r?|interromp[ae]r?)(?: (?:o|a|os|as|no|na|do|da|em|pedido|projeto))* (.+)$/;
+// Pedidos dos fluxos prontos, do jeito que se fala: "eu queria que você abrisse o meu projeto X", "cria uma pasta Y".
+const PEDIDO = "(?:(?:agora|entao|olha|ai|bom|oi) )*(?:(?:eu )?(?:quero|queria|gostaria|preciso|vamos|pode|poderia|voce pode|da para|me)(?: que (?:voce|vc))? )?";
+const ABRIR_PROJETO = new RegExp(`^${PEDIDO}(?:abr\\w+|abrir) (.+)$`);
+const CRIAR = new RegExp(`^${PEDIDO}(?:cri[ae]\\w*|criasse|faz\\w*|adicion\\w+|cadastr\\w+|novo|nova|comec\\w+)(?: (?:um|uma|o|a|outro|outra|novo|nova))* ?(?:projeto|pasta|app|aplicativo)(?: novo| nova)?(?: (?:chamad[oa](?: de)?|com o nome(?: de)?|de nome|para (?:o|a)|do|da|de))?(?: (.+))?$`);
+const INCLUIR_IA = new RegExp(`^${PEDIDO}(?:adicion|coloc|poe|por|bot|inclu)\\w* (?:o |a |uma ia|outra ia)?(.*?) ?(?:(?:no|na|em|ao|pro|pra)(?: projeto)? (.+))?$`);
+const TROCAR_CONTA = new RegExp(`^${PEDIDO}(?:troc|mud)\\w* (?:a |de |minha )?conta(?: (.+))?$`);
+const TIRAR = new RegExp(`^${PEDIDO}(?:tir|remov|exclu)\\w* (?:o |a )?(?:projeto )?(.+?) (?:do painel|da lista|do fuseco|do app)$`);
+const AJUDA = /^(?:ajuda|menu|opcoes|o que (?:voce|vc) (?:faz|sabe fazer|consegue fazer|pode fazer)|(?:me conta |me explica )?como (?:que )?(?:isso |voce |vc )?(?:funciona|usa|uso)(?: (?:aqui|isso|o app|o fuseco))?)$/;
+const poucas = (s: string, n = 5) => s.split(" ").filter(Boolean).length <= n;
 /** Respostas que também respondem a uma pergunta do Fuseco: logo depois de uma pergunta dele, vão para o cérebro. */
 const SOLTAS = /^(?:sim|pode|nao|nao pode|para|pare)$/;
 
@@ -68,6 +79,14 @@ function contarFalta(nome: string, plano: { tarefas: Tarefa[]; resumo: string })
   if (!abertas.length) return `No ${nome} não falta nada do plano.`;
   const resto = abertas.length > 3 ? ` e mais ${abertas.length - 3}` : "";
   return `No ${nome} ${abertas.length === 1 ? "falta" : "faltam"}: ${abertas.slice(0, 3).map((t) => t.titulo).join("; ")}${resto}.`;
+}
+
+/** "do claude no kondify" -> "kondify". */
+const semIa = (t = "") => nomeDito(t.replace(/\b(?:claud\w*|codex|anti ?gravity|google)\b/g, " ")) || undefined;
+/** O trecho final com os acentos e maiúsculas que a pessoa usou (a fala normalizada perde os dois). */
+function comoFoiDito(original: string, fim = ""): string {
+  const n = fim.split(" ").filter(Boolean).length;
+  return n ? original.trim().replace(/[.!?]+$/, "").replace(/,?\s+por favor$/i, "").split(/\s+/).slice(-n).join(" ") : "";
 }
 
 export function criarComandos(d: DepsComandos) {
@@ -127,6 +146,20 @@ export function criarComandos(d: DepsComandos) {
       return comando(solto);
     }
 
+    // 1b. Fluxos prontos: criar, incluir IA, trocar conta e tirar do painel (abrir vem depois de achar o projeto pelo nome).
+    const fx = d.fluxos;
+    if (fx) {
+      if (AJUDA.test(t)) return fx.ajuda();
+      const troca = t.match(TROCAR_CONTA);
+      if (troca) return fx.trocarConta(semIa(troca[1]), iasDitas(troca[1] ?? "")[0]);
+      const novo = t.match(CRIAR);
+      if (novo && poucas(novo[1] ?? "")) return fx.criar(comoFoiDito(original, novo[1]));
+      const tira = t.match(TIRAR);
+      if (tira && poucas(tira[1])) return fx.tirar(tira[1]);
+      const inclui = t.match(INCLUIR_IA);
+      if (inclui && iasDitas(inclui[1]).length === 1 && poucas(inclui[1], 2)) return fx.adicionarIa(inclui[2], iasDitas(inclui[1])[0]);
+    }
+
     // 2. Comandos que citam o projeto no fim.
     const noFim = (re: RegExp) => {
       const nome = t.match(re)?.at(-1);
@@ -138,6 +171,12 @@ export function criarComandos(d: DepsComandos) {
     if (falta) return { fala: contarFalta(falta.nome, d.plano(falta.id)) };
     const abrir = noFim(ABRIR);
     if (abrir) return { fala: `Abrindo o ${abrir.nome}.`, abrir: abrir.id };
+    const pasta = fx && t.match(ABRIR_PROJETO)?.[1];
+    if (pasta && poucas(nomeDito(pasta), 4)) {
+      // Nada com nome parecido (ou "abre o arquivo X"): quem entende é o cérebro.
+      const achou = nomeDito(pasta) || /projeto|pasta/.test(pasta) ? fx.abrir(pasta, true) : undefined;
+      if (achou) return achou;
+    }
     const r = t.match(RESPONDE);
     const alvo = r && projeto(r[2]);
     if (r && alvo) return comando(controle(r[1]), alvo.id);
@@ -161,29 +200,42 @@ export function criarComandos(d: DepsComandos) {
 }
 
 /** O Fuseco inteiro: primeiro a camada local; só o que sobra vai ao cérebro (IA paga). */
-export function criarFuseco(cerebro: () => Cerebro, resolver: ReturnType<typeof criarComandos>) {
+export function criarFuseco(cerebro: () => Cerebro, resolver: ReturnType<typeof criarComandos>, fluxos?: Fluxos) {
   let perguntou = false; // a última fala dele terminou com uma pergunta
   let locais: string[] = []; // últimas falas resolvidas aqui, que o cérebro não viu
+  /** Executa aqui, sem IA. O que a ação recusar vira a própria resposta. */
+  function local(acao: () => RespostaLocal | undefined): RespostaLocal | undefined {
+    try {
+      return acao();
+    } catch (e) {
+      return { fala: (e as Error).message };
+    }
+  }
+  function entregar(r: RespostaLocal, texto: string, eventos: EventosResposta): void {
+    cerebro().interromper(); // uma resposta antiga não continua por cima do comando
+    perguntou = false;
+    locais = [...locais, `Luiz: ${texto.trim()} / Fuseco: ${r.fala}`].slice(-3);
+    eventos.cartao?.(fluxos?.atual() ?? null); // antes da fala: o cartão aparece enquanto a voz sintetiza
+    if (r.abrir) eventos.abrir?.(r.abrir);
+    eventos.frase(r.fala);
+    eventos.fim();
+  }
   const fuseco: Cerebro = {
     async conversar(texto, eventos) {
-      let r: RespostaLocal | undefined;
-      try {
-        r = resolver(texto, perguntou);
-      } catch (e) {
-        r = { fala: (e as Error).message };
-      }
-      if (r) {
-        cerebro().interromper(); // uma resposta antiga não continua por cima do comando
-        perguntou = false;
-        locais = [...locais, `Luiz: ${texto.trim()} / Fuseco: ${r.fala}`].slice(-3);
-        eventos.frase(r.fala);
-        if (r.abrir) eventos.abrir?.(r.abrir);
-        return eventos.fim();
-      }
+      // A resposta de um cartão na tela vem antes dos comandos: "sim" é dele, não de uma permissão.
+      const r = local(() => fluxos?.ouvir(texto) ?? resolver(texto, perguntou));
+      if (r) return entregar(r, texto, eventos);
       let ultima = "";
       await cerebro().conversar(texto, { ...eventos, frase: (f) => ((ultima = f), eventos.frase(f)) });
       perguntou = /\?\s*$/.test(ultima);
       locais = [];
+    },
+    async escolher(cartao, opcoes, texto, eventos) {
+      const rotulos = fluxos?.atual()?.opcoes.filter((o) => opcoes.includes(o.id)).map((o) => o.rotulo).join(", ");
+      const r = local(() => fluxos?.escolher(cartao, opcoes, texto));
+      if (r) return entregar(r, rotulos || texto || "escolheu", eventos);
+      eventos.cartao?.(fluxos?.atual() ?? null); // cartão que já saiu: a tela acompanha
+      eventos.fim();
     },
     interromper: () => cerebro().interromper(),
     esquecer: () => ((perguntou = false), (locais = []), cerebro().esquecer()),

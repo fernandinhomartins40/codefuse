@@ -9,11 +9,14 @@ import {
   chaveFusaiValida,
   gravarChaveDeepSeek,
   gravarChaveFusai,
+  gravarChaveTranscricao,
+  apagarChaveTranscricao,
+  lerChaveTranscricao,
   lerChaveDeepSeek,
   lerChaveFusai,
 } from "../chaves.js";
 import type { Transcritor } from "../voz/transcricao.js";
-import type { EstadoAssistente, EventoWs, PerfilResumo, PreferenciasAssistente } from "../tipos.js";
+import type { EstadoAssistente, EventoWs, PerfilResumo, PreferenciasAssistente, Tarefa } from "../tipos.js";
 import { VOZ_PADRAO, VOZES, type Cerebro, type MensagemSalva, type Voz } from "./contratos.js";
 import { criarFala } from "../voz/fala.js";
 import { criarVad } from "../voz/vad.js";
@@ -24,6 +27,9 @@ import type { Coordenador } from "../coordenador.js";
 import { criarCerebro, retrato } from "./cerebro.js";
 import { criarComandos, criarFuseco } from "./comandos.js";
 import { criarFerramentas, type SessaoFerramentas } from "./ferramentas.js";
+import { criarFluxos } from "./fluxos.js";
+import { gestaoDoServidor } from "../gestao.js";
+import { chaveTranscricaoValida, transcreverNaNuvem } from "../voz/nuvem.js";
 import { atenderVoz, quadroDeAudio } from "./conversa.js";
 
 const MAX_FALAR = 1000;
@@ -61,12 +67,30 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
   const vad = criarVad({ aceitarTrecho: locutor.aceitar });
 
   const ferramentas = criarFerramentas({ sessoes: d.sessoes, perfis: d.resumoPerfis, liberar: d.liberar, coordenador: d.coordenador });
+  // Pedido feito pelo Fuseco: quando o plano ficar pronto, ele avisa com um cartão (o da tela do projeto já tem os botões dela).
+  const esperandoPlano = new Set<string>();
+  const pedirAoCoordenador = ferramentas.pedirAoCoordenador!;
+  ferramentas.pedirAoCoordenador = (id, texto) => {
+    if (!/^ok$/i.test(texto.trim())) esperandoPlano.add(id);
+    pedirAoCoordenador(id, texto);
+  };
+  const fluxos = criarFluxos({ projetos: ferramentas.projetos, perfis: d.resumoPerfis, gestao: gestaoDoServidor, pedir: (id, t) => ferramentas.pedirAoCoordenador!(id, t) });
+  ferramentas.fluxos = fluxos;
+  const conversas = new Set<ReturnType<typeof atenderVoz>>();
+  function aoPlano(projetoId: string, tarefas: Tarefa[], aguardando: boolean): void {
+    if (!aguardando || !esperandoPlano.delete(projetoId)) return;
+    const p = ferramentas.projetos().find((x) => x.id === projetoId);
+    if (!p) return;
+    const { fala } = fluxos.plano(p, tarefas);
+    for (const c of conversas) c.avisar(fala, fluxos.atual() ?? null);
+  }
 
   function estado(): EstadoAssistente {
     return {
       cerebro: true,
       temChaveDeepSeek: lerChaveDeepSeek() !== undefined,
       temChaveFusai: lerChaveFusai() !== undefined,
+      temChaveTranscricao: lerChaveTranscricao() !== undefined,
       modelos: { fala: fala.estado(), vad: vad.estado() },
       preferencias: preferencias(),
       locutor: locutor.estado(),
@@ -100,7 +124,9 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       pedir: ferramentas.pedirAoCoordenador!,
       responderPermissao: ferramentas.responderPermissao,
       parar: ferramentas.parar,
+      fluxos,
     }),
+    fluxos,
   );
   rotasDoLocutor(app, locutor, () => avisar());
   // Quem veio da versão anterior já usava voz: baixa a Rafael sozinho (~330 MB); até lá fala a voz do navegador.
@@ -188,6 +214,23 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
     res.json({ ok: true });
   });
 
+  // Transcrição pela internet (Groq ou OpenAI): opcional. Testa a chave na hora, para o erro aparecer aqui e não no meio de uma fala.
+  app.post("/api/jarvis/chave-transcricao", async (req, res) => {
+    const { chave, esquecer } = req.body ?? {};
+    if (esquecer !== true && !chaveTranscricaoValida(chave)) return void res.status(400).json({ erro: "Chave em formato inválido. A da Groq começa com gsk_ e a da OpenAI com sk-." });
+    try {
+      if (esquecer === true) apagarChaveTranscricao();
+      else {
+        await transcreverNaNuvem(new Float32Array(16000), chave, []);
+        gravarChaveTranscricao(chave);
+      }
+    } catch (e) {
+      return void res.status(400).json({ erro: (e as Error).message });
+    }
+    avisar();
+    res.json({ ok: true });
+  });
+
   app.post("/api/jarvis/baixar", (_req, res) => {
     for (const m of [fala, vad]) {
       if (m.estado().estado !== "pronto" && m.estado().estado !== "baixando") {
@@ -215,6 +258,19 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
     }
   });
 
+  /** Nomes que a transcrição precisa acertar: os projetos do painel e as pastas do computador. */
+  const vocabulario = () => ["Fuseco", "Claude", "Codex", "Antigravity", ...ferramentas.projetos().map((p) => p.nome), ...fluxos.nomesDePastas()];
+  async function transcreverMelhor(a: Float32Array): Promise<string | undefined> {
+    const chave = lerChaveTranscricao();
+    if (!chave) return undefined;
+    try {
+      return await transcreverNaNuvem(a, chave, vocabulario());
+    } catch (e) {
+      registrar("transcrição na internet")(e as Error); // segue com a local
+      return undefined;
+    }
+  }
+
   // R5-02: cada conexão com microfone custa memória e CPU no laço principal; o uso real é 1 ou 2 (app e navegador).
   let conexoes = 0;
   function conectar(ws: WebSocket): void {
@@ -229,6 +285,9 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       fala: () => fala,
       cerebro: () => fuseco,
       transcrever: async (a) => (await d.transcritor.transcrever(a, 16000)).texto,
+      transcreverMelhor,
+      cartao: () => fluxos.atual(),
+      fecharCartao: fluxos.fechar,
       velocidade: () => preferencias().velocidade,
       impedimento: () => undefined, // sem chave os comandos locais funcionam; o cérebro avisa quando precisa dela
       ativacao: () => {
@@ -237,13 +296,18 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       },
       aquecer,
     });
+    conversas.add(c);
     ws.on("message", (dados, binario) => c.receber(dados as Buffer, binario));
-    ws.on("close", c.fechar);
+    ws.on("close", () => {
+      conversas.delete(c);
+      c.fechar();
+      if (!conversas.size) fluxos.fechar(); // ninguém vendo: um cartão esquecido não volta na próxima abertura
+    });
   }
 
   async function encerrar(): Promise<void> {
     await Promise.allSettled([cerebro.encerrar(), fala.descarregar()]);
   }
 
-  return { conectar, encerrar, avisar };
+  return { conectar, encerrar, avisar, aoPlano, transcreverMelhor, vocabulario };
 }

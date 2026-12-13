@@ -139,3 +139,34 @@
 @media (prefers-reduced-motion: reduce) { .casca *, .casca *::before, .casca *::after { transition: none !important; } }
 .pendencia:empty { display: none; }
 .pendencia .assistente { padding: 12px 18px 16px; }
+
+/* Cartão de escolha do Fuseco: acima da barra, em qualquer aba. Fundo quase opaco para ler bem sobre as partículas. */
+.cartao { position: fixed; z-index: 28; left: 50%; bottom: 96px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 14px; width: min(520px, calc(100% - 24px)); max-height: calc(100% - 180px); overflow-y: auto; padding: 18px; border-radius: 26px; background: rgba(20, 21, 32, .88); -webkit-backdrop-filter: blur(24px) saturate(150%); backdrop-filter: blur(24px) saturate(150%); color: #f3f4f8; box-shadow: 0 30px 80px -20px #000, inset 0 0 0 .5px rgba(255, 255, 255, .22), inset 0 1px 1px rgba(255, 255, 255, .18); animation: cartao-sobe .32s cubic-bezier(.2, .9, .3, 1); }
+.casca .cartao:focus-visible { outline: none; }
+@keyframes cartao-sobe { from { opacity: 0; transform: translate(-50%, 18px); } }
+.cartao header { display: flex; align-items: flex-start; gap: 12px; }
+.cartao header > div { flex: 1; min-width: 0; }
+.cartao h2 { margin: 0; font: 600 18px/1.3 "Sora", sans-serif; letter-spacing: -.01em; }
+.cartao p { margin: 3px 0 0; overflow-wrap: anywhere; font-size: 13px; color: #a9acbd; }
+.cartao .linhas { margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.45; }
+.cartao .linhas li + li { margin-top: 6px; }
+.cartao form { display: flex; flex-direction: column; gap: 14px; }
+.cartao .campo { width: 100%; min-height: 46px; padding: 0 14px; border: 0; border-radius: 14px; background: rgba(255, 255, 255, .08); color: inherit; font-size: 16px; }
+.cartao .opcoes { display: flex; flex-direction: column; gap: 6px; }
+.cartao .opcao { display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 8px 14px; border: 0; border-radius: 16px; background: rgba(255, 255, 255, .06); color: inherit; text-align: left; cursor: pointer; transition: background .15s; }
+.cartao .opcao:hover:not(:disabled) { background: rgba(255, 255, 255, .12); }
+.cartao .opcao[aria-checked="true"] { background: rgba(255, 255, 255, .15); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .35); }
+.cartao .opcao.principal, .cartao .opcao.principal:hover:not(:disabled) { background: #fff; color: #000; }
+.cartao .opcao:disabled { opacity: .45; cursor: default; }
+.cartao .opcao > span:not(.marca-opcao) { flex: 1; min-width: 0; }
+.cartao .opcao b { display: block; font-size: 15px; font-weight: 600; }
+.cartao .opcao small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: #a9acbd; }
+.cartao .cor { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.cartao .marca-opcao { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .4); }
+.cartao [aria-checked="true"] .marca-opcao { background: #fff; color: #000; box-shadow: none; }
+.cartao footer { display: flex; flex-wrap: wrap; gap: 8px; }
+.cartao footer .botao { flex: 1 1 auto; min-height: 46px; }
+.cartao footer .botao:disabled { opacity: .4; cursor: default; }
+@media (max-width: 767px) { .cartao { bottom: 88px; padding: 16px; max-height: calc(100% - 150px); } }
+@media (prefers-reduced-motion: reduce) { .cartao { animation: none; } }
+@media (prefers-reduced-transparency: reduce) { .cartao { background: #14151f; } }

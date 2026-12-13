@@ -116,6 +116,32 @@ export interface PerfilResumo {
   usoPercentual?: number; // 0-100; só exibição, nunca usado para escolher conta
   email?: string; // quem está logado, dito pelo programa da IA; só na tela, nunca em log
   plano?: string; // "pro", "max", "plus"...
+  padrao?: boolean; // conta que o dono marcou para projetos novos desta IA
+}
+
+// ---------- Cartões do Fuseco ----------
+
+export interface OpcaoCartao {
+  id: string;
+  rotulo: string;
+  detalhe?: string;
+  ia?: Provedor; // mostra a cor da IA
+  marcada?: boolean; // em "varias", já vem escolhida
+  desligada?: boolean;
+}
+
+/** Uma escolha que o Fuseco põe na tela. Responde-se com um toque ou falando o nome da opção. */
+export interface Cartao {
+  id: string;
+  titulo: string;
+  detalhe?: string;
+  linhas?: string[]; // só leitura: as tarefas de um plano
+  opcoes: OpcaoCartao[];
+  varias?: boolean; // marca várias e confirma
+  confirmar?: string; // texto do botão de confirmar ("varias" e "campo")
+  pasta?: string; // texto do botão que abre a escolha de pasta do computador
+  inicio?: string; // onde o navegador de pastas começa (no celular; no app é a janela do Windows)
+  campo?: string; // rótulo do campo de texto
 }
 
 export interface EstadoCompleto {
@@ -176,6 +202,7 @@ export interface EstadoAssistente {
   cerebro: boolean; // módulo do cérebro carregado
   temChaveDeepSeek: boolean; // a chave fica no Gerenciador de Credenciais e nunca sai do servidor
   temChaveFusai: boolean; // reserva: só é usada sem a chave do DeepSeek
+  temChaveTranscricao: boolean; // Groq ou OpenAI; sem ela a transcrição é a local
   modelos: { fala: EstadoModeloVoz; vad: EstadoModeloVoz }; // ~21 MB a voz, ~2 MB a detecção de fala
   preferencias: PreferenciasAssistente;
   /** Verificação de locutor ("Ensinar minha voz"): só a impressão da voz fica em data/locutor.json. */
@@ -193,7 +220,9 @@ export type MensagemVozPainel =
   | { tipo: "ativar" } // entra no modo conversa sem dizer a palavra
   | { tipo: "texto"; texto: string } // mensagem digitada, ou fala do push-to-talk que o roteador não resolveu
   | { tipo: "parar" } // parar de falar
-  | { tipo: "esquecer" }; // nova conversa
+  | { tipo: "esquecer" } // nova conversa
+  | { tipo: "escolha"; cartao: string; opcoes: string[]; texto?: string } // toque no cartão; texto: o campo, ou a pasta com opcoes ["pasta"]
+  | { tipo: "fecharCartao" };
 
 /**
  * Mensagens JSON do servidor no /ws-voz. O áudio de cada frase vai em quadro binário:
@@ -205,6 +234,7 @@ export type MensagemVozServidor =
   | { tipo: "voce"; texto: string }
   | { tipo: "assistente"; id: number; texto: string; audio: boolean; erro?: boolean } // audio false: o painel fala com speechSynthesis
   | { tipo: "abrir"; projetoId: string } // o dono pediu para ver o projeto
+  | { tipo: "cartao"; cartao: Cartao | null } // escolha na tela; null: saiu
   | { tipo: "erro"; texto: string }; // o modo conversa não pôde seguir
 
 /**
@@ -238,6 +268,7 @@ export type MensagemVozServidor =
  * POST /api/jarvis/preferencias             Partial<PreferenciasAssistente> -> EstadoAssistente (a voz troca na hora)
  * POST /api/jarvis/chave                    { chave } ou { esquecer: true }   chave do DeepSeek, direto para o cofre
  * POST /api/jarvis/chave-fusai              { chave } ou { esquecer: true }   chave da Fusai (reserva), direto para o cofre
+ * POST /api/jarvis/chave-transcricao        { chave } ou { esquecer: true }   Groq (gsk_) ou OpenAI (sk-); testa antes de guardar no cofre
  * POST /api/jarvis/baixar                   baixa a voz e a detecção de fala que faltarem; progresso no evento "assistente"
  * POST /api/jarvis/falar                    { texto } -> quadro de áudio (application/octet-stream); 409 se a voz não está pronta
  * WS   /ws-voz                              conversa por voz (MensagemVozPainel e MensagemVozServidor)
@@ -248,7 +279,7 @@ export type MensagemVozServidor =
  * DELETE /api/projetos/:id                  remove do painel; não apaga a pasta nem a conversa (409 se trabalhando)
  * GET    /api/pastas?caminho=<abs>          -> ListaPastas   navegador de pastas para quem usa o painel no navegador
  * POST   /api/perfis                        NovoPerfil -> PerfilResumo      cria a pasta da conta (provedor padrão "claude")
- * PATCH  /api/perfis/:id                    { nome }
+ * PATCH  /api/perfis/:id                    { nome } ou { padrao: true } (a conta de projetos novos desta IA)
  * DELETE /api/perfis/:id                    remove do painel (409 se algum agente usa); não apaga a pasta
  * POST   /api/perfis/:id/login              abre o login da conta com o comando do motor do provedor (ex.: claude auth
  *                                           login com CLAUDE_CONFIG_DIR); o status muda sozinho no evento "perfis" quando o

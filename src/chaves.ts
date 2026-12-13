@@ -104,3 +104,22 @@ export function apagarChaveFusai(): boolean {
 export function chaveFusaiValida(chave: unknown): chave is string {
   return typeof chave === "string" && /^fai_[A-Za-z0-9_-]{16,200}$/.test(chave);
 }
+
+// Transcrição pela internet (Groq ou OpenAI), opcional, no mesmo cofre. Mesmas regras: nunca sai do servidor.
+const entradaTranscricao = () => new Entry(SERVICO, "transcricao");
+
+export function lerChaveTranscricao(): string | undefined {
+  try {
+    return entradaTranscricao().getPassword() ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function gravarChaveTranscricao(chave: string): void {
+  entradaTranscricao().setPassword(chave);
+}
+
+export function apagarChaveTranscricao(): boolean {
+  return entradaTranscricao().deletePassword();
+}

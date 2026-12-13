@@ -23,7 +23,7 @@ test("metadados anexados ao ONNX: campo 14 com chave e valor", () => {
 
 test("sintetizar sem modelo dá erro claro", async () => {
   await assert.rejects(criarFala({ pastaModelos: vazia, voz: "miro-high" }).sintetizar("Oi"), /Voz miro-high ausente/);
-  await assert.rejects(criarFala({ pastaModelos: vazia }).sintetizar("Oi"), /Voz canora-rafael ausente/);
+  await assert.rejects(criarFala({ pastaModelos: vazia }).sintetizar("Oi"), /Voz super-3 ausente/);
 });
 
 const real = criarFala();

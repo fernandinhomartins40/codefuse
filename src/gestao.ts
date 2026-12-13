@@ -343,8 +343,19 @@ export function criarGestao(d: DepsGestao) {
     return d.resumoPerfis().find((p) => p.id === id)!;
   }
 
-  function editarPerfil(id: string, mudanca: { nome?: unknown }): PerfilResumo {
+  function editarPerfil(id: string, mudanca: { nome?: unknown; padrao?: unknown }): PerfilResumo {
     const p = perfil(id);
+    if (mudanca?.padrao === true) {
+      // Conta de projetos novos desta IA: escolha do dono, uma por provedor. Não mexe em projeto que já existe.
+      const marcar = (l: Perfil[]) => {
+        for (const x of l) if (x.provedor === p.provedor) x.padrao = x.id === id || undefined;
+        return l;
+      };
+      gravarConfig("perfis.json", marcar(lerConfig<Perfil>("perfis.json")));
+      marcar(d.perfis);
+      avisarPerfis();
+      return d.resumoPerfis().find((x) => x.id === id)!;
+    }
     const nome = exigirNome(mudanca?.nome, "da conta");
     nomeLivre(nome, p.provedor, id);
     const lista = lerConfig<Perfil>("perfis.json");

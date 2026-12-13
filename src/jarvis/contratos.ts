@@ -3,7 +3,7 @@
 //   src/voz/vad.ts       -> export function criarVad(opcoes?: { pastaModelos?: string }): Vad
 //   src/jarvis/cerebro.ts -> export function criarCerebro(opcoes: OpcoesCerebro): Cerebro  (API do DeepSeek)
 // A integração (servidor, painel, Electron) depende só destes tipos.
-import type { EstadoModeloVoz, PerfilResumo, ProjetoResumo, Provedor } from "../tipos.js";
+import type { Cartao, EstadoModeloVoz, PerfilResumo, ProjetoResumo, Provedor } from "../tipos.js";
 
 export interface Audio {
   amostras: Float32Array; // mono
@@ -17,9 +17,12 @@ export const VOZES_PIPER: VozPiper[] = ["faber-medium", "cadu-medium", "jeff-med
 /** Canora Portuguese (Apache 2.0): um modelo, duas vozes. Melhor que as Piper; mais pesada (~330 MB). */
 export type VozCanora = "canora-rafael" | "canora-beatriz";
 export const VOZES_CANORA: VozCanora[] = ["canora-rafael", "canora-beatriz"];
-export type Voz = VozCanora | VozPiper;
-export const VOZES: Voz[] = [...VOZES_CANORA, ...VOZES_PIPER];
-export const VOZ_PADRAO: Voz = "canora-rafael";
+/** Supertonic 3 (OpenRAIL-M): um modelo leve (~140 MB), as cinco vozes masculinas. Fala mais depressa que a Canora. */
+export type VozSuper = "super-1" | "super-2" | "super-3" | "super-4" | "super-5";
+export const VOZES_SUPER: VozSuper[] = ["super-1", "super-2", "super-3", "super-4", "super-5"];
+export type Voz = VozSuper | VozCanora | VozPiper;
+export const VOZES: Voz[] = [...VOZES_SUPER, ...VOZES_CANORA, ...VOZES_PIPER];
+export const VOZ_PADRAO: Voz = "super-3";
 
 export interface OpcoesFala {
   pastaModelos?: string; // padrão: PAINEL_MODELOS ou data/modelos
@@ -76,6 +79,8 @@ export interface FerramentasPainel {
   /** Pedido ao coordenador do projeto: ele monta o plano e espera o ok do dono. */
   pedirAoCoordenador?(projetoId: string, texto: string): void;
   plano?(projetoId: string): { tarefas: import("../tipos.js").Tarefa[]; resumo: string; aguardando?: boolean };
+  /** Abrir, criar, incluir IA, trocar conta: fluxos prontos, com cartão na tela para o que o dono escolhe. */
+  fluxos?: import("./fluxos.js").Fluxos;
 }
 
 /** Histórico guardado em data/jarvis.json para lembrar da conversa após reiniciar. */
@@ -112,11 +117,14 @@ export interface EventosResposta {
   fim(): void;
   erro(mensagem: string): void;
   abrir?(projetoId: string): void; // comando "abre o projeto X"
+  cartao?(cartao: Cartao | null): void; // o cartão que fica na tela depois desta resposta
 }
 
 export interface Cerebro {
   /** Uma fala do usuário. A resposta sai frase por frase, para a voz começar antes do fim. */
   conversar(texto: string, eventos: EventosResposta): Promise<void>;
+  /** Toque num cartão da tela. */
+  escolher?(cartao: string, opcoes: string[], texto: string | undefined, eventos: EventosResposta): Promise<void>;
   /** A pessoa falou por cima: para de gerar a resposta atual. */
   interromper(): void;
   /** Começa uma conversa nova (esquece o histórico). */

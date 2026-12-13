@@ -1,7 +1,7 @@
 // Assistente de voz: microfone sempre ligado pelo /ws-voz (o servidor espera a palavra de ativação),
 // fila de áudio e preferências.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { EstadoAssistente, FaseAssistente, MensagemVozPainel, MensagemVozServidor, PreferenciasAssistente } from "../../../src/tipos";
+import type { Cartao, EstadoAssistente, FaseAssistente, MensagemVozPainel, MensagemVozServidor, PreferenciasAssistente } from "../../../src/tipos";
 import { iniciarCaptura, PRECISA_GESTO } from "./gravador";
 import { aoTocar, bipe, lerQuadro, pararAudio, tocar } from "./reprodutor";
 import { agendarVoz, calarVoz, medirMicrofone } from "./nivel";
@@ -32,6 +32,7 @@ export function useAssistente(aoAbrir?: (projetoId: string) => void) {
   const [falas, setFalas] = useState<FalaAssistente[]>([]);
   const [erro, setErro] = useState<string>();
   const [aberto, setAberto] = useState(false);
+  const [cartao, setCartao] = useState<Cartao | null>(null); // escolha que o Fuseco pôs na tela
   const ws = useRef<WebSocket | null>(null);
   const captura = useRef<(() => void) | null>(null);
   const escutaRef = useRef(false);
@@ -75,6 +76,7 @@ export function useAssistente(aoAbrir?: (projetoId: string) => void) {
         // Os ids das respostas recomeçam em cada conexão (e a cada reinício do servidor).
         ultimoId.current = 0;
         descartarAte.current = 0;
+        setCartao(null); // o servidor manda de novo o que ainda vale
         fetch("api/jarvis/estado")
           .then((r) => r.json())
           .then(setEstado)
@@ -102,6 +104,7 @@ export function useAssistente(aoAbrir?: (projetoId: string) => void) {
           faseServidor.current = m.fase;
           setFase(m.fase);
         }
+        else if (m.tipo === "cartao") setCartao(m.cartao);
         else if (m.tipo === "abrir") aoAbrirRef.current?.(m.projetoId);
         else if (m.tipo === "interromper") calar();
         else if (m.tipo === "voce") anotar({ de: "voce", texto: m.texto });
@@ -231,6 +234,19 @@ export function useAssistente(aoAbrir?: (projetoId: string) => void) {
     [calar, enviar],
   );
 
+  /** Toque no cartão. Ele fica na tela até o servidor responder com o próximo passo. */
+  const escolher = useCallback(
+    (id: string, opcoes: string[], texto?: string) => {
+      calar();
+      enviar({ tipo: "escolha", cartao: id, opcoes, texto });
+    },
+    [calar, enviar],
+  );
+  const fecharCartao = useCallback(() => {
+    setCartao(null);
+    enviar({ tipo: "fecharCartao" });
+  }, [enviar]);
+
   const novaConversa = useCallback(() => {
     calar();
     enviar({ tipo: "esquecer" });
@@ -263,6 +279,9 @@ export function useAssistente(aoAbrir?: (projetoId: string) => void) {
     desligarEscuta,
     pararDeFalar,
     enviarTexto,
+    cartao,
+    escolher,
+    fecharCartao,
     novaConversa,
     salvarPreferencias,
     baixar: () => post("/jarvis/baixar"),
@@ -270,6 +289,8 @@ export function useAssistente(aoAbrir?: (projetoId: string) => void) {
     esquecerChave: () => post("/jarvis/chave", { esquecer: true }),
     salvarChaveFusai: (chave: string) => post("/jarvis/chave-fusai", { chave }),
     esquecerChaveFusai: () => post("/jarvis/chave-fusai", { esquecer: true }),
+    salvarChaveTranscricao: (chave: string) => post("/jarvis/chave-transcricao", { chave }),
+    esquecerChaveTranscricao: () => post("/jarvis/chave-transcricao", { esquecer: true }),
     amostra: () => falar("Olá. É assim que eu falo com você."),
   };
 }

@@ -8,7 +8,12 @@ import { MessageCircle } from "lucide-react";
 
 // Só vozes masculinas, a pedido do dono; as femininas seguem no motor, fora da lista.
 const NOMES_VOZ: Partial<Record<Voz, string>> = {
-  "canora-rafael": "Rafael (melhor qualidade, padrão)",
+  "super-3": "Voz 3 (padrão)",
+  "super-1": "Voz 1 (mais clara)",
+  "super-2": "Voz 2 (grave)",
+  "super-4": "Voz 4",
+  "super-5": "Voz 5 (a mais grave)",
+  "canora-rafael": "Rafael (mais lenta)",
   "miro-high": "Miro (masculina, leve)",
   "faber-medium": "Faber (masculina)",
   "cadu-medium": "Cadu (masculina grave)",
@@ -115,6 +120,8 @@ export function PainelAssistente({
   const [prefs, setPrefs] = useState(comPrefs);
   const [chave, setChave] = useState("");
   const [chaveFusai, setChaveFusai] = useState("");
+  const [chaveOuvido, setChaveOuvido] = useState("");
+  const [testando, setTestando] = useState(false);
   const [erroPrefs, setErroPrefs] = useState<string | null>(null);
   const lista = useRef<HTMLOListElement>(null);
   const campoChave = useRef<HTMLInputElement>(null);
@@ -188,7 +195,7 @@ export function PainelAssistente({
 
       {faltaModelo && (
         <div className="flex flex-wrap items-center gap-3 text-[13px]">
-          <span className="flex-1">A conversa por voz usa modelos locais: voz (~330 MB a Canora, ~21 MB as leves), detecção de fala (~1 MB) e transcrição (~490 MB).</span>
+          <span className="flex-1">A conversa por voz usa modelos locais: voz (~130 MB), detecção de fala (~1 MB) e transcrição (~490 MB).</span>
           {e && <Progresso nome="Voz" m={e.modelos.fala} />}
           {e && <Progresso nome="Detecção de fala" m={e.modelos.vad} />}
           {transcricao && <Progresso nome="Transcrição" m={transcricao} />}
@@ -223,7 +230,7 @@ export function PainelAssistente({
             type="password"
             className="campo min-w-0 flex-1"
             aria-label="Chave do DeepSeek"
-            placeholder={e?.temChaveDeepSeek ? "Chave salva. Digite outra para trocar." : "Chave do DeepSeek (sk-...)"}
+            placeholder={e?.temChaveDeepSeek ? "Chave do DeepSeek salva. Digite outra para trocar." : "Chave do DeepSeek (sk-...)"}
             autoComplete="off"
             value={chave}
             onChange={(ev) => setChave(ev.target.value)}
@@ -232,6 +239,44 @@ export function PainelAssistente({
             Salvar
           </Button>
           {e?.temChaveDeepSeek && <Button onClick={() => void a.esquecerChave()}>Esquecer</Button>}
+        </form>
+      )}
+
+      {prefs && e && (
+        <form
+          className="flex flex-wrap items-center gap-2 text-[13px]"
+          aria-label="Transcrição pela internet"
+          onSubmit={async (ev) => {
+            ev.preventDefault();
+            if (!chaveOuvido.trim() || testando) return;
+            setTestando(true);
+            if (await a.salvarChaveTranscricao(chaveOuvido.trim())) setChaveOuvido("");
+            setTestando(false);
+          }}
+        >
+          <p className="m-0 basis-full text-fg-2">
+            {e.temChaveTranscricao
+              ? `Transcrição pela internet ligada. Só vai o que você diz depois de "${palavraDe(a)}"; em espera, nada sai do computador.`
+              : "Para o Fuseco entender como o Claude Code entende, use uma chave da Groq. O plano gratuito basta para uso pessoal."}{" "}
+            {!e.temChaveTranscricao && (
+              <a className="text-accent underline" href="https://console.groq.com/keys" target="_blank" rel="noreferrer">
+                Criar chave
+              </a>
+            )}
+          </p>
+          <input
+            type="password"
+            className="campo min-w-0 flex-1"
+            aria-label="Chave da transcrição"
+            placeholder={e.temChaveTranscricao ? "Chave da transcrição salva. Digite outra para trocar." : "Chave da Groq (gsk_...) ou da OpenAI (sk-...)"}
+            autoComplete="off"
+            value={chaveOuvido}
+            onChange={(ev) => setChaveOuvido(ev.target.value)}
+          />
+          <Button type="submit" disabled={!chaveOuvido.trim() || testando}>
+            {testando ? "Testando" : "Salvar"}
+          </Button>
+          {e.temChaveTranscricao && <Button onClick={() => void a.esquecerChaveTranscricao()}>Esquecer</Button>}
         </form>
       )}
 

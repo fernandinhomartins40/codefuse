@@ -119,7 +119,7 @@ test("o que não é comando vai à IA uma vez", async () => {
   assert.deepEqual(m.acoes, []);
 });
 
-test("dados antigos: conversa do jarvis.json continua, e a voz salva passa uma vez para a Rafael", () => {
+test("dados antigos: conversa do jarvis.json continua, e a voz salva passa uma vez para a padrão", () => {
   mkdirSync(join(DADOS, "data"), { recursive: true });
   mkdirSync(join(DADOS, "config"), { recursive: true });
   const antigo = JSON.stringify({ historico: [{ papel: "user", texto: "oi", quando: 1 }] });
@@ -132,8 +132,13 @@ test("dados antigos: conversa do jarvis.json continua, e a voz salva passa uma v
   writeFileSync(join(DADOS, "config", "voz.json"), JSON.stringify({ voz: "miro-high", velocidade: 1.2, palavraAtivacao: "Jarvis" }));
   assert.equal(migrarVoz(), true);
   const c = lerConfigVoz() as Record<string, unknown>;
-  assert.deepEqual([c.voz, c.velocidade, c.palavraAtivacao], ["canora-rafael", 1.2, "Fuseco"]);
+  assert.deepEqual([c.voz, c.velocidade, c.palavraAtivacao], ["super-3", 1.2, "Fuseco"]);
   salvarConfigVoz({ voz: "faber-medium" });
   assert.equal(migrarVoz(), false);
   assert.equal(lerConfigVoz().voz, "faber-medium", "a escolha feita depois fica");
+  // Quem estava na Rafael desde a 1.1 passa uma vez; voltar a ela depois é escolha.
+  writeFileSync(join(DADOS, "config", "voz.json"), JSON.stringify({ voz: "canora-rafael", fuseco: true }));
+  assert.deepEqual([migrarVoz(), lerConfigVoz().voz], [true, "super-3"]);
+  salvarConfigVoz({ voz: "canora-rafael" });
+  assert.deepEqual([migrarVoz(), lerConfigVoz().voz], [false, "canora-rafael"]);
 });

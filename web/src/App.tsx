@@ -14,6 +14,7 @@ import { pararAudio } from "@/lib/reprodutor";
 import { BotaoConversa, CampoAssistente, IndicadorEscuta, PainelAssistente, pendencias } from "@/components/Assistente";
 import { BoasVindas, Contas, FormProjeto, useLogin } from "@/components/Gestao";
 import { Central } from "@/components/Central";
+import { CartaoFuseco } from "@/components/CartaoFuseco";
 import { Fundo } from "@/components/Fundo";
 import { Topo, type Aba } from "@/components/Topo";
 import { iniciarVidro } from "@/lib/vidro";
@@ -425,6 +426,7 @@ export default function App() {
       </div>
       )}
 
+      {assistente.cartao && <CartaoFuseco key={assistente.cartao.id} cartao={assistente.cartao} onEscolher={assistente.escolher} onFechar={assistente.fecharCartao} />}
       <CommandDialog open={busca} onOpenChange={setBusca}>
         <CommandInput placeholder="Buscar projeto" aria-label="Buscar projeto" />
         <CommandList>

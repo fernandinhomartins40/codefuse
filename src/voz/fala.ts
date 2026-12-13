@@ -1,4 +1,4 @@
-// Motor de fala local (TTS) via sherpa-onnx-node: Canora pt-BR (arquitetura Kokoro) e vozes Piper pt-BR int8.
+// Motor de fala local (TTS) via sherpa-onnx-node: Supertonic 3 (padrão), Canora pt-BR (arquitetura Kokoro) e Piper pt-BR int8.
 // Mesmo padrão de transcricao.ts. O texto passa pelo normalizador pt-BR (normalizar.ts) antes do fonemizador.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -11,11 +11,17 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
-import { VOZ_PADRAO, VOZES_CANORA, type Audio, type Fala, type OpcoesFala, type Voz, type VozCanora, type VozPiper } from "../jarvis/contratos.js";
+import { VOZ_PADRAO, VOZES_CANORA, VOZES_SUPER, type Audio, type Fala, type OpcoesFala, type Voz, type VozCanora, type VozPiper, type VozSuper } from "../jarvis/contratos.js";
 import type { EstadoModeloVoz } from "../tipos.js";
 import { normalizarFala } from "./normalizar.js";
 import { pastaModelosPadrao } from "./transcricao.js";
 
+export const ehSuper = (v: Voz): v is VozSuper => (VOZES_SUPER as Voz[]).includes(v);
+export const PASTA_SUPER = "sherpa-onnx-supertonic-3-tts-int8-2026-05-11";
+const ARQUIVOS_SUPER = ["duration_predictor.int8.onnx", "text_encoder.int8.onnx", "vector_estimator.int8.onnx", "vocoder.int8.onnx", "tts.json", "unicode_indexer.bin", "voice.bin"];
+// No modelo, as vozes 0 a 4 são femininas e 5 a 9, masculinas. 1,15 é o ritmo de conversa; abaixo disso soa lido.
+const SID_SUPER = 5;
+const RITMO_SUPER = 1.15;
 export const ehCanora = (v: Voz): v is VozCanora => (VOZES_CANORA as Voz[]).includes(v);
 
 // Canora Portuguese (https://huggingface.co/empiriolabsai/canora-portuguese, Apache 2.0), fixada numa revisão.
@@ -39,11 +45,13 @@ const METADADOS_CANORA = {
   speaker_names: "beatriz,rafael",
 };
 
-export const nomeModeloVoz = (voz: Voz) => (ehCanora(voz) ? PASTA_CANORA : `vits-piper-pt_BR-${voz}-int8`);
-export const urlModeloVoz = (voz: VozPiper) =>
+export const nomeModeloVoz = (voz: Voz) => (ehSuper(voz) ? PASTA_SUPER : ehCanora(voz) ? PASTA_CANORA : `vits-piper-pt_BR-${voz}-int8`);
+export const urlModeloVoz = (voz: VozPiper | VozSuper) =>
   `https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${nomeModeloVoz(voz)}.tar.bz2`;
 const arquivosVoz = (voz: Voz) =>
-  ehCanora(voz)
+  ehSuper(voz)
+    ? ARQUIVOS_SUPER
+    : ehCanora(voz)
     ? ["model.onnx", "voices.bin", "tokens.txt", join("espeak-ng-data", "phontab"), ".pronto"]
     : [`pt_BR-${voz}.onnx`, "tokens.txt", join("espeak-ng-data", "phontab")];
 // No Git Bash o `tar` do PATH é o do MSYS, que não entende caminhos C:\.
@@ -89,16 +97,20 @@ const CODIGO_WORKER = `
 const { parentPort, workerData } = require("node:worker_threads");
 const sherpa = require(workerData.sherpa);
 let tts;
+// A Supertonic recebe idioma e passos (5: metade do tempo de 10 e, medido pela transcrição de volta, tão clara quanto 8).
+const gerar = (text, sid, speed) => workerData.idioma
+  ? tts.generate({ text, enableExternalBuffer: false, generationConfig: { sid, speed, numSteps: 5, extra: { lang: workerData.idioma } } })
+  : tts.generate({ text, sid, speed, enableExternalBuffer: false });
 try {
   tts = new sherpa.OfflineTts(workerData.config);
-  tts.generate({ text: "Oi.", sid: 0, speed: 1, enableExternalBuffer: false }); // aquece: a primeira síntese custa o dobro
+  gerar("Oi.", 0, 1); // aquece: a primeira síntese custa o dobro
   parentPort.postMessage({ tipo: "pronto", taxa: tts.sampleRate });
 } catch (e) {
   parentPort.postMessage({ tipo: "falha", mensagem: String((e && e.message) || e) });
 }
 parentPort.on("message", ({ id, texto, velocidade, sid }) => {
   try {
-    const a = tts.generate({ text: texto, sid, speed: velocidade, enableExternalBuffer: false });
+    const a = gerar(texto, sid, velocidade);
     parentPort.postMessage({ id, amostras: a.samples, taxa: a.sampleRate }, [a.samples.buffer]);
   } catch (e) {
     parentPort.postMessage({ id, erro: String((e && e.message) || e) });
@@ -183,7 +195,8 @@ export function criarFala(opcoes: OpcoesFala = {}): Fala {
     onProgresso?.(100);
   }
 
-  async function baixarPiper(v: VozPiper, onProgresso?: (p: number) => void) {
+  /** Piper e Supertonic: um .tar.bz2 pronto do sherpa-onnx. */
+  async function baixarPiper(v: VozPiper | VozSuper, onProgresso?: (p: number) => void) {
     const nome = nomeModeloVoz(v);
     const dir = dirVoz(v);
     await mkdir(pastaModelos, { recursive: true });
@@ -254,11 +267,23 @@ export function criarFala(opcoes: OpcoesFala = {}): Fala {
     const nucleos = availableParallelism();
     const config = {
       model: {
-        ...(ehCanora(v)
+        ...(ehSuper(v)
+          ? {
+              supertonic: {
+                durationPredictor: join(dir, ARQUIVOS_SUPER[0]),
+                textEncoder: join(dir, ARQUIVOS_SUPER[1]),
+                vectorEstimator: join(dir, ARQUIVOS_SUPER[2]),
+                vocoder: join(dir, ARQUIVOS_SUPER[3]),
+                ttsJson: join(dir, ARQUIVOS_SUPER[4]),
+                unicodeIndexer: join(dir, ARQUIVOS_SUPER[5]),
+                voiceStyle: join(dir, ARQUIVOS_SUPER[6]),
+              },
+            }
+          : ehCanora(v)
           ? { kokoro: { model: join(dir, "model.onnx"), voices: join(dir, "voices.bin"), tokens: join(dir, "tokens.txt"), dataDir: espeak, lang: "pt-br" } }
           : { vits: { model: join(dir, `pt_BR-${v}.onnx`), tokens: join(dir, "tokens.txt"), dataDir: espeak } }),
         // A Canora pesa ~4x a Piper: com todos os núcleos a frase curta fica perto de 1 s num i3 de notebook.
-        numThreads: ehCanora(v) ? Math.min(8, Math.max(2, nucleos)) : Math.min(4, Math.max(2, Math.floor(nucleos / 4))),
+        numThreads: ehSuper(v) ? Math.min(4, nucleos) : ehCanora(v) ? Math.min(8, Math.max(2, nucleos)) : Math.min(4, Math.max(2, Math.floor(nucleos / 4))),
         provider: "cpu",
         debug: 0,
       },
@@ -273,7 +298,7 @@ export function criarFala(opcoes: OpcoesFala = {}): Fala {
     }
     dirCarregado = dir;
     const atual: Promise<Carregado> = new Promise((resolve, reject) => {
-      const w = new Worker(CODIGO_WORKER, { eval: true, workerData: { sherpa, config } });
+      const w = new Worker(CODIGO_WORKER, { eval: true, workerData: { sherpa, config, idioma: ehSuper(v) ? "pt" : undefined } });
       w.once("message", (m: { tipo: string; taxa?: number; mensagem?: string }) => {
         if (m.tipo === "pronto") {
           w.on("message", (r: Resposta) => {
@@ -310,12 +335,12 @@ export function criarFala(opcoes: OpcoesFala = {}): Fala {
     const { w, taxa } = await iniciar();
     if (!texto.trim()) return { amostras: new Float32Array(0), taxa };
     // speed do sherpa divide o length_scale: length_scale = 1 / velocidade.
-    const v = Math.min(2, Math.max(0.5, Number.isFinite(velocidade) ? velocidade : 1));
+    const v = Math.min(2, Math.max(0.5, Number.isFinite(velocidade) ? velocidade : 1)) * (ehSuper(voz) ? RITMO_SUPER : 1);
     const chave = `${voz}|${v}|${texto}`;
     const guardado = cache.get(chave);
     if (guardado) return guardado;
     const id = ++seq;
-    const sid = ehCanora(voz) ? SID_CANORA[voz] : 0;
+    const sid = ehSuper(voz) ? SID_SUPER + VOZES_SUPER.indexOf(voz) : ehCanora(voz) ? SID_CANORA[voz] : 0;
     const audio = await new Promise<Audio>((resolve, reject) => {
       pendentes.set(id, { resolve, reject });
       w.postMessage({ id, texto: normalizarFala(texto), velocidade: v, sid });

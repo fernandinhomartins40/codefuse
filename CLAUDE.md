@@ -21,7 +21,7 @@ Painel local para Windows que controla vários projetos do Claude Code ao mesmo 
 
 ## Regras inegociáveis
 
-1. A troca de conta é SEMPRE manual, pelo seletor do projeto aberto. Nunca criar lógica que troque de conta sozinha ou escolha a conta com base no limite restante. Quando o limite acaba, o projeto pausa e retoma na MESMA conta.
+1. A troca de conta é SEMPRE manual, pelo seletor do projeto aberto ou pelo cartão do Fuseco, com o toque ou a palavra do dono. Projeto novo usa a conta padrão de cada IA (marcada em Contas), nunca escolhida pelo uso. Nunca criar lógica que troque de conta sozinha ou escolha a conta com base no limite restante. Quando o limite acaba, o projeto pausa e retoma na MESMA conta.
 2. Cada sessão recebe um `env` próprio: copiar `process.env`, remover `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` e `CLAUDE_CODE_OAUTH_TOKEN`, definir `CLAUDE_CONFIG_DIR` com a pasta do perfil. A opção `env` do SDK substitui o ambiente inteiro.
 3. Nunca ler, copiar ou registrar em log o conteúdo das credenciais. Para saber se um perfil está logado, apenas verificar se `.credentials.json` existe.
 4. O servidor escuta só em `127.0.0.1`.

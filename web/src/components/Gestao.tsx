@@ -250,7 +250,10 @@ export function Contas({
                           onCancelar={() => setRenomeando(null)}
                         />
                       ) : (
-                        <span className="text-sm font-semibold">{p.nome}</span>
+                        <span className="text-sm font-semibold">
+                          {p.nome}
+                          {p.padrao && <span className="ml-2 text-xs font-normal text-accent">Usada nos projetos novos</span>}
+                        </span>
                       )}
                       {quemEhConta(p) && <span className="truncate text-xs text-fg">{quemEhConta(p)}</span>}
                       <span className="text-xs text-fg-2">
@@ -270,6 +273,11 @@ export function Contas({
                     </span>
                     <span className="flex gap-2">
                       {p.logado !== true && <Button onClick={() => login.entrar(p.id)}>Entrar</Button>}
+                      {!p.padrao && p.logado !== false && contas.length > 1 && (
+                        <Button title="O Fuseco usa esta conta quando abre um projeto novo" onClick={() => void chamar("PATCH", `/perfis/${p.id}`, { padrao: true })}>
+                          Usar nos novos
+                        </Button>
+                      )}
                       <Button onClick={() => setRenomeando(p.id)}>Renomear</Button>
                       <Button
                         disabled={usam.length > 0}

@@ -3,8 +3,8 @@
 // Com o microfone ligado a conexão fica em "espera": cada trecho é transcrito aqui mesmo e só segue se começar
 // pela palavra de ativação ("Fuseco"). Ativada, fica em "conversa" por alguns segundos depois de cada resposta,
 // aceitando falas sem a palavra; só nesse modo a pessoa falando por cima interrompe (barge-in).
-import type { FaseAssistente, MensagemVozPainel, MensagemVozServidor } from "../tipos.js";
-import type { Audio, Cerebro, Fala, Segmentador, Vad } from "./contratos.js";
+import type { Cartao, FaseAssistente, MensagemVozPainel, MensagemVozServidor } from "../tipos.js";
+import type { Audio, Cerebro, EventosResposta, Fala, Segmentador, Vad } from "./contratos.js";
 import { detectarAtivacao, ehDespedida } from "./ativacao.js";
 import { pedacosParaFalar } from "../voz/normalizar.js";
 
@@ -14,6 +14,10 @@ const MAX_TEXTO = 4000;
 // Em espera, trecho longo: transcreve só o começo para procurar a palavra; o resto só se ela estiver lá.
 // O Parakeet custa ~5 s de CPU (8 threads) por trecho curto e cresce com a duração.
 const PREFIXO = TAXA * 2;
+// Fala que para no meio ("cria uma pasta chamada..."): espera a continuação antes de responder.
+const ESPERA_RESTO_MS = 1800;
+const NO_MEIO = /(?:[,:…]|\.{2,}|(?:^|\s)(?:e|o|a|os|as|um|uma|de|do|da|dos|das|no|na|em|com|que|para|pra|por|meu|minha|chamad[oa]|tipo|então|porque|mas|ou|se|ao))[.…]*$/iu;
+export const ficouNoMeio = (texto: string) => NO_MEIO.test(texto.trim());
 
 export interface DepsVoz {
   enviar(dados: string | Uint8Array): void;
@@ -21,6 +25,11 @@ export interface DepsVoz {
   fala(): Fala | undefined;
   cerebro(): Cerebro | undefined;
   transcrever(audio: Float32Array): Promise<string>;
+  /** Transcrição melhor, pela internet, se o dono pôs a chave. Só recebe o que já é conversa com o Fuseco, nunca a espera. undefined: use a local. */
+  transcreverMelhor?(audio: Float32Array): Promise<string | undefined>;
+  /** Cartão que já está na tela quando o painel conecta. */
+  cartao?(): Cartao | undefined;
+  fecharCartao?(): void;
   velocidade(): number;
   /** Frase explicando por que o assistente não pode responder agora (ex.: sem chave), ou undefined. */
   impedimento(): string | undefined;
@@ -61,6 +70,10 @@ export function atenderVoz(d: DepsVoz) {
   let transcrevendo = false;
   let proximo: Trecho | undefined;
   let inicio = { emConversa: false, duranteFala: false };
+  // Uma frase dita em pedaços vira um pedido só: o pedaço que ficou no meio, ou o pedido que a pessoa completou antes da resposta.
+  let rascunho = "";
+  let esperaResto: ReturnType<typeof setTimeout> | undefined;
+  let calado: { id: number; texto: string } | undefined; // pedido falado que ainda não teve nenhuma frase de resposta
 
   const json = (m: MensagemVozServidor) => d.enviar(JSON.stringify(m));
   const mudar = (f: FaseAssistente) => {
@@ -105,23 +118,24 @@ export function atenderVoz(d: DepsVoz) {
   }
 
   /** `pronta`: frase fixa falada sem passar pelo cérebro ("Pois não?"). */
-  function responder(texto: string, pronta?: string): Promise<void> {
+  function responder(texto: string, pronta?: string, acao?: (ev: EventosResposta) => Promise<void>): Promise<void> {
     const id = ++seq;
     ativa = id;
     mudar("pensando");
     // Um turno por vez: o cérebro termina o interrompido antes de começar o próximo.
-    const vez = anterior.then(() => turno(id, texto, pronta));
+    const vez = anterior.then(() => turno(id, texto, pronta, acao));
     anterior = vez.catch(() => {});
     return vez;
   }
 
-  async function turno(id: number, texto: string, pronta?: string): Promise<void> {
+  async function turno(id: number, texto: string, pronta?: string, acao?: (ev: EventosResposta) => Promise<void>): Promise<void> {
     const viva = () => ativa === id;
     if (!viva()) return;
     let audios = Promise.resolve();
     let indice = 0;
     const falar = (t: string, erro?: boolean) => {
       if (!viva() || !t.trim()) return;
+      if (calado?.id === id) calado = undefined;
       const fala = d.fala();
       const comAudio = fala?.estado().estado === "pronto";
       json({ tipo: "assistente", id, texto: t, audio: comAudio, ...(erro ? { erro } : {}) });
@@ -148,8 +162,14 @@ export function atenderVoz(d: DepsVoz) {
     else if (impedimento || !cerebro) {
       falar(impedimento ?? "O Fuseco não está disponível neste painel.", true);
     } else {
-      await cerebro
-        .conversar(texto, { frase: (t) => falar(t), fim: () => {}, erro: (m) => falar(m, true), abrir: (projetoId) => viva() && json({ tipo: "abrir", projetoId }) })
+      const eventos: EventosResposta = {
+        frase: (t) => falar(t),
+        fim: () => {},
+        erro: (m) => falar(m, true),
+        abrir: (projetoId) => void (viva() && json({ tipo: "abrir", projetoId })),
+        cartao: (cartao) => json({ tipo: "cartao", cartao }),
+      };
+      await (acao ? acao(eventos) : cerebro.conversar(texto, eventos))
         .catch((e: Error) => falar(`O Fuseco falhou: ${e.message}`, true));
     }
     await audios;
@@ -164,6 +184,10 @@ export function atenderVoz(d: DepsVoz) {
     inicio = { emConversa: modo === "conversa", duranteFala: tocando() };
     if (modo !== "conversa") return; // em espera ninguém é interrompido antes da palavra
     armarPrazo();
+    clearTimeout(esperaResto);
+    // Continuou falando antes de ouvir qualquer resposta: era o resto do mesmo pedido.
+    if (calado && calado.id === ativa) rascunho = calado.texto;
+    calado = undefined;
     if (ativa || inicio.duranteFala) interromper();
   }
 
@@ -190,6 +214,18 @@ export function atenderVoz(d: DepsVoz) {
   function descartar(emConversa: boolean): void {
     if (!ativa) ociosa();
     if (emConversa) armarPrazo();
+    if (rascunho) enviarRascunho(); // era só ruído: responde o que já tinha
+  }
+
+  function enviarRascunho(): void {
+    clearTimeout(esperaResto);
+    const pedido = rascunho;
+    rascunho = "";
+    if (!pedido || !ligado) return;
+    modo = "conversa";
+    clearTimeout(prazo); // rearmado no fim da resposta
+    void responder(pedido);
+    calado = { id: ativa, texto: pedido };
   }
 
   async function avaliar(t: Trecho): Promise<void> {
@@ -201,7 +237,16 @@ export function atenderVoz(d: DepsVoz) {
         const comeco = await d.transcrever(t.audio.slice(0, PREFIXO));
         if (!detectarAtivacao(comeco, d.ativacao().palavra)) return descartar(emConversa);
       }
-      texto = (await d.transcrever(t.audio)).trim();
+      if (emConversa && !t.duranteFala) texto = (await melhor(t.audio)) ?? (await d.transcrever(t.audio)).trim();
+      else {
+        // A palavra é procurada aqui mesmo; só o trecho que começa por ela pode sair do computador.
+        texto = (await d.transcrever(t.audio)).trim();
+        const chamado = detectarAtivacao(texto, d.ativacao().palavra);
+        if (chamado?.resto.trim()) {
+          const m = await melhor(t.audio);
+          if (m) texto = detectarAtivacao(m, d.ativacao().palavra) ? m : `${d.ativacao().palavra}, ${m}`;
+        }
+      }
     } catch (e) {
       console.error(`[jarvis] transcrição: ${(e as Error).message}`);
       json({ tipo: "erro", texto: "Falha na transcrição. Confira se o modelo de voz foi baixado." });
@@ -209,6 +254,8 @@ export function atenderVoz(d: DepsVoz) {
     if (ligado && texto) decidir(texto, emConversa, t.duranteFala);
     else descartar(emConversa);
   }
+
+  const melhor = async (audio: Float32Array) => (await d.transcreverMelhor?.(audio).catch(() => undefined))?.trim() || undefined;
 
   function decidir(texto: string, emConversa: boolean, duranteFala: boolean): void {
     const { palavra } = d.ativacao();
@@ -219,15 +266,19 @@ export function atenderVoz(d: DepsVoz) {
     if (ativa) interromper(); // fala nova vale mais que a resposta anterior
     json({ tipo: "voce", texto });
     if (ehDespedida(pedido, palavra) && (emConversa || chamado)) {
+      rascunho = "";
       voltarParaEspera();
       void responder("", "Até mais.");
       return;
     }
     // Só a palavra: o painel toca o bipe de confirmação (saída de "em_espera") e escuta o pedido até o silêncio.
     if (!pedido.trim()) return entrarEmConversa();
-    modo = "conversa";
-    clearTimeout(prazo); // rearmado no fim da resposta
-    void responder(pedido);
+    rascunho = [rascunho, pedido.trim()].filter(Boolean).join(" ");
+    if (!ficouNoMeio(pedido)) return enviarRascunho();
+    entrarEmConversa();
+    clearTimeout(esperaResto);
+    esperaResto = setTimeout(enviarRascunho, ESPERA_RESTO_MS);
+    esperaResto.unref();
   }
 
   async function ligar(sim: boolean): Promise<void> {
@@ -236,6 +287,7 @@ export function atenderVoz(d: DepsVoz) {
       seg?.reiniciar();
       seg = undefined;
       proximo = undefined;
+      rascunho = "";
       voltarParaEspera();
       return;
     }
@@ -284,6 +336,17 @@ export function atenderVoz(d: DepsVoz) {
         void responder(texto);
         break;
       }
+      case "escolha": {
+        const { cartao, opcoes, texto } = m;
+        if (typeof cartao !== "string" || !Array.isArray(opcoes) || (texto !== undefined && (typeof texto !== "string" || texto.length > 400))) return;
+        interromper();
+        void responder("", undefined, async (ev) => d.cerebro()?.escolher?.(cartao, opcoes.filter((o) => typeof o === "string").slice(0, 10), texto, ev));
+        break;
+      }
+      case "fecharCartao":
+        d.fecharCartao?.();
+        json({ tipo: "cartao", cartao: null });
+        break;
       case "parar":
         interromper();
         break;
@@ -297,6 +360,7 @@ export function atenderVoz(d: DepsVoz) {
   function fechar(): void {
     ligado = false;
     clearTimeout(prazo);
+    clearTimeout(esperaResto);
     seg?.reiniciar();
     seg = undefined;
     proximo = undefined;
@@ -306,5 +370,14 @@ export function atenderVoz(d: DepsVoz) {
     }
   }
 
-  return { receber, fechar, responder };
+  const naTela = d.cartao?.();
+  if (naTela) json({ tipo: "cartao", cartao: naTela });
+
+  /** Novidade sem pergunta (o plano ficou pronto): mostra o cartão e fala, sem cortar quem está falando. */
+  function avisar(fala: string, cartao: Cartao | null): void {
+    json({ tipo: "cartao", cartao });
+    if (!ativa) void responder("", fala);
+  }
+
+  return { receber, fechar, responder, avisar };
 }

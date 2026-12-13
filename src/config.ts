@@ -15,6 +15,7 @@ export interface Perfil {
   nome: string;
   pasta: string;
   provedor: Provedor; // padrão "claude" (perfis.json antigo)
+  padrao?: boolean; // conta que o dono marcou para projetos novos desta IA; uma por provedor
 }
 
 /** Uma IA trabalhando no projeto, com conta, conversa, fila e permissões próprias. */
@@ -236,15 +237,20 @@ export function lerHistoricoJarvis<T>(): T[] {
 
 /**
  * Devolve true se havia preferências de uma versão anterior.
- * Primeira abertura desta versão: a voz salva antes passa para a Rafael e "Jarvis", se estava salvo, para "Fuseco".
+ * Primeira abertura desta versão: a voz salva antes passa para a padrão e "Jarvis", se estava salvo, para "Fuseco".
  * Só uma vez (marca em voz.json): a escolha feita depois disso fica.
  */
 export function migrarVoz(): boolean {
-  const c = lerConfigVoz() as ConfigVoz & { fuseco?: boolean; palavraAtivacao?: unknown };
-  if (c.fuseco) return false;
+  const c = lerConfigVoz() as ConfigVoz & { fuseco?: boolean; supertonic?: boolean; palavraAtivacao?: unknown };
+  // 1.2: a Rafael soou arrastada para o dono; quem estava nela passa uma vez para a voz nova. Voltar a ela é escolha nas preferências.
+  if (c.fuseco) {
+    if (c.supertonic || c.voz !== "canora-rafael") return false;
+    salvarConfigVoz({ voz: "super-3", supertonic: true } as Partial<ConfigVoz>);
+    return true;
+  }
   const havia = Object.keys(c).length > 0;
   const antiga = typeof c.palavraAtivacao === "string" && c.palavraAtivacao.trim().toLowerCase() === "jarvis";
-  salvarConfigVoz({ voz: "canora-rafael", fuseco: true, ...(antiga && { palavraAtivacao: "Fuseco" }) } as Partial<ConfigVoz>);
+  salvarConfigVoz({ voz: "super-3", fuseco: true, supertonic: true, ...(antiga && { palavraAtivacao: "Fuseco" }) } as Partial<ConfigVoz>);
   return havia;
 }
 
