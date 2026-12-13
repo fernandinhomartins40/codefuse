@@ -172,7 +172,7 @@ export function Contas({
 
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex items-start gap-3 border-b border-line px-5 py-3.5">
+      <div className="flex items-start gap-3 border-b border-line px-5 py-3.5 max-md:flex-col">
         <div className="flex flex-1 flex-col gap-0.5">
           <h1 className="m-0 text-[22px] leading-tight font-semibold tracking-[-0.02em]">Contas</h1>
           <p className="m-0 text-[13px] text-fg-2">Cada conta fica logada ao mesmo tempo. A troca de conta é sempre manual, no projeto.</p>

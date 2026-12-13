@@ -104,13 +104,15 @@ export function PainelAssistente({
   transcricao,
   baixarTranscricao,
   cheio = false,
+  comPrefs = false,
 }: {
   a: Assistente;
   transcricao: EstadoModeloVoz | null;
   baixarTranscricao: () => void;
   cheio?: boolean;
+  comPrefs?: boolean; // na Central: já abre nas preferências
 }) {
-  const [prefs, setPrefs] = useState(false);
+  const [prefs, setPrefs] = useState(comPrefs);
   const [chave, setChave] = useState("");
   const [chaveFusai, setChaveFusai] = useState("");
   const [erroPrefs, setErroPrefs] = useState<string | null>(null);
@@ -345,7 +347,7 @@ export function PainelAssistente({
         </div>
       )}
 
-      {cheio && a.falas.length === 0 && (
+      {cheio && !comPrefs && a.falas.length === 0 && (
         <p className="dica m-0 text-[13px]">Nenhum projeto aberto. Diga "{palavraDe(a)}" ou escreva para o Fuseco abaixo.</p>
       )}
       {a.falas.length > 0 && (

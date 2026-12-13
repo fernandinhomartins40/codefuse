@@ -304,20 +304,23 @@ export default function App() {
           pendencia={
             <>
               {(painelFuseco || ((assistente.aberto || !!assistente.erro) && pendencias(assistente, gravador.modelo).alguma)) && (
-                <div className="relative">
-                  <PainelAssistente a={assistente} transcricao={gravador.modelo} baixarTranscricao={gravador.baixar} cheio />
-                  <button
-                    type="button"
-                    className="redondo menor !absolute top-2 right-2"
-                    aria-label="Fechar preferências do Fuseco"
-                    onClick={() => {
-                      setPainelFuseco(false);
-                      assistente.setAberto(false);
-                      assistente.limparErro();
-                    }}
-                  >
-                    <X size={16} aria-hidden="true" />
-                  </button>
+                <div>
+                  <div className="cabeca-prefs">
+                    <h2>Preferências do Fuseco</h2>
+                    <button
+                      type="button"
+                      className="redondo menor"
+                      aria-label="Fechar preferências do Fuseco"
+                      onClick={() => {
+                        setPainelFuseco(false);
+                        assistente.setAberto(false);
+                        assistente.limparErro();
+                      }}
+                    >
+                      <X size={16} aria-hidden="true" />
+                    </button>
+                  </div>
+                  <PainelAssistente a={assistente} transcricao={gravador.modelo} baixarTranscricao={gravador.baixar} cheio comPrefs={painelFuseco} />
                 </div>
               )}
               <FaixaVoz voz={gravador} />

@@ -66,7 +66,7 @@ const VERBO: Record<string, string> = { Read: "Leu", Edit: "Editou", MultiEdit: 
 function passo(e: EntradaLinha): { texto: string; codigo?: string } {
   const [nome, ...resto] = e.texto.split(" ");
   const entrada = resto.join(" ").split("\n")[0];
-  const curto = e.arquivo?.split(/[\\/]/).pop() ?? (/[\\/]/.test(entrada) && !entrada.includes(" ") ? entrada.split(/[\\/]/).pop()! : entrada);
+  const curto = e.arquivo?.split(/[\\/]/).pop() ?? (/[\\/]/.test(entrada) && !/[ *]/.test(entrada) ? entrada.split(/[\\/]/).pop()! : entrada);
   const verbo = VERBO[nome] ?? (/gerar_(imagem|video)/.test(nome) ? "Gerou mídia" : `Usou ${nome}`);
   return { texto: verbo, codigo: ["TodoWrite", "apply_patch"].includes(nome) ? undefined : curto || undefined };
 }
