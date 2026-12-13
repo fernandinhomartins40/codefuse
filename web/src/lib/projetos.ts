@@ -85,3 +85,14 @@ export function tempoRelativo(ms: number, agora: number) {
 export const agenteOcupado = (a: { status: Status }) => a.status === "trabalhando" || a.status === "aguardando_permissao";
 /** Pelos agentes: o status do projeto pode ser "pausado" com outro agente trabalhando. */
 export const ocupado = (p: ProjetoResumo) => p.agentes.some(agenteOcupado);
+
+/** "e-mail · Plano" da conta, como o programa da IA diz; Antigravity sem e-mail vira "Conta Google". "" sem dado. */
+export function quemEhConta(c?: { provedor: Provedor; email?: string; plano?: string }): string {
+  if (!c) return "";
+  const plano = c.plano ? c.plano[0].toUpperCase() + c.plano.slice(1) : "";
+  const partes = [c.email ?? (c.provedor === "antigravity" ? "Conta Google" : ""), plano].filter(Boolean);
+  return partes.join(" · ");
+}
+
+/** "Empresa · nome@empresa.com · Max", ou só o nome sem dado. */
+export const contaCompleta = (c: { nome: string; provedor: Provedor; email?: string; plano?: string }) => [c.nome, quemEhConta(c)].filter(Boolean).join(" · ");

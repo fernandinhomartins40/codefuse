@@ -44,7 +44,7 @@ readline.createInterface({ input: process.stdin }).on("line", (l) => {
   const ok = (result) => out({ id: m.id, result });
   switch (m.method) {
     case "initialize": if (home.endsWith("mudo")) return; if (home.endsWith("morre")) process.exit(0); return ok({ userAgent: "falso", codexHome: home, platformFamily: "windows", platformOs: "windows" });
-    case "account/read": return ok(home.endsWith("semlogin") ? { account: null, requiresOpenaiAuth: true } : { account: { type: "chatgpt" }, requiresOpenaiAuth: true });
+    case "account/read": return ok(home.endsWith("semlogin") ? { account: null, requiresOpenaiAuth: true } : { account: { type: "chatgpt", email: "c@x.com", planType: "plus" }, requiresOpenaiAuth: true });
     case "account/rateLimits/read": return ok({ rateLimits: { limitId: "codex", primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1700000000 }, secondary: null } });
     case "thread/start": return ok({ thread: { id: threadId, path: null } });
     case "thread/resume": if (m.params.threadId !== "t-velha") return out({ id: m.id, error: { code: -32600, message: "no rollout found" } }); threadId = "t-velha"; return ok({ thread: { id: threadId, path: null } });
@@ -217,4 +217,14 @@ test("edição livre: dentro da pasta, fora das pastas de configuração e sem l
   fs.symlinkSync(fora, path.join(proj, "atalho"), "junction"); // junction: não precisa de administrador
   assert.equal(edicaoLivre(proj, path.join("atalho", "x.txt")), false);
   assert.equal(edicaoLivre(proj, path.join(proj, "atalho", "novo", "y.txt")), false);
+});
+
+test("identidade: e-mail e plano pelo account/read; sem login, null", async () => {
+  const conta = (nome: string) => {
+    const pasta = path.join(raiz, nome);
+    fs.mkdirSync(pasta, { recursive: true });
+    return { id: nome, pasta };
+  };
+  assert.deepEqual(await motorCodex.identidade!(conta("com-login")), { email: "c@x.com", plano: "plus" });
+  assert.equal(await motorCodex.identidade!(conta("semlogin")), null);
 });

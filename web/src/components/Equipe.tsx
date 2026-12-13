@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, FileCode, Plus, UserRound } from "lucide-react";
 import type { AgenteResumo, PerfilResumo, ProjetoResumo, Provedor, Status } from "../../../src/tipos";
-import { NOME_PROVEDOR, primeiroPedido, PROVEDORES } from "@/lib/projetos";
+import { contaCompleta, NOME_PROVEDOR, primeiroPedido, PROVEDORES } from "@/lib/projetos";
 import { COR_AUTOR } from "./Conversa";
 import { PedidoPermissao } from "./PedidoPermissao";
 
@@ -44,7 +44,9 @@ function Cartao({ agente: a, conta, escolhido, onEscolher }: { agente: AgenteRes
       )}
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-fg-3">
         <UserRound size={12} aria-hidden="true" className="shrink-0" />
-        <span className="truncate">{conta?.nome ?? a.perfil}</span>
+        <span className="truncate" title={conta ? contaCompleta(conta) : undefined}>
+          {conta ? contaCompleta(conta) : a.perfil}
+        </span>
         {uso !== undefined && (
           <span className="ml-auto flex shrink-0 items-center gap-1.5" title="Uso da conta">
             <span className={`meter${uso >= 80 ? " hot" : ""}`} aria-hidden="true">

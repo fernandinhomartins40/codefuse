@@ -124,7 +124,7 @@ export interface GetAccountRateLimitsResponse {
 
 /** resposta de account/read */
 export interface GetAccountResponse {
-  account: { type: string } | null;
+  account: { type: string; email?: string; planType?: string } | null; // email e planType só na conta ChatGPT
   requiresOpenaiAuth: boolean;
 }
 

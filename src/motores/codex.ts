@@ -280,7 +280,55 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
   return final;
 }
 
+/** account/read num app-server só para isso: o Codex diz o e-mail e o plano da conta ChatGPT. */
+function identidade(conta: ContaMotor): Promise<{ email?: string; plano?: string } | null> {
+  const exe = executavelCodex();
+  const opcoes = { cwd: conta.pasta, env: ambienteCodex(conta), windowsHide: true };
+  const args = ["app-server", ...ARGS_CONTA];
+  const proc = /\.m?js$/.test(exe) ? spawn(process.execPath, [exe, ...args], opcoes) : spawn(exe, args, opcoes);
+  const escrever = (m: object) => proc.stdin.writable && proc.stdin.write(`${JSON.stringify(m)}\n`);
+  proc.stdin.on("error", () => {});
+  proc.stderr.on("data", () => {});
+  return new Promise<{ email?: string; plano?: string } | null>((ok, falha) => {
+    const timer = setTimeout(() => falha(new Error("Codex sem resposta.")), 30_000);
+    proc.on("error", falha);
+    proc.on("close", () => falha(new Error("Codex saiu.")));
+    createInterface({ input: proc.stdout }).on("line", (l) => {
+      let m: { id?: number; result?: unknown; error?: unknown };
+      try {
+        m = JSON.parse(l);
+      } catch {
+        return;
+      }
+      if (m.id === 1) {
+        escrever({ method: "initialized" });
+        escrever({ id: 2, method: "account/read", params: { refreshToken: false } });
+      } else if (m.id === 2) {
+        clearTimeout(timer);
+        if (m.error) return falha(new Error("account/read falhou."));
+        const a = (m.result as P.GetAccountResponse).account;
+        ok(a ? { email: a.email || undefined, plano: a.planType || undefined } : null);
+      }
+    });
+    escrever({ id: 1, method: "initialize", params: { clientInfo: { name: "codefuse", title: "codefuse", version: "1.0.0" }, capabilities: null } });
+  }).finally(
+    // O app-server sai ao fechar o stdin; espera ele sair (até 2 s) e só então mata a árvore.
+    () =>
+      new Promise<void>((fim) => {
+        proc.stdin.end();
+        if (proc.exitCode !== null || proc.signalCode !== null) return fim();
+        const t = setTimeout(() => {
+          if (process.platform === "win32" && proc.pid) spawn("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => {});
+          else proc.kill();
+          fim();
+        }, 2000);
+        proc.once("close", () => (clearTimeout(t), fim()));
+      }),
+  );
+}
+
 export const motorCodex: Motor = {
+  identidade,
   provedor: "codex",
   executarTurno: (op) => turno(op).catch((e) => ({ ok: false, erro: `Codex: ${curto(String(e?.message ?? e))}` })),
   arquivoLogin: (conta) => path.join(conta.pasta, "auth.json"),

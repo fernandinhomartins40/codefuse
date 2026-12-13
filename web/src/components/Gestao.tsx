@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { ListaPastas, NovoPerfil, NovoProjeto, PerfilResumo, ProjetoResumo, Provedor } from "../../../src/tipos";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/socket";
-import { CONTA_PADRAO, ENTRAR_COM, GRUPO_CONTA, NOME_PROVEDOR, ocupado, PASTA_PADRAO, PROVEDORES } from "@/lib/projetos";
+import { CONTA_PADRAO, ENTRAR_COM, GRUPO_CONTA, NOME_PROVEDOR, ocupado, PASTA_PADRAO, PROVEDORES, quemEhConta } from "@/lib/projetos";
 
 declare global {
   interface Window {
@@ -207,6 +207,7 @@ export function Contas({
                       ) : (
                         <span className="text-sm font-semibold">{p.nome}</span>
                       )}
+                      {quemEhConta(p) && <span className="truncate text-xs text-fg">{quemEhConta(p)}</span>}
                       <span className="text-xs text-fg-2">
                         {p.logado ? "Logada" : p.logado === null ? "Login desconhecido" : "Sem login"}
                         {" · "}

@@ -1,4 +1,5 @@
 // Motor do Claude: Claude Agent SDK. Extraído da Sessao (antes só Claude); o comportamento é o mesmo.
+import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -107,6 +108,21 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
       return { exe, args: ["auth", "login", "--claudeai"], env: ambienteDoPerfil(conta) };
     },
     copiarConversa: (sessaoId, de, para) => copiarHistoricoDaSessao(sessaoId, de, para),
+    // `claude auth status --json` no ambiente da conta, como no login: o próprio Claude diz o e-mail e o plano.
+    identidade: (conta) =>
+      new Promise((ok, falha) => {
+        const exe = acharClaude();
+        if (!exe) return ok(null);
+        execFile(exe, ["auth", "status", "--json"], { env: ambienteDoPerfil(conta), timeout: 30_000, windowsHide: true }, (erro, saida) => {
+          if (erro && !saida) return falha(erro);
+          try {
+            const j = JSON.parse(String(saida));
+            ok(j.loggedIn === false ? null : { email: j.email || undefined, plano: j.subscriptionType || j.planTier || undefined });
+          } catch (e) {
+            falha(e as Error);
+          }
+        });
+      }),
     pastaPadrao: (id) => join(process.env.USERPROFILE || homedir(), `.claude-${id}`),
   };
 }

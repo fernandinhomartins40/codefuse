@@ -114,6 +114,8 @@ export interface PerfilResumo {
   pasta: string;
   logado: boolean | null; // null: o provedor não tem arquivo de login para conferir
   usoPercentual?: number; // 0-100; só exibição, nunca usado para escolher conta
+  email?: string; // quem está logado, dito pelo programa da IA; só na tela, nunca em log
+  plano?: string; // "pro", "max", "plus"...
 }
 
 export interface EstadoCompleto {

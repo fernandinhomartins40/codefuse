@@ -82,6 +82,8 @@ export interface Motor {
   comandoLogin(conta: ContaMotor): ComandoLogin;
   /** Copia a conversa para outra conta do MESMO provedor na troca manual. false = não achou (começa conversa nova). */
   copiarConversa?(sessaoId: string, de: ContaMotor, para: ContaMotor): boolean;
+  /** Quem está logado na conta (e-mail e plano), pelo próprio programa da IA; nunca lendo o arquivo de credencial. */
+  identidade?(conta: ContaMotor): Promise<{ email?: string; plano?: string } | null>;
   /** Pasta padrão de uma conta nova, ex.: %USERPROFILE%\.claude-<id>, %USERPROFILE%\.codex-<id>. */
   pastaPadrao(idConta: string): string;
 }

@@ -3,7 +3,7 @@ import type { AgenteResumo, PerfilResumo, ProjetoResumo } from "../../../src/tip
 import { Button } from "@/components/ui/button";
 import { Hourglass } from "lucide-react";
 import { post } from "@/lib/socket";
-import { hora, NOME_PROVEDOR, rotaAgente } from "@/lib/projetos";
+import { contaCompleta, hora, NOME_PROVEDOR, rotaAgente } from "@/lib/projetos";
 import type { Plano } from "@/lib/plano";
 
 const MENSAGEM_RETOMADA = "Continue de onde parou.";
@@ -93,8 +93,8 @@ export function AvisoLimite({
         <ul className="m-0 flex list-none flex-col gap-1 p-0">
           {contas.map((x) => (
             <li key={x.id} className="flex items-center justify-between gap-3 border-b border-line py-1 last:border-0">
-              <span className="min-w-0 truncate text-fg">
-                {x.nome}
+              <span className="min-w-0 truncate text-fg" title={contaCompleta(x)}>
+                {contaCompleta(x)}
                 {x.id === a.perfil ? <span className="dica"> · atual</span> : x.logado === false ? <span className="dica"> · sem login</span> : null}
               </span>
               <span className="shrink-0 font-mono text-xs text-fg-2" aria-label={`Uso da conta ${x.nome}`}>

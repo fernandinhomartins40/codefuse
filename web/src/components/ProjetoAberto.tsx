@@ -9,7 +9,7 @@ import { usePlano } from "@/lib/plano";
 import { EquipeAgora } from "./Equipe";
 import { AvisoLimite } from "./AvisoLimite";
 import { api, mostrarErro, post, useLinha } from "@/lib/socket";
-import { agenteOcupado, CHAVE_API, naMesmaPasta, NOME_PROVEDOR, ocupado, PROVEDORES, rotaAgente } from "@/lib/projetos";
+import { agenteOcupado, CHAVE_API, contaCompleta, naMesmaPasta, NOME_PROVEDOR, ocupado, PROVEDORES, rotaAgente } from "@/lib/projetos";
 
 const CONFIRMA = "basis-full rounded-lg border border-line px-3 py-2.5 text-[13px] text-fg-2";
 
@@ -206,7 +206,7 @@ export function ProjetoAberto({
               )}
               {contas.map((x) => (
                 <option key={x.id} value={x.id} className="bg-panel">
-                  {x.nome}
+                  {contaCompleta(x)}
                   {sufixoLogin(x)}
                 </option>
               ))}

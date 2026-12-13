@@ -28,6 +28,7 @@ import { registrarPonte } from "./ponte.js";
 import { registrarMcp } from "./mcp.js";
 import { gerarMidia } from "./midia.js";
 import { criarCoordenador, pensarDoCofre } from "./coordenador.js";
+import { criarIdentidades } from "./identidade.js";
 import type { EntradaLinha, EstadoCompleto, EventoWs, MotivoAtencao, PerfilResumo } from "./tipos.js";
 
 const PORTA = Number(process.env.PORTA ?? 4777);
@@ -54,6 +55,12 @@ function persistir(s: Sessao): void {
 }
 
 const logado = (p: Perfil) => contaLogada(p.provedor, p);
+// E-mail e plano de cada conta, em memória: ao abrir, ao terminar um login e a cada 5 min.
+const identidades = criarIdentidades({
+  buscar: async (p) => motorDe(p.provedor)?.identidade?.(p),
+  logado,
+  aoMudar: () => transmitir({ tipo: "perfis", perfis: resumoPerfis() }),
+});
 
 function abrirSessao(projeto: Projeto): ProjetoSessoes {
   const sessao = new ProjetoSessoes(projeto, {
@@ -122,6 +129,7 @@ function resumoPerfis(): PerfilResumo[] {
     pasta: p.pasta,
     logado: logado(p),
     usoPercentual: usoPorPerfil.get(p.id),
+    ...identidades.de(p),
   }));
 }
 
@@ -149,7 +157,11 @@ const gestao = criarGestao({
   motor: motorDe,
   logado,
   resumoPerfis,
-  transmitir: (e) => transmitir(e),
+  transmitir: (e) => {
+    transmitir(e);
+    const p = e.tipo === "login" && e.fim ? perfis.find((x) => x.id === e.perfil) : undefined;
+    if (p) void identidades.atualizar(p);
+  },
   reavaliar,
   persistir,
 });
@@ -245,6 +257,8 @@ servidorHttp.listen(PORTA, "127.0.0.1", () => {
     const l = logado(p);
     console.log(`  perfil ${p.nome} (${p.provedor}): ${l === null ? "login desconhecido" : l ? "logado" : "sem login"} (${p.pasta})`);
   }
+  void identidades.atualizarTodos(perfis);
+  setInterval(() => void identidades.atualizarTodos(perfis), 5 * 60_000).unref();
 });
 
 /** "Sair" do app do Windows (RF-20): interrompe os turnos em andamento e fecha o servidor. */
