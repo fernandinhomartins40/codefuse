@@ -83,7 +83,7 @@ export function Conversa({ linha, logCompleto, varios }: { linha: EntradaLinha[]
                 <span className="font-mono text-[11px] text-fg-3">{hora(e.quando)}</span>
               </span>
             )}
-            <div className={`msg ${e.tipo}${recolhido ? " line-clamp-3" : ""}`} title={recolhido ? e.texto : undefined}>
+            <div className={`msg ${e.autor === "coordenador" ? "" : e.tipo}${recolhido ? " line-clamp-3" : ""}`} title={recolhido ? e.texto : undefined}>
               {e.texto}
             </div>
           </div>
