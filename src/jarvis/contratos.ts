@@ -10,14 +10,20 @@ export interface Audio {
   taxa: number; // Hz
 }
 
-// ---------- Fala (TTS local, Piper pt-BR via sherpa-onnx) ----------
+// ---------- Fala (TTS local via sherpa-onnx: Canora pt-BR, arquitetura Kokoro, e Piper pt-BR) ----------
 
 export type VozPiper = "faber-medium" | "cadu-medium" | "jeff-medium" | "miro-high" | "dii-high" | "edresson-low";
 export const VOZES_PIPER: VozPiper[] = ["faber-medium", "cadu-medium", "jeff-medium", "miro-high", "dii-high", "edresson-low"];
+/** Canora Portuguese (Apache 2.0): um modelo, duas vozes. Melhor que as Piper; mais pesada (~330 MB). */
+export type VozCanora = "canora-rafael" | "canora-beatriz";
+export const VOZES_CANORA: VozCanora[] = ["canora-rafael", "canora-beatriz"];
+export type Voz = VozCanora | VozPiper;
+export const VOZES: Voz[] = [...VOZES_CANORA, ...VOZES_PIPER];
+export const VOZ_PADRAO: Voz = "canora-rafael";
 
 export interface OpcoesFala {
   pastaModelos?: string; // padrão: PAINEL_MODELOS ou data/modelos
-  voz?: VozPiper; // padrão: "miro-high" (a única transcrita de volta sem erro)
+  voz?: Voz; // padrão: VOZ_PADRAO
 }
 
 export interface Fala {
@@ -26,8 +32,8 @@ export interface Fala {
   carregar(): Promise<void>;
   /** Sintetiza uma frase. velocidade 1 = normal (0.5 a 2). Não bloqueia o event loop. */
   sintetizar(texto: string, velocidade?: number): Promise<Audio>;
-  trocarVoz(voz: VozPiper): Promise<void>; // baixa se preciso e passa a usar
-  vozAtual(): VozPiper;
+  trocarVoz(voz: Voz): Promise<void>; // baixa se preciso e passa a usar
+  vozAtual(): Voz;
   descarregar(): Promise<void>;
 }
 

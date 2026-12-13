@@ -1,7 +1,9 @@
-// Motor de fala local (TTS): vozes Piper pt-BR int8 via sherpa-onnx-node. Mesmo padrão de transcricao.ts.
+// Motor de fala local (TTS) via sherpa-onnx-node: Canora pt-BR (arquitetura Kokoro) e vozes Piper pt-BR int8.
+// Mesmo padrão de transcricao.ts. O texto passa pelo normalizador pt-BR (normalizar.ts) antes do fonemizador.
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
@@ -9,16 +11,79 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
-import type { Audio, Fala, OpcoesFala, VozPiper } from "../jarvis/contratos.js";
+import { VOZ_PADRAO, VOZES_CANORA, type Audio, type Fala, type OpcoesFala, type Voz, type VozCanora, type VozPiper } from "../jarvis/contratos.js";
 import type { EstadoModeloVoz } from "../tipos.js";
+import { normalizarFala } from "./normalizar.js";
 import { pastaModelosPadrao } from "./transcricao.js";
 
-export const nomeModeloVoz = (voz: VozPiper) => `vits-piper-pt_BR-${voz}-int8`;
+export const ehCanora = (v: Voz): v is VozCanora => (VOZES_CANORA as Voz[]).includes(v);
+
+// Canora Portuguese (https://huggingface.co/empiriolabsai/canora-portuguese, Apache 2.0), fixada numa revisão.
+// O ONNX fp32 roda no Kokoro do sherpa com os metadados que ele exige (anexados aqui) e o espeak-ng pt-br.
+// O int8 é mais lento neste tipo de CPU e soa pior (UTMOS 3,4 contra 4,2 do fp32, medido pelo autor).
+export const PASTA_CANORA = "canora-portuguese-v1";
+const REVISAO_CANORA = "31b9c7c904c196c84c530df7d3211e64dc8cd4b4";
+const URL_CANORA = `https://huggingface.co/empiriolabsai/canora-portuguese/resolve/${REVISAO_CANORA}`;
+const SHA256_CANORA = "b0c55f6b4125b551159bc13b6d27a31750f670392dacf0c7e829b1a7b304d1c7"; // onnx/model.onnx
+const URL_ESPEAK = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/espeak-ng-data.tar.bz2";
+const TOTAL_CANORA = 325_500_111 + 2 * 522_240 + 7_252_012; // modelo + duas vozes + espeak-ng-data, para o progresso
+const SID_CANORA: Record<VozCanora, number> = { "canora-beatriz": 0, "canora-rafael": 1 };
+const METADADOS_CANORA = {
+  model_type: "kokoro",
+  sample_rate: "24000",
+  n_speakers: "2",
+  has_espeak: "1",
+  version: "2",
+  voice: "pt-br",
+  style_dim: "510,1,256",
+  speaker_names: "beatriz,rafael",
+};
+
+export const nomeModeloVoz = (voz: Voz) => (ehCanora(voz) ? PASTA_CANORA : `vits-piper-pt_BR-${voz}-int8`);
 export const urlModeloVoz = (voz: VozPiper) =>
   `https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${nomeModeloVoz(voz)}.tar.bz2`;
-const arquivosVoz = (voz: VozPiper) => [`pt_BR-${voz}.onnx`, "tokens.txt", join("espeak-ng-data", "phontab")];
+const arquivosVoz = (voz: Voz) =>
+  ehCanora(voz)
+    ? ["model.onnx", "voices.bin", "tokens.txt", join("espeak-ng-data", "phontab"), ".pronto"]
+    : [`pt_BR-${voz}.onnx`, "tokens.txt", join("espeak-ng-data", "phontab")];
 // No Git Bash o `tar` do PATH é o do MSYS, que não entende caminhos C:\.
 const TAR = "C:\\Windows\\System32\\tar.exe";
+
+/** Protobuf mínimo: anexar o campo 14 (metadata_props) ao fim do ModelProto do ONNX acrescenta metadados. */
+export function metadadosOnnx(meta: Record<string, string>): Buffer {
+  const varint = (n: number) => {
+    const b: number[] = [];
+    for (; n > 127; n >>>= 7) b.push((n & 127) | 128);
+    b.push(n);
+    return Buffer.from(b);
+  };
+  const campo = (num: number, dados: Buffer) => Buffer.concat([varint((num << 3) | 2), varint(dados.length), dados]);
+  return Buffer.concat(Object.entries(meta).map(([k, v]) => campo(14, Buffer.concat([campo(1, Buffer.from(k)), campo(2, Buffer.from(v))]))));
+}
+
+/** Baixa `url` para `destino`, avisando cada pedaço recebido; devolve o sha256. */
+async function baixarArquivo(url: string, destino: string, aoReceber: (bytes: number, total: number) => void): Promise<string> {
+  const nome = url.split("/").pop();
+  const resp = await fetch(url);
+  if (!resp.ok || !resp.body) throw new Error(`Falha ao baixar ${nome}: HTTP ${resp.status}.`);
+  const total = Number(resp.headers.get("content-length")) || 0;
+  const hash = createHash("sha256");
+  let recebido = 0;
+  await pipeline(
+    Readable.fromWeb(resp.body as import("node:stream/web").ReadableStream),
+    async function* (origem: AsyncIterable<Buffer>) {
+      for await (const pedaco of origem) {
+        recebido += pedaco.length;
+        hash.update(pedaco);
+        aoReceber(pedaco.length, total);
+        yield pedaco;
+      }
+    },
+    createWriteStream(destino),
+  );
+  if (total && recebido !== total) throw new Error(`Download de ${nome} incompleto (${recebido} de ${total} bytes).`);
+  return hash.digest("hex");
+}
 
 const CODIGO_WORKER = `
 const { parentPort, workerData } = require("node:worker_threads");
@@ -26,13 +91,14 @@ const sherpa = require(workerData.sherpa);
 let tts;
 try {
   tts = new sherpa.OfflineTts(workerData.config);
+  tts.generate({ text: "Oi.", sid: 0, speed: 1 }); // aquece: a primeira síntese custa o dobro
   parentPort.postMessage({ tipo: "pronto", taxa: tts.sampleRate });
 } catch (e) {
   parentPort.postMessage({ tipo: "falha", mensagem: String((e && e.message) || e) });
 }
-parentPort.on("message", ({ id, texto, velocidade }) => {
+parentPort.on("message", ({ id, texto, velocidade, sid }) => {
   try {
-    const a = tts.generate({ text: texto, sid: 0, speed: velocidade, enableExternalBuffer: false });
+    const a = tts.generate({ text: texto, sid, speed: velocidade, enableExternalBuffer: false });
     parentPort.postMessage({ id, amostras: a.samples, taxa: a.sampleRate }, [a.samples.buffer]);
   } catch (e) {
     parentPort.postMessage({ id, erro: String((e && e.message) || e) });
@@ -45,52 +111,85 @@ type Carregado = { w: Worker; taxa: number };
 
 export function criarFala(opcoes: OpcoesFala = {}): Fala {
   const pastaModelos = opcoes.pastaModelos ?? pastaModelosPadrao();
-  let voz: VozPiper = opcoes.voz ?? "miro-high";
-  // Estado de download por voz: trocarVoz pode baixar uma enquanto outra ainda baixa.
-  const downloads = new Map<VozPiper, Promise<void>>();
-  const progresso = new Map<VozPiper, number>();
-  const erros = new Map<VozPiper, string>();
+  let voz: Voz = opcoes.voz ?? VOZ_PADRAO;
+  // Estado de download por modelo (as duas vozes Canora dividem um): pode baixar um enquanto outro ainda baixa.
+  const downloads = new Map<string, Promise<void>>();
+  const progresso = new Map<string, number>();
+  const erros = new Map<string, string>();
   let worker: Promise<Carregado> | null = null;
+  let dirCarregado = ""; // modelo no worker; trocar entre vozes do mesmo modelo não recarrega
   let seq = 0;
   const pendentes = new Map<number, { resolve: (a: Audio) => void; reject: (e: Error) => void }>();
+  // Frases curtas repetidas ("Pois não?", "Até mais.") saem do cache, sem esperar a síntese.
+  const cache = new Map<string, Audio>();
 
-  const dirVoz = (v: VozPiper) => join(pastaModelos, nomeModeloVoz(v));
-  const faltando = (v: VozPiper) => arquivosVoz(v).filter((a) => !existsSync(join(dirVoz(v), a)));
+  const dirVoz = (v: Voz) => join(pastaModelos, nomeModeloVoz(v));
+  const faltando = (v: Voz) => arquivosVoz(v).filter((a) => !existsSync(join(dirVoz(v), a)));
 
   function estado(): EstadoModeloVoz {
-    const p = progresso.get(voz) ?? 0;
-    if (downloads.has(voz)) return { estado: "baixando", progresso: p };
-    const erro = erros.get(voz);
+    const m = nomeModeloVoz(voz);
+    const p = progresso.get(m) ?? 0;
+    if (downloads.has(m)) return { estado: "baixando", progresso: p };
+    const erro = erros.get(m);
     if (erro) return { estado: "erro", progresso: p, erro };
     return faltando(voz).length ? { estado: "ausente", progresso: 0 } : { estado: "pronto", progresso: 100 };
   }
 
-  async function executarDownload(v: VozPiper, onProgresso?: (p: number) => void) {
+  /** totalFixo: soma de vários arquivos; sem ele, vale o tamanho do próprio download. */
+  function contador(nome: string, onProgresso?: (p: number) => void, totalFixo?: number) {
+    let recebido = 0;
+    return (bytes: number, totalArquivo: number) => {
+      recebido += bytes;
+      const total = totalFixo ?? totalArquivo;
+      const p = total ? Math.min(99, Math.floor((recebido / total) * 100)) : 0;
+      if (p !== progresso.get(nome)) {
+        progresso.set(nome, p);
+        onProgresso?.(p);
+      }
+    };
+  }
+
+  async function baixarCanora(onProgresso?: (p: number) => void) {
+    const dir = join(pastaModelos, PASTA_CANORA);
+    // Monta tudo numa pasta temporária e só depois move: nunca fica modelo pela metade em `dir`.
+    const temp = join(pastaModelos, `.baixando-${PASTA_CANORA}`);
+    await rm(temp, { recursive: true, force: true });
+    await mkdir(join(temp, "voices"), { recursive: true });
+    const contar = contador(PASTA_CANORA, onProgresso, TOTAL_CANORA);
+    try {
+      for (const v of ["beatriz", "rafael"]) await baixarArquivo(`${URL_CANORA}/voices/${v}.bin`, join(temp, "voices", `${v}.bin`), contar);
+      await baixarArquivo(`${URL_CANORA}/config.json`, join(temp, "config.json"), () => {});
+      const espeak = join(temp, "espeak-ng-data.tar.bz2");
+      await baixarArquivo(URL_ESPEAK, espeak, contar);
+      await promisify(execFile)(TAR, ["-xjf", espeak, "-C", temp]);
+      await rm(espeak, { force: true });
+      const modelo = join(temp, "model.onnx");
+      if ((await baixarArquivo(`${URL_CANORA}/onnx/model.onnx`, modelo, contar)) !== SHA256_CANORA) {
+        throw new Error("Arquivo da voz Canora corrompido (sha256 não confere). Baixe de novo.");
+      }
+      await appendFile(modelo, metadadosOnnx(METADADOS_CANORA));
+      // voices.bin: as vozes na ordem dos ids; tokens.txt: o vocabulário do config.json, "símbolo id" por linha.
+      const vozes = await Promise.all(["beatriz", "rafael"].map((v) => readFile(join(temp, "voices", `${v}.bin`))));
+      await writeFile(join(temp, "voices.bin"), Buffer.concat(vozes));
+      const { vocab } = JSON.parse(await readFile(join(temp, "config.json"), "utf8")) as { vocab: Record<string, number> };
+      await writeFile(join(temp, "tokens.txt"), Object.entries(vocab).map(([s, i]) => `${s} ${i}`).join("\n") + "\n");
+      await writeFile(join(temp, ".pronto"), REVISAO_CANORA);
+      await rm(dir, { recursive: true, force: true });
+      await rename(temp, dir);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+    progresso.set(PASTA_CANORA, 100);
+    onProgresso?.(100);
+  }
+
+  async function baixarPiper(v: VozPiper, onProgresso?: (p: number) => void) {
     const nome = nomeModeloVoz(v);
     const dir = dirVoz(v);
     await mkdir(pastaModelos, { recursive: true });
     const arquivo = join(pastaModelos, `${nome}.tar.bz2`);
     const parcial = `${arquivo}.part`;
-    const resp = await fetch(urlModeloVoz(v));
-    if (!resp.ok || !resp.body) throw new Error(`Falha ao baixar a voz ${v}: HTTP ${resp.status}.`);
-    const total = Number(resp.headers.get("content-length")) || 0;
-    let recebido = 0;
-    await pipeline(
-      Readable.fromWeb(resp.body as import("node:stream/web").ReadableStream),
-      async function* (origem: AsyncIterable<Buffer>) {
-        for await (const pedaco of origem) {
-          recebido += pedaco.length;
-          const p = total ? Math.min(99, Math.floor((recebido / total) * 100)) : 0;
-          if (p !== progresso.get(v)) {
-            progresso.set(v, p);
-            onProgresso?.(p);
-          }
-          yield pedaco;
-        }
-      },
-      createWriteStream(parcial),
-    );
-    if (total && recebido !== total) throw new Error(`Download da voz ${v} incompleto (${recebido} de ${total} bytes).`);
+    await baixarArquivo(urlModeloVoz(v), parcial, contador(nome, onProgresso));
     await rename(parcial, arquivo);
 
     // Extrai numa pasta temporária própria da voz e só depois move: nunca fica voz pela metade em `dir`.
@@ -110,22 +209,23 @@ export function criarFala(opcoes: OpcoesFala = {}): Fala {
     await rm(arquivo, { force: true });
     const falta = faltando(v);
     if (falta.length) throw new Error(`Voz ${v} incompleta após extrair; faltam: ${falta.join(", ")}.`);
-    progresso.set(v, 100);
+    progresso.set(nome, 100);
     onProgresso?.(100);
   }
 
-  function baixarVoz(v: VozPiper, onProgresso?: (p: number) => void): Promise<void> {
-    let d = downloads.get(v);
+  function baixarVoz(v: Voz, onProgresso?: (p: number) => void): Promise<void> {
+    const m = nomeModeloVoz(v);
+    let d = downloads.get(m);
     if (!d) {
-      progresso.set(v, 0);
-      erros.delete(v);
-      d = executarDownload(v, onProgresso)
+      progresso.set(m, 0);
+      erros.delete(m);
+      d = (ehCanora(v) ? baixarCanora(onProgresso) : baixarPiper(v, onProgresso))
         .catch((e: Error) => {
-          erros.set(v, e.message);
+          erros.set(m, e.message);
           throw e;
         })
-        .finally(() => downloads.delete(v));
-      downloads.set(v, d);
+        .finally(() => downloads.delete(m));
+      downloads.set(m, d);
     } else if (onProgresso) {
       // shortcut: quem chega depois só recebe o 100 final, não os passos; vira lista de ouvintes se a UI precisar.
       d.then(() => onProgresso(100), () => {});
@@ -150,10 +250,15 @@ export function criarFala(opcoes: OpcoesFala = {}): Fala {
     if (falta.length) {
       return Promise.reject(new Error(`Voz ${v} ausente em ${dir} (faltam: ${falta.join(", ")}). Baixe a voz antes de sintetizar.`));
     }
+    const espeak = join(dir, "espeak-ng-data");
+    const nucleos = availableParallelism();
     const config = {
       model: {
-        vits: { model: join(dir, `pt_BR-${v}.onnx`), tokens: join(dir, "tokens.txt"), dataDir: join(dir, "espeak-ng-data") },
-        numThreads: Math.min(4, Math.max(2, Math.floor(availableParallelism() / 4))),
+        ...(ehCanora(v)
+          ? { kokoro: { model: join(dir, "model.onnx"), voices: join(dir, "voices.bin"), tokens: join(dir, "tokens.txt"), dataDir: espeak, lang: "pt-br" } }
+          : { vits: { model: join(dir, `pt_BR-${v}.onnx`), tokens: join(dir, "tokens.txt"), dataDir: espeak } }),
+        // A Canora pesa ~4x a Piper: com todos os núcleos a frase curta fica perto de 1 s num i3 de notebook.
+        numThreads: ehCanora(v) ? Math.min(8, Math.max(2, nucleos)) : Math.min(4, Math.max(2, Math.floor(nucleos / 4))),
         provider: "cpu",
         debug: 0,
       },
@@ -161,11 +266,12 @@ export function criarFala(opcoes: OpcoesFala = {}): Fala {
     };
     const req = createRequire(import.meta.url);
     const sherpa = req.resolve("sherpa-onnx-node");
-    // O sherpa-onnx 2.x tirou o espeak-ng: Piper sem fonemizador externo não tokeniza e o generate derruba o processo.
+    // O sherpa-onnx 2.x tirou o espeak-ng: Piper e Kokoro sem fonemizador externo não tokenizam e o generate derruba o processo.
     const versao = (req("sherpa-onnx-node/package.json") as { version: string }).version;
     if (Number(versao.split(".")[0]) >= 2) {
-      return Promise.reject(new Error(`A fala Piper precisa do sherpa-onnx-node 1.x (com espeak-ng); instalado: ${versao}.`));
+      return Promise.reject(new Error(`A fala precisa do sherpa-onnx-node 1.x (com espeak-ng); instalado: ${versao}.`));
     }
+    dirCarregado = dir;
     const atual: Promise<Carregado> = new Promise((resolve, reject) => {
       const w = new Worker(CODIGO_WORKER, { eval: true, workerData: { sherpa, config } });
       w.once("message", (m: { tipo: string; taxa?: number; mensagem?: string }) => {
@@ -179,7 +285,7 @@ export function criarFala(opcoes: OpcoesFala = {}): Fala {
           resolve({ w, taxa: m.taxa! });
         } else {
           const msg = `Não foi possível carregar a voz ${v} (arquivo corrompido?). Apague ${dir} e baixe de novo. Detalhe: ${m.mensagem}`;
-          erros.set(v, msg);
+          erros.set(nomeModeloVoz(v), msg);
           reject(new Error(msg));
           void w.terminate();
         }
@@ -205,11 +311,20 @@ export function criarFala(opcoes: OpcoesFala = {}): Fala {
     if (!texto.trim()) return { amostras: new Float32Array(0), taxa };
     // speed do sherpa divide o length_scale: length_scale = 1 / velocidade.
     const v = Math.min(2, Math.max(0.5, Number.isFinite(velocidade) ? velocidade : 1));
+    const chave = `${voz}|${v}|${texto}`;
+    const guardado = cache.get(chave);
+    if (guardado) return guardado;
     const id = ++seq;
-    return new Promise<Audio>((resolve, reject) => {
+    const sid = ehCanora(voz) ? SID_CANORA[voz] : 0;
+    const audio = await new Promise<Audio>((resolve, reject) => {
       pendentes.set(id, { resolve, reject });
-      w.postMessage({ id, texto, velocidade: v });
+      w.postMessage({ id, texto: normalizarFala(texto), velocidade: v, sid });
     });
+    if (texto.length <= 40) {
+      if (cache.size >= 30) cache.delete(cache.keys().next().value!);
+      cache.set(chave, audio);
+    }
+    return audio;
   }
 
   async function descarregar(): Promise<void> {
@@ -219,9 +334,12 @@ export function criarFala(opcoes: OpcoesFala = {}): Fala {
     await c?.w.terminate();
   }
 
-  async function trocarVoz(nova: VozPiper): Promise<void> {
+  async function trocarVoz(nova: Voz): Promise<void> {
     if (faltando(nova).length) await baixarVoz(nova);
-    if (nova === voz && worker) return;
+    if (worker && dirVoz(nova) === dirCarregado) {
+      voz = nova; // outra voz do mesmo modelo: só muda o id do locutor
+      return;
+    }
     await descarregar();
     voz = nova;
     await iniciar();

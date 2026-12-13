@@ -1,5 +1,8 @@
 // Detector de fala (VAD) do assistente de voz: Silero VAD via sherpa-onnx-node, no processo principal
 // (cada alimentar() de 20 ms custa bem menos de 1 ms; ver src/voz/verificar-vad.ts).
+// Antes do VAD o áudio passa pelo realce de fala GTCRN (MIT) em modo contínuo, que tira ruído de fundo (ventilador,
+// teclado, rua). Ele custa ~12% de um núcleo enquanto roda, então só roda quando há som: abaixo de ~-48 dBFS o
+// pedaço vai direto para o VAD.
 import { createWriteStream, existsSync } from "node:fs";
 import { mkdir, rename, rm, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -12,6 +15,9 @@ import { pastaModelosPadrao } from "./transcricao.js";
 
 export const ARQUIVO_VAD = "silero_vad.onnx";
 export const URL_VAD = `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${ARQUIVO_VAD}`;
+export const ARQUIVO_REALCE = "gtcrn_simple.onnx";
+const URL_REALCE = `https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/${ARQUIVO_REALCE}`;
+const PORTA_REALCE = 0.004; // RMS do pedaço abaixo do qual o realce não roda (silêncio)
 const TAXA = 16000;
 
 export interface OpcoesVad {
@@ -22,7 +28,22 @@ export interface OpcoesVad {
   trechoMinimoMs?: number; // trechos menores são descartados (tosse, clique); padrão 250
   margemAntesMs?: number; // áudio incluído antes do início detectado; padrão 300
   trechoMaximoS?: number; // trechos mais longos são cortados e entregues; padrão 30
+  realce?: boolean; // realce de fala GTCRN antes do VAD; padrão true (sem o modelo, segue sem realce)
+  /** Filtro do trecho pronto (ex.: verificação de locutor). false = descartado antes de fimFala. */
+  aceitarTrecho?: (audio: Float32Array) => boolean;
 }
+
+interface SherpaRealce {
+  run(o: { samples: Float32Array; sampleRate: number; enableExternalBuffer?: boolean }): { samples: Float32Array };
+  reset(): void;
+}
+
+/** Energia (RMS) do pedaço. */
+export const energia = (a: Float32Array) => {
+  let e = 0;
+  for (let i = 0; i < a.length; i++) e += a[i] * a[i];
+  return a.length ? Math.sqrt(e / a.length) : 0;
+};
 
 interface SherpaVad {
   acceptWaveform(s: Float32Array): void;
@@ -43,11 +64,14 @@ interface SherpaBuffer {
 interface Sherpa {
   Vad: new (config: object, segundosBuffer: number) => SherpaVad;
   CircularBuffer: new (capacidade: number) => SherpaBuffer;
+  OnlineSpeechDenoiser: new (config: object) => SherpaRealce;
 }
 
 export function criarVad(opcoes: OpcoesVad = {}): Vad & { detectoresCriados(): number } {
   const pasta = opcoes.pastaModelos ?? pastaModelosPadrao();
   const modelo = join(pasta, ARQUIVO_VAD);
+  const modeloRealce = join(pasta, ARQUIVO_REALCE);
+  const comRealce = opcoes.realce ?? true;
   const limiar = opcoes.limiar ?? 0.5;
   const silencioFim = (opcoes.silencioFimMs ?? 700) / 1000;
   const falaMinima = (opcoes.falaMinimaMs ?? 200) / 1000;
@@ -63,13 +87,20 @@ export function criarVad(opcoes: OpcoesVad = {}): Vad & { detectoresCriados(): n
   function estado(): EstadoModeloVoz {
     if (download) return { estado: "baixando", progresso };
     if (erro) return { estado: "erro", progresso, erro };
-    return existsSync(modelo) ? { estado: "pronto", progresso: 100 } : { estado: "ausente", progresso: 0 };
+    const tem = existsSync(modelo) && (!comRealce || existsSync(modeloRealce));
+    return tem ? { estado: "pronto", progresso: 100 } : { estado: "ausente", progresso: 0 };
   }
 
   async function executarDownload(onProgresso?: (p: number) => void) {
+    if (comRealce && !existsSync(modeloRealce)) await baixarArquivo(URL_REALCE, modeloRealce);
+    if (!existsSync(modelo)) await baixarArquivo(URL_VAD, modelo, onProgresso);
+    onProgresso?.((progresso = 100));
+  }
+
+  async function baixarArquivo(url: string, destino: string, onProgresso?: (p: number) => void) {
     await mkdir(pasta, { recursive: true });
-    const parcial = `${modelo}.part`;
-    const resp = await fetch(URL_VAD);
+    const parcial = `${destino}.part`;
+    const resp = await fetch(url);
     if (!resp.ok || !resp.body) throw new Error(`Falha ao baixar o detector de fala: HTTP ${resp.status}.`);
     const total = Number(resp.headers.get("content-length")) || 0;
     let recebido = 0;
@@ -89,8 +120,7 @@ export function criarVad(opcoes: OpcoesVad = {}): Vad & { detectoresCriados(): n
       await rm(parcial, { force: true });
       throw new Error(`Download do detector de fala incompleto (${recebido} de ${total} bytes).`);
     }
-    await rename(parcial, modelo);
-    onProgresso?.((progresso = 100));
+    await rename(parcial, destino);
   }
 
   function baixar(onProgresso?: (p: number) => void): Promise<void> {
@@ -112,7 +142,7 @@ export function criarVad(opcoes: OpcoesVad = {}): Vad & { detectoresCriados(): n
 
   // sherpa-onnx-node 1.13 não tem free() em Vad nem em CircularBuffer: a memória nativa só volta no GC.
   // Por isso os pares ficam num estoque e são reaproveitados (no máximo um por microfone ligado ao mesmo tempo).
-  type Par = { vad: SherpaVad; historico: SherpaBuffer };
+  type Par = { vad: SherpaVad; historico: SherpaBuffer; realce: SherpaRealce | null };
   const livres: Par[] = [];
   let criados = 0;
 
@@ -140,8 +170,16 @@ export function criarVad(opcoes: OpcoesVad = {}): Vad & { detectoresCriados(): n
       throw new Error(erro);
     }
     criados++;
+    let realce: SherpaRealce | null = null;
+    if (comRealce && existsSync(modeloRealce)) {
+      try {
+        realce = new sherpa.OnlineSpeechDenoiser({ model: { gtcrn: { model: modeloRealce }, numThreads: 1, provider: "cpu", debug: 0 } });
+      } catch (e) {
+        console.error(`[voz] realce de fala indisponível, seguindo sem ele: ${(e as Error).message}`);
+      }
+    }
     // Histórico com índices absolutos (os mesmos de front().start) para recortar a margem antes da fala.
-    return { vad, historico: new sherpa.CircularBuffer((maximoS + 10) * TAXA) };
+    return { vad, historico: new sherpa.CircularBuffer((maximoS + 10) * TAXA), realce };
   }
 
   const pegar = (): Par => livres.pop() ?? novoPar();
@@ -156,9 +194,12 @@ export function criarVad(opcoes: OpcoesVad = {}): Vad & { detectoresCriados(): n
 
     return {
       alimentar(amostras) {
-        const { vad, historico } = (par ??= pegar()); // depois de reiniciar(), pega um par do estoque de novo
-        vad.acceptWaveform(amostras);
-        historico.push(amostras);
+        const { vad, historico, realce } = (par ??= pegar()); // depois de reiniciar(), pega um par do estoque de novo
+        // O GTCRN entrega o áudio com ~16 ms de atraso (o histórico guarda o que o VAD viu, então os índices batem).
+        const limpo = realce && energia(amostras) >= PORTA_REALCE ? realce.run({ samples: amostras, sampleRate: TAXA, enableExternalBuffer: false }).samples : amostras;
+        if (!limpo.length) return;
+        vad.acceptWaveform(limpo);
+        historico.push(limpo);
         const excesso = historico.size() - (maximoS + 5) * TAXA;
         if (excesso > 0) historico.pop(excesso);
 
@@ -172,7 +213,9 @@ export function criarVad(opcoes: OpcoesVad = {}): Vad & { detectoresCriados(): n
           if (samples.length < trechoMinimo) continue;
           const de = Math.max(start - margem, historico.head());
           const ate = Math.min(start + samples.length, historico.head() + historico.size());
-          eventos.fimFala(historico.get(de, ate - de, false));
+          const trecho = historico.get(de, ate - de, false);
+          if (opcoes.aceitarTrecho && !opcoes.aceitarTrecho(trecho)) continue;
+          eventos.fimFala(trecho);
         }
       },
       reiniciar() {
@@ -180,6 +223,7 @@ export function criarVad(opcoes: OpcoesVad = {}): Vad & { detectoresCriados(): n
         if (par) {
           par.vad.reset();
           par.historico.reset();
+          par.realce?.reset();
           livres.push(par);
           par = null;
         }
