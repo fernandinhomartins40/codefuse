@@ -452,6 +452,10 @@ export class Sessao extends EventEmitter {
       this.atualizadoEm = Date.now();
       if (s === "pronto") this.emit("atencao", "pronto", `${this.nome} terminou`);
       if (s === "erro") this.emit("atencao", "erro", `${this.nome} encontrou um erro`);
+      if (s === "pausado_limite") {
+        const renova = this.pausadoAte ? `Renova às ${hora(this.pausadoAte)}` : "Sem horário de renovação";
+        this.emit("atencao", "limite", `${this.nome} atingiu o limite da conta ${this.perfil.nome}. ${renova}. Escolha como seguir.`);
+      }
       if (s === "em_espera") this.emit("atencao", "espera", `${this.nome} em espera. ${atividade.replace(/^Em espera: c/, "C")}`);
     }
     this.mudou();

@@ -12,7 +12,7 @@ const DADOS = mkdtempSync(join(tmpdir(), "painel-gestao-"));
 process.env.PAINEL_DADOS = DADOS;
 const { criarGestao, ErroGestao, listarPastas } = await import("./gestao.js");
 const { acharClaude, comandoLogin, scriptLogin } = await import("./gestao-login.js");
-const { ProjetoSessoes } = await import("./sessoes.js");
+const { ProjetoSessoes, MENSAGEM_RETOMADA } = await import("./sessoes.js");
 const { motorClaude } = await import("./motores/claude.js");
 const { criarFerramentas } = await import("./jarvis/ferramentas.js");
 
@@ -314,5 +314,41 @@ test("R5-11: perfis.json com BOM (Bloco de Notas, PowerShell 5.1) é lido", asyn
     assert.deepEqual(lerConfig("perfis.json"), JSON.parse(antes));
   } finally {
     writeFileSync(arquivo, antes);
+  }
+});
+
+test("aviso de limite: Continuar em outra conta troca só com o clique e reenvia Continue de onde parou", async () => {
+  const { g, sessoes } = montar();
+  const x = g.criarPerfil({ nome: "Limite X", provedor: "codex" });
+  const y = g.criarPerfil({ nome: "Limite Y", provedor: "codex" });
+  const turnos: { texto: string; conta: string }[] = [];
+  const original = motorCodex.executarTurno;
+  motorCodex.executarTurno = async (op) => {
+    turnos.push({ texto: op.texto, conta: op.conta.id });
+    if (turnos.length > 1) return { ok: true, resumo: "Feito." };
+    op.eventos.limite({ recusado: true, usoPercentual: 100, renovaEm: Date.now() + 3_600_000 });
+    return { ok: false, erro: "limite", limiteAtingido: true };
+  };
+  try {
+    g.criarProjeto({ nome: "Limitado", pasta: mkdtempSync(join(tmpdir(), "projeto-")), perfil: x.id, provedor: "codex" });
+    const a = sessoes.get("limitado")!.principal;
+    assert.match(status(() => g.continuarEm("limitado", "codex", y.id)), /^409 O agente não está pausado/);
+    await a.enviar("faz o checkout");
+    assert.equal(a.status, "pausado_limite");
+
+    // Sem o clique, a conta não muda.
+    await new Promise((r) => setImmediate(r));
+    assert.equal(a.perfil.id, x.id);
+    assert.equal(turnos.length, 1);
+
+    assert.match(status(() => g.continuarEm("limitado", "codex", x.id)), /^400 Esta já é a conta atual/);
+    g.continuarEm("limitado", "codex", y.id);
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(turnos[1], { texto: MENSAGEM_RETOMADA, conta: y.id });
+    assert.equal(a.perfil.id, y.id);
+    assert.equal(a.status, "pronto");
+    assert.equal((ler("projetos.json") as Projeto[]).find((p) => p.id === "limitado")?.agentes[0].perfil, y.id);
+  } finally {
+    motorCodex.executarTurno = original;
   }
 });

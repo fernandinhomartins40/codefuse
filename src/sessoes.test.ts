@@ -526,3 +526,34 @@ test("autor de cada entrada e arquivo em que o agente mexe agora", async () => {
   s.registrar("sistema", "x");
   assert.equal(s.log.at(-1)!.autor, "sistema");
 });
+
+test("aviso de limite: avisa com a conta e a hora, e sem clique nada troca de conta", async () => {
+  const renova = Date.now() + 3_600_000;
+  const { m, turnos } = motorFalso("codex", [
+    async (op) => {
+      op.eventos.limite({ recusado: true, usoPercentual: 100, renovaEm: renova });
+      return { ok: false, erro: "limite", limiteAtingido: true };
+    },
+  ]);
+  const agendados: (() => void)[] = [];
+  const p = projetoCodex();
+  const s = new Sessao(p, p.agentes[0], contaCodex, m, {}, { agendar: (fn) => (agendados.push(fn), () => {}) });
+  const avisos: string[][] = [];
+  s.on("atencao", (motivo: string, texto: string) => avisos.push([motivo, texto]));
+  await s.enviar("faz o checkout");
+  const limite = avisos.filter(([motivo]) => motivo === "limite");
+  assert.equal(limite.length, 1);
+  assert.match(limite[0][1], /^Loja atingiu o limite da conta Codex A\. Renova às \d\d:\d\d\. Escolha como seguir\.$/);
+
+  // Sem resposta do dono: várias voltas do laço de eventos e nada muda.
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(s.status, "pausado_limite");
+  assert.equal(s.perfil.id, "codex-a");
+  assert.equal(turnos.length, 1);
+  assert.deepEqual(s.filaAtual, [MENSAGEM_RETOMADA]);
+
+  agendados[0]();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(turnos[1].conta.id, "codex-a", "renovou: retoma na mesma conta");
+  assert.equal(avisos.filter(([motivo]) => motivo === "limite").length, 1, "um aviso por pausa");
+});

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { expandirCaminho, gravarConfig, lerConfig, salvarNoAgente, type AgenteProjeto, type Perfil, type Projeto } from "./config.js";
 import { abrirLogin, comandoLogin, type ComandoLogin } from "./gestao-login.js";
-import type { ProjetoSessoes, Sessao } from "./sessoes.js";
+import { MENSAGEM_RETOMADA, type ProjetoSessoes, type Sessao } from "./sessoes.js";
 import { ErroCopia, descartarCopia as descartarNoGit, juntarCopia } from "./worktree.js";
 import { apagarChave } from "./chaves.js";
 import { NOME_PROVEDOR, PROVEDORES, type Motor, type Provedor } from "./motores/contrato.js";
@@ -269,6 +269,15 @@ export function criarGestao(d: DepsGestao) {
     d.reavaliar();
   }
 
+  /** Botão "Continuar em <conta>" do aviso de limite: a troca manual de sempre, depois "Continue de onde parou". */
+  function continuarEm(id: string, provedor: string | undefined, perfilId: unknown): void {
+    const a = agenteDe(id, provedor);
+    if (a.status !== "pausado_limite") throw new ErroGestao(409, "O agente não está pausado por limite.");
+    if (perfilId === a.perfil.id) throw new ErroGestao(400, "Esta já é a conta atual. Espere renovar ou escolha outra.");
+    trocarConta(id, provedor, perfilId);
+    void a.enviar(MENSAGEM_RETOMADA);
+  }
+
   function copiaDe(id: string, provedor: string): Sessao {
     const a = agenteDe(id, provedor);
     if (!a.copia) throw new ErroGestao(400, "Este agente não tem cópia isolada.");
@@ -400,6 +409,7 @@ export function criarGestao(d: DepsGestao) {
     adicionarAgente,
     removerAgente,
     trocarConta,
+    continuarEm,
     juntar,
     descartarCopia,
     criarPerfil,

@@ -7,6 +7,7 @@ import { Conversa } from "./Conversa";
 import { Plano } from "./Plano";
 import { usePlano } from "@/lib/plano";
 import { EquipeAgora } from "./Equipe";
+import { AvisoLimite } from "./AvisoLimite";
 import { api, mostrarErro, post, useLinha } from "@/lib/socket";
 import { agenteOcupado, CHAVE_API, hora, naMesmaPasta, NOME_PROVEDOR, ocupado, PROVEDORES, rotaAgente } from "@/lib/projetos";
 
@@ -382,20 +383,16 @@ export function ProjetoAberto({
         </div>
       )}
 
+      {/* Aviso de limite fora da rolagem: aparece também com o Plano aberto. */}
+      {a.status === "pausado_limite" && (
+        <div className="border-b border-line px-5 py-3 max-md:px-4">
+          <AvisoLimite projeto={p} agente={a} perfis={perfis} plano={plano} outros={outros} onPassar={passarPara} />
+        </div>
+      )}
       {vendoPlano && <Plano projetoId={p.id} provedores={p.agentes.map((x) => x.provedor)} plano={plano} recarregar={() => void recarregar()} />}
       <div ref={conversaRef} hidden={vendoPlano} role="log" aria-label={`Conversa de ${p.nome}`} className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-[18px] *:shrink-0 max-md:px-4">
         {linha.length === 0 && <p className="dica">Nenhuma mensagem ainda. Escreva abaixo para começar.</p>}
         <Conversa linha={linha} logCompleto={logCompleto} varios={varios} projetoId={p.id} />
-        {a.status === "pausado_limite" && (
-          <div className="flex flex-col items-start gap-2 text-[13px]">
-            <p className="dica m-0 text-[13px]">
-              {a.pausadoAte
-                ? `Retoma sozinho às ${hora(a.pausadoAte)} com "Continue de onde parou". Para seguir antes, ative créditos extras na conta ou use uma chave de API neste projeto.`
-                : `Limite atingido sem horário de renovação. Quando a conta renovar, use Retomar: segue com "Continue de onde parou" na conta ${nomePerfil(a.perfil)}.`}
-            </p>
-            <Button onClick={() => post(`${base}/retomar`)}>Retomar</Button>
-          </div>
-        )}
         {a.status === "em_espera" && (
           <div className="flex flex-col items-start gap-2 text-[13px]">
             <p className="dica m-0 text-[13px]">

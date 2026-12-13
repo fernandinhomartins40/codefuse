@@ -2,6 +2,7 @@ import type { ProjetoResumo } from "../../../src/tipos";
 import { Button } from "@/components/ui/button";
 import { GRUPOS, hora, quemTrabalha, tempoRelativo } from "@/lib/projetos";
 import { Plus } from "lucide-react";
+import { SeloLimite } from "./AvisoLimite";
 
 export function ListaProjetos(props: {
   projetos: ProjetoResumo[]; // já ordenados
@@ -62,6 +63,7 @@ export function ListaProjetos(props: {
                   <span className="row-sub block" title={quemTrabalha(p)}>
                     {quemTrabalha(p)}
                   </span>
+                  <SeloLimite projeto={p} />
                 </span>
                 {p.permissoes.length > 0 ? (
                   <span

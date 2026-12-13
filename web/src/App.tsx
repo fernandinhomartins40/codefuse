@@ -52,7 +52,7 @@ export default function App() {
       // Permissão e erro são falados pela fila de atenção, um por vez (RF-19).
       const texto = textoFalado(ev.texto, ev.provedor);
       if (voz && ev.motivo !== "permissao" && ev.motivo !== "erro") falar(texto);
-      if (document.hidden) notificar(texto);
+      if (document.hidden || ev.motivo === "limite") notificar(texto); // limite: avisa também no celular com a tela aberta
     },
     (ev) => gravador.aoEventoModelo(ev.modelo),
     (ev) => assistente.aoEventoEstado(ev.estado),

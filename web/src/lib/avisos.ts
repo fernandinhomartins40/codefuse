@@ -31,7 +31,12 @@ export function falarNoNavegador(texto: string) {
 }
 
 export function notificar(texto: string) {
-  if ("Notification" in window && Notification.permission === "granted") new Notification("codefuse", { body: texto });
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  try {
+    new Notification("codefuse", { body: texto });
+  } catch {
+    // shortcut: Chrome do Android só notifica por service worker, que o painel não tem; lá fica só o cartão.
+  }
 }
 
 /** Pede permissão de notificação no primeiro clique (navegadores exigem gesto do usuário). */

@@ -121,7 +121,7 @@ export interface EstadoCompleto {
   projetos: ProjetoResumo[];
 }
 
-export type MotivoAtencao = "permissao" | "pronto" | "erro" | "espera" | "externa";
+export type MotivoAtencao = "permissao" | "pronto" | "erro" | "espera" | "externa" | "limite";
 
 /** Mensagens do servidor no WebSocket /ws. */
 export type EventoWs =
