@@ -117,7 +117,7 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
           if (erro && !saida) return falha(erro);
           try {
             const j = JSON.parse(String(saida));
-            ok(j.loggedIn === false ? null : { email: j.email || undefined, plano: j.subscriptionType || j.planTier || undefined });
+            ok(j.loggedIn === false ? { semLogin: true } : { email: j.email || undefined, plano: j.subscriptionType || j.planTier || undefined });
           } catch (e) {
             falha(e as Error);
           }

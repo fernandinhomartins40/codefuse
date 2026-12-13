@@ -49,3 +49,10 @@ test("identidade: falha mantém o que sabia; buscas simultâneas viram uma", asy
   await ids.atualizarTodos([b]);
   assert.deepEqual(ids.de(b), { email: "b@x.com", plano: undefined });
 });
+
+test("identidade: a IA dizendo que não há login fica guardado como semLogin", async () => {
+  const ids = criarIdentidades({ buscar: async () => ({ semLogin: true }), logado: () => true, aoMudar: () => {} });
+  const c = p("c");
+  await ids.atualizar(c);
+  assert.deepEqual(ids.de(c), { semLogin: true });
+});

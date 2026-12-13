@@ -127,9 +127,11 @@ function resumoPerfis(): PerfilResumo[] {
     nome: p.nome,
     provedor: p.provedor,
     pasta: p.pasta,
-    logado: logado(p),
+    // A IA dizer que não há login vale mais que o arquivo existir.
+    logado: identidades.de(p)?.semLogin ? false : logado(p),
     usoPercentual: usoPorPerfil.get(p.id),
-    ...identidades.de(p),
+    email: identidades.de(p)?.email,
+    plano: identidades.de(p)?.plano,
   }));
 }
 

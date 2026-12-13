@@ -6,6 +6,7 @@ import type { Perfil } from "./config.js";
 export interface Identidade {
   email?: string;
   plano?: string; // como a IA diz ("pro", "max", "plus"); a tela põe a inicial em maiúscula
+  semLogin?: true; // o arquivo de login existe, mas a própria IA diz que não há login (sessão vencida ou revogada)
 }
 
 export type BuscarIdentidade = (perfil: Perfil) => Promise<Identidade | null | undefined>;
@@ -22,9 +23,9 @@ export function criarIdentidades(d: { buscar: BuscarIdentidade; logado: (p: Perf
 
   function guardar(p: Perfil, i: Identidade | null | undefined): void {
     const k = chave(p);
-    const novo = i && (i.email || i.plano) ? { email: i.email || undefined, plano: i.plano || undefined } : undefined;
+    const novo: Identidade | undefined = i?.semLogin ? { semLogin: true } : i && (i.email || i.plano) ? { email: i.email || undefined, plano: i.plano || undefined } : undefined;
     const antes = cache.get(k);
-    if (antes?.email === novo?.email && antes?.plano === novo?.plano) return;
+    if (antes?.email === novo?.email && antes?.plano === novo?.plano && antes?.semLogin === novo?.semLogin) return;
     if (novo) cache.set(k, novo);
     else cache.delete(k);
     d.aoMudar();

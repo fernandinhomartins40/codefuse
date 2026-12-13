@@ -281,7 +281,7 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
 }
 
 /** account/read num app-server só para isso: o Codex diz o e-mail e o plano da conta ChatGPT. */
-function identidade(conta: ContaMotor): Promise<{ email?: string; plano?: string } | null> {
+function identidade(conta: ContaMotor): Promise<{ email?: string; plano?: string; semLogin?: true } | null> {
   const exe = executavelCodex();
   const opcoes = { cwd: conta.pasta, env: ambienteCodex(conta), windowsHide: true };
   const args = ["app-server", ...ARGS_CONTA];
@@ -289,7 +289,7 @@ function identidade(conta: ContaMotor): Promise<{ email?: string; plano?: string
   const escrever = (m: object) => proc.stdin.writable && proc.stdin.write(`${JSON.stringify(m)}\n`);
   proc.stdin.on("error", () => {});
   proc.stderr.on("data", () => {});
-  return new Promise<{ email?: string; plano?: string } | null>((ok, falha) => {
+  return new Promise<{ email?: string; plano?: string; semLogin?: true } | null>((ok, falha) => {
     const timer = setTimeout(() => falha(new Error("Codex sem resposta.")), 30_000);
     proc.on("error", falha);
     proc.on("close", () => falha(new Error("Codex saiu.")));
@@ -307,7 +307,7 @@ function identidade(conta: ContaMotor): Promise<{ email?: string; plano?: string
         clearTimeout(timer);
         if (m.error) return falha(new Error("account/read falhou."));
         const a = (m.result as P.GetAccountResponse).account;
-        ok(a ? { email: a.email || undefined, plano: a.planType || undefined } : null);
+        ok(a ? { email: a.email || undefined, plano: a.planType || undefined } : (m.result as P.GetAccountResponse).requiresOpenaiAuth ? { semLogin: true } : null);
       }
     });
     escrever({ id: 1, method: "initialize", params: { clientInfo: { name: "codefuse", title: "codefuse", version: "1.0.0" }, capabilities: null } });

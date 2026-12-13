@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { PerfilResumo } from "../../../src/tipos";
-import { NOME_PROVEDOR } from "@/lib/projetos";
+import { NOME_PROVEDOR, quemEhConta } from "@/lib/projetos";
 import { IndicadorPonte } from "@/components/Ponte";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Menu, Mic, Search, SunMoon } from "lucide-react";
@@ -85,8 +85,11 @@ export function BarraSuperior(props: {
                 onSelect={() => (p.logado === false && props.onEntrar ? props.onEntrar(p.id) : props.onContas?.())}
               >
                 <span className={`dot ${p.logado ? "s-pronto" : "s-parado"} mt-0`} aria-hidden="true" />
-                <span className="flex-1">
-                  {p.nome} ({NOME_PROVEDOR[p.provedor]})
+                <span className="flex flex-1 flex-col">
+                  <span>
+                    {p.nome} ({NOME_PROVEDOR[p.provedor]})
+                  </span>
+                  {quemEhConta(p) && <span className="text-fg-3">{quemEhConta(p)}</span>}
                 </span>
                 <span className={`font-mono${(p.usoPercentual ?? 0) > 80 ? " text-err" : ""}`}>{p.usoPercentual === undefined ? "—" : `${Math.round(p.usoPercentual)}%`}</span>
                 {p.logado === false ? (

@@ -226,5 +226,5 @@ test("identidade: e-mail e plano pelo account/read; sem login, null", async () =
     return { id: nome, pasta };
   };
   assert.deepEqual(await motorCodex.identidade!(conta("com-login")), { email: "c@x.com", plano: "plus" });
-  assert.equal(await motorCodex.identidade!(conta("semlogin")), null);
+  assert.deepEqual(await motorCodex.identidade!(conta("semlogin")), { semLogin: true });
 });
