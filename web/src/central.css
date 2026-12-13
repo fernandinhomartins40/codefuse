@@ -68,8 +68,9 @@
 .orbita small { display: block; overflow: hidden; text-overflow: ellipsis; max-width: 170px; font-size: 12px; color: var(--c-ink2); line-height: 1.3; }
 .ias { display: flex; gap: 3px; flex: none; }
 .ias i { width: 8px; height: 8px; border-radius: 50%; }
-.ias .livre { background: rgba(255, 255, 255, .3); }
-.orbita.pede { box-shadow: 0 0 0 1.5px var(--c-warn), 0 0 22px -4px var(--c-warn) !important; }
+.ias .ativa { animation: ia-pulsa 1.1s ease-in-out infinite alternate; }
+@keyframes ia-pulsa { to { box-shadow: 0 0 9px 2px currentColor; } }
+.orbita.escolhido, .orbita.pede { box-shadow: 0 0 0 1.5px var(--c-warn), 0 0 22px -4px var(--c-warn) !important; }
 .selo { display: grid; place-items: center; flex: none; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 99px; background: var(--c-warn); color: #000; font-size: 12px; font-weight: 700; text-shadow: none !important; }
 .legenda { position: absolute; left: 50%; transform: translateX(-50%); width: min(720px, calc(100% - 32px)); text-align: center; pointer-events: none; transition: top .3s; }
 .legenda > * { pointer-events: auto; }
@@ -129,6 +130,7 @@
   .topo:has(.escuta) .gasto { padding: 8px 10px; }
   .escuta .iconbtn { display: none; }
   .menu-topo { right: 14px; }
+  .orbita { max-width: calc(48vw - 8px); }
   .legenda .fala { font-size: 18px; }
   .precisa { padding: 12px 14px; }
   .redondo.menor { width: 40px; height: 40px; }
@@ -168,5 +170,5 @@
 .cartao footer .botao { flex: 1 1 auto; min-height: 46px; }
 .cartao footer .botao:disabled { opacity: .4; cursor: default; }
 @media (max-width: 767px) { .cartao { bottom: 88px; padding: 16px; max-height: calc(100% - 150px); } }
-@media (prefers-reduced-motion: reduce) { .cartao { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .cartao, .ias .ativa { animation: none; } }
 @media (prefers-reduced-transparency: reduce) { .cartao { background: #14151f; } }

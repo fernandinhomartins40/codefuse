@@ -298,6 +298,8 @@ export default function App() {
           perfis={estado?.perfis ?? []}
           assistente={assistente}
           conectado={conectado || !carregou.current}
+          escolhido={aberto?.id}
+          onEscolher={setSelecionado}
           onMic={() => (assistente.fase === "ouvindo" ? alternarEscuta.current() : void assistente.ativarConversa(transcricaoPronta))}
           onAbrir={abrir}
           onNovo={novoProjeto}

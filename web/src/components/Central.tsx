@@ -14,6 +14,7 @@ const NUMEROS = ["Nenhum", "Um", "Dois", "Três", "Quatro", "Cinco", "Seis", "Se
 const lista = (nomes: string[]) => (nomes.length < 2 ? (nomes[0] ?? "") : `${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)}`);
 
 const precisa = (p: ProjetoResumo) => p.permissoes.length > 0 || p.status === "erro";
+const iasDo = (p: ProjetoResumo) => p.agentes.map((a) => a.provedor);
 const trabalhando = (p: ProjetoResumo) => p.agentes.filter(agenteOcupado).map((a) => a.provedor);
 
 /** Frase da espera, montada aqui sem IA: quem trabalha e quem precisa de você. */
@@ -44,17 +45,19 @@ function situacao(p: ProjetoResumo): string {
  * Lugar do núcleo e de cada projeto. Computador: elipse em volta do anel, da esquerda embaixo à direita embaixo
  * passando por cima (a legenda fica livre). Celular: duas colunas embaixo do núcleo, o último no meio se sobrar.
  */
+// Até quatro projetos: os lugares do desenho aprovado, em cima primeiro, para os dois lados ficarem em equilíbrio.
+const POUCOS: Record<number, number[]> = { 1: [-1.57], 2: [-2.55, -0.6], 3: [-2.55, -1.57, -0.6], 4: [-3.53, -2.55, -0.6, 0.39] };
 function posicoes(W: number, H: number, n: number) {
   const celular = W < CELULAR;
   const cx = W / 2;
-  const cy = celular ? H * 0.2 : H * 0.4;
+  const cy = celular ? H * 0.2 : H * 0.43;
   const r = celular ? Math.min(W * 0.2, H * 0.1) : Math.min(W * 0.12, H * 0.17);
   const ox = Math.min(W * 0.37, r * 3.6);
   const oy = Math.min(H * 0.36, r * 2.2);
   const base = cy + r * 1.75;
   const pontos = Array.from({ length: n }, (_, i) => {
     if (celular) return { x: i === n - 1 && n % 2 ? cx : cx + (i % 2 ? 1 : -1) * W * 0.24, y: base + 34 + Math.floor(i / 2) * 58 };
-    const a = n === 1 ? -Math.PI / 2 : -3.53 + (i * 3.92) / (n - 1);
+    const a = POUCOS[n]?.[i] ?? -3.53 + (i * 3.92) / (n - 1);
     return { x: cx + Math.cos(a) * ox, y: Math.max(34, cy + Math.sin(a) * oy) };
   });
   const legenda = celular ? base + 34 + (Math.ceil(n / 2) - 1) * 58 + 42 : base + 18;
@@ -76,6 +79,8 @@ export function Central({
   perfis,
   assistente: a,
   conectado,
+  escolhido,
+  onEscolher,
   onMic,
   onAbrir,
   onNovo,
@@ -87,6 +92,8 @@ export function Central({
   perfis: PerfilResumo[];
   assistente: Assistente;
   conectado: boolean;
+  escolhido?: string; // projeto em uso: fica em amarelo
+  onEscolher: (id: string) => void;
   onMic: () => void;
   onAbrir: (id: string) => void;
   onNovo: () => void;
@@ -136,7 +143,7 @@ export function Central({
       cx: lugar.cx,
       cy: lugar.cy,
       r: lugar.r,
-      linhas: lugar.celular ? [] : orbita.map((p, i) => ({ ...lugar.pontos[i], ias: trabalhando(p) })),
+      linhas: lugar.celular ? [] : orbita.map((p, i) => ({ ...lugar.pontos[i], ias: iasDo(p), ativas: trabalhando(p) })),
     });
   });
 
@@ -183,18 +190,24 @@ export function Central({
         <canvas ref={tela} className="nucleo" role="img" aria-label={`Fuseco: ${ROTULO[estado].toLowerCase()}`} />
         {tamanho.w > 0 &&
           orbita.map((p, i) => {
-            const ias = trabalhando(p);
+            const ativas = trabalhando(p);
             return (
               <button
                 key={p.id}
                 type="button"
-                className={`orbita vidro${precisa(p) ? " pede" : ""}`}
+                className={`orbita vidro${precisa(p) ? " pede" : ""}${p.id === escolhido ? " escolhido" : ""}`}
+                aria-current={p.id === escolhido || undefined}
                 style={{ left: lugar.pontos[i].x, top: lugar.pontos[i].y }}
                 aria-label={`${p.nome}: ${situacao(p)}${p.permissoes.length ? `. ${p.permissoes.length} pedido${p.permissoes.length > 1 ? "s" : ""}` : ""}. Ver os passos`}
-                onClick={() => setGaveta(p.id)}
+                onClick={() => {
+                  onEscolher(p.id);
+                  setGaveta(p.id);
+                }}
               >
                 <span className="ias" aria-hidden="true">
-                  {ias.length ? ias.map((ia) => <i key={ia} style={{ background: `rgb(${COR_IA[ia]})` }} />) : <i className="livre" />}
+                  {iasDo(p).map((ia) => (
+                    <i key={ia} className={ativas.includes(ia) ? "ativa" : undefined} style={{ background: `rgb(${COR_IA[ia]})`, color: `rgb(${COR_IA[ia]})` }} />
+                  ))}
                 </span>
                 <span className="nome">
                   <b>{p.nome}</b>

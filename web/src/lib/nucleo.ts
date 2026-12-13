@@ -11,7 +11,8 @@ export interface DadosNucleo {
   cx: number;
   cy: number;
   r: number;
-  linhas: { x: number; y: number; ias: Provedor[] }[]; // projetos em órbita; vazio no celular
+  /** Projetos em órbita; vazio no celular. ias: as do projeto; ativas: as que trabalham agora. */
+  linhas: { x: number; y: number; ias: Provedor[]; ativas: Provedor[] }[];
 }
 
 const COR: Record<EstadoNucleo, [number, number, number]> = { espera: [240, 244, 255], ouvindo: [255, 77, 77], pensando: [169, 139, 255], falando: [62, 224, 143] };
@@ -62,7 +63,7 @@ export function criarNucleo(canvas: HTMLCanvasElement, nivel: (estado: EstadoNuc
     cx.globalCompositeOperation = "source-over";
     const RH = R * 1.45; // anel
 
-    // Linhas da borda do anel até cada projeto, com um ponto por IA trabalhando correndo para o centro.
+    // Linhas da borda do anel até cada projeto, com uma luz por IA correndo para o centro. Trabalhando, ela corre mais e deixa rastro.
     for (const [k, p] of d.linhas.entries()) {
       const dx = p.x - CX;
       const dy = p.y - CY;
@@ -76,13 +77,19 @@ export function criarNucleo(canvas: HTMLCanvasElement, nivel: (estado: EstadoNuc
       cx.lineTo(p.x, p.y);
       cx.stroke();
       p.ias.forEach((ia, j) => {
-        const f = (((t * 0.3 + j * 0.5 + k * 0.37) % 1) + 1) % 1;
-        cx.fillStyle = `rgba(${COR_IA[ia]},.95)`;
+        const ativa = p.ativas.includes(ia);
+        const passo = t * 0.3 + j / p.ias.length + k * 0.37;
         cx.shadowColor = `rgb(${COR_IA[ia]})`;
-        cx.shadowBlur = 12;
-        cx.beginPath();
-        cx.arc(p.x + (sx - p.x) * f, p.y + (sy - p.y) * f, 2.3, 0, 6.283);
-        cx.fill();
+        // Duas voltas no tempo de uma, e quatro pontos menores atrás: dá para ver de longe quem trabalha.
+        for (let c = ativa ? 4 : 0; c >= 0; c--) {
+          const f = ((ativa ? passo * 2 : passo) % 1) - c * 0.035;
+          if (f < 0) continue;
+          cx.fillStyle = `rgba(${COR_IA[ia]},${(0.95 - c * 0.2).toFixed(2)})`;
+          cx.shadowBlur = c ? 0 : 12;
+          cx.beginPath();
+          cx.arc(p.x + (sx - p.x) * f, p.y + (sy - p.y) * f, 2.3 - c * 0.35 + (ativa ? 0.5 : 0), 0, 6.283);
+          cx.fill();
+        }
         cx.shadowBlur = 0;
       });
     }

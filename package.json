@@ -1,6 +1,6 @@
 {
   "name": "codefuse",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "productName": "Fuseco",
   "description": "Fuseco: central que coordena várias IAs de programação",
