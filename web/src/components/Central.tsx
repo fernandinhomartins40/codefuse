@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { FolderPlus, ListTree, Mic, MicOff, Square, X } from "lucide-react";
+import { FolderPlus, ListTree, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
 import type { EntradaLinha, PerfilResumo, ProjetoResumo } from "../../../src/tipos";
 import type { Assistente } from "@/lib/assistente";
 import { agenteOcupado, hora, NOME_PROVEDOR } from "@/lib/projetos";
@@ -64,6 +64,22 @@ function posicoes(W: number, H: number, n: number) {
   return { celular, cx, cy, r, pontos, legenda };
 }
 
+/** Onde o dono soltou cada cartão, em fração da área (vale em qualquer tamanho de janela); computador e celular têm cada um o seu. */
+type Soltos = Record<string, { x: number; y: number }>;
+function useSoltos(celular: boolean) {
+  const chave = celular ? "orbita-celular" : "orbita";
+  const [soltos, setSoltos] = useState<Soltos>({});
+  useEffect(() => {
+    try {
+      setSoltos(JSON.parse(localStorage.getItem(chave) ?? "{}") ?? {});
+    } catch {
+      setSoltos({});
+    }
+  }, [chave]);
+  const guardar = (s: Soltos) => localStorage.setItem(chave, JSON.stringify(s));
+  return { soltos, setSoltos, guardar };
+}
+
 const VERBO: Record<string, string> = { Read: "Leu", Edit: "Editou", MultiEdit: "Editou", Write: "Escreveu", Bash: "Rodou", PowerShell: "Rodou", shell: "Rodou", Grep: "Procurou", Glob: "Procurou", WebFetch: "Abriu", WebSearch: "Pesquisou", apply_patch: "Alterou arquivos", TodoWrite: "Atualizou a lista de tarefas" };
 /** "Edit C:\...\Inicio.tsx" -> "Editou" + "Inicio.tsx". */
 function passo(e: EntradaLinha): { texto: string; codigo?: string } {
@@ -121,6 +137,24 @@ export function Central({
   }, [projetos, max]);
   const lugar = posicoes(tamanho.w, tamanho.h, orbita.length);
 
+  // ---------- Cartões que o dono arrasta ----------
+  const { soltos, setSoltos, guardar } = useSoltos(celular);
+  const arrasto = useRef<{ id: string; dx: number; dy: number; x0: number; y0: number; moveu: boolean } | null>(null);
+  const [arrastando, setArrastando] = useState<string>();
+  orbita.forEach((p, i) => {
+    const s = soltos[p.id];
+    if (s) lugar.pontos[i] = { x: s.x * tamanho.w, y: s.y * tamanho.h };
+  });
+  /** Move o cartão sem deixar sair da área. */
+  function mover(el: HTMLElement, id: string, x: number, y: number): Soltos {
+    const mx = el.offsetWidth / 2 + 6;
+    const my = el.offsetHeight / 2 + 6;
+    const novo = { ...soltos, [id]: { x: Math.min(tamanho.w - mx, Math.max(mx, x)) / tamanho.w, y: Math.min(tamanho.h - my, Math.max(my, y)) / tamanho.h } };
+    setSoltos(novo);
+    return novo;
+  }
+  const SETAS: Record<string, [number, number]> = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] };
+
   // ---------- Núcleo ----------
   const nucleo = useRef<ReturnType<typeof criarNucleo> | null>(null);
   useEffect(() => {
@@ -143,7 +177,7 @@ export function Central({
       cx: lugar.cx,
       cy: lugar.cy,
       r: lugar.r,
-      linhas: lugar.celular ? [] : orbita.map((p, i) => ({ ...lugar.pontos[i], ias: iasDo(p), ativas: trabalhando(p) })),
+      linhas: orbita.map((p, i) => ({ ...lugar.pontos[i], ias: iasDo(p), ativas: trabalhando(p) })).filter((_, i) => !lugar.celular || soltos[orbita[i].id]),
     });
   });
 
@@ -195,11 +229,41 @@ export function Central({
               <button
                 key={p.id}
                 type="button"
-                className={`orbita vidro${precisa(p) ? " pede" : ""}${p.id === escolhido ? " escolhido" : ""}`}
+                className={`orbita vidro${precisa(p) ? " pede" : ""}${p.id === escolhido ? " escolhido" : ""}${p.id === arrastando ? " solto" : ""}`}
                 aria-current={p.id === escolhido || undefined}
                 style={{ left: lugar.pontos[i].x, top: lugar.pontos[i].y }}
                 aria-label={`${p.nome}: ${situacao(p)}${p.permissoes.length ? `. ${p.permissoes.length} pedido${p.permissoes.length > 1 ? "s" : ""}` : ""}. Ver os passos`}
+                title="Arraste para mudar de lugar"
+                onPointerDown={(e) => {
+                  if (e.button) return;
+                  const { x, y } = lugar.pontos[i];
+                  arrasto.current = { id: p.id, dx: x - e.clientX, dy: y - e.clientY, x0: e.clientX, y0: e.clientY, moveu: false };
+                }}
+                onPointerMove={(e) => {
+                  const a = arrasto.current;
+                  if (a?.id !== p.id) return;
+                  if (!a.moveu && Math.hypot(e.clientX - a.x0, e.clientY - a.y0) < 6) return; // mão tremendo num toque não arrasta
+                  if (!a.moveu) e.currentTarget.setPointerCapture(e.pointerId);
+                  a.moveu = true;
+                  setArrastando(p.id);
+                  mover(e.currentTarget, p.id, e.clientX + a.dx, e.clientY + a.dy);
+                }}
+                onPointerUp={() => {
+                  if (arrasto.current?.moveu) guardar(soltos);
+                  else arrasto.current = null;
+                  setArrastando(undefined);
+                }}
+                onPointerCancel={() => ((arrasto.current = null), setArrastando(undefined))}
+                onKeyDown={(e) => {
+                  const s = e.ctrlKey || e.altKey ? undefined : SETAS[e.key];
+                  if (!s) return;
+                  e.preventDefault();
+                  guardar(mover(e.currentTarget, p.id, lugar.pontos[i].x + s[0], lugar.pontos[i].y + s[1]));
+                }}
                 onClick={() => {
+                  const arrastou = arrasto.current?.moveu;
+                  arrasto.current = null;
+                  if (arrastou) return; // soltar o cartão não abre a gaveta
                   onEscolher(p.id);
                   setGaveta(p.id);
                 }}
@@ -217,6 +281,18 @@ export function Central({
               </button>
             );
           })}
+        {orbita.some((p) => soltos[p.id]) && (
+          <button
+            type="button"
+            className="arrumar"
+            onClick={() => {
+              setSoltos({});
+              guardar({});
+            }}
+          >
+            <RotateCcw size={14} aria-hidden="true" /> Voltar os cartões ao lugar
+          </button>
+        )}
         <div className="legenda" ref={legenda} style={{ top: topoLegenda }}>
           <div className="estado" role="status">
             {rotulo}

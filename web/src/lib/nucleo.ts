@@ -11,7 +11,7 @@ export interface DadosNucleo {
   cx: number;
   cy: number;
   r: number;
-  /** Projetos em órbita; vazio no celular. ias: as do projeto; ativas: as que trabalham agora. */
+  /** Projetos em órbita; no celular, só os que o dono arrastou. ias: as do projeto; ativas: as que trabalham agora. */
   linhas: { x: number; y: number; ias: Provedor[]; ativas: Provedor[] }[];
 }
 
@@ -68,6 +68,7 @@ export function criarNucleo(canvas: HTMLCanvasElement, nivel: (estado: EstadoNuc
       const dx = p.x - CX;
       const dy = p.y - CY;
       const dist = Math.hypot(dx, dy) || 1;
+      if (dist < RH + 20) continue; // cartão arrastado para cima do anel: não há linha a mostrar
       const sx = CX + (dx / dist) * (RH + 20);
       const sy = CY + (dy / dist) * (RH + 20);
       cx.strokeStyle = `rgba(255,255,255,${p.ias.length ? 0.14 : 0.05})`;
