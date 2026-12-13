@@ -5,6 +5,7 @@ import { api, enderecoWs } from "./socket";
 export interface Plano {
   tarefas: Tarefa[];
   resumo: string;
+  aguardando?: boolean; // o coordenador propôs e espera o ok do dono
 }
 
 /**
@@ -26,7 +27,7 @@ export function usePlano(projetoId: string) {
       } catch {
         return;
       }
-      if (ev.tipo === "plano" && ev.projetoId === projetoId) setPlano({ tarefas: ev.tarefas, resumo: ev.resumo });
+      if (ev.tipo === "plano" && ev.projetoId === projetoId) setPlano({ tarefas: ev.tarefas, resumo: ev.resumo, aguardando: ev.aguardando });
     };
     return () => {
       vivo = false;

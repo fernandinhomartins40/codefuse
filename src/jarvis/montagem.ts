@@ -2,7 +2,16 @@
 import express from "express";
 import type { WebSocket } from "ws";
 import { type ConfigVoz, lerConfigVoz, lerHistoricoJarvis, salvarConfigVoz, salvarHistoricoJarvis } from "../config.js";
-import { apagarChaveDeepSeek, chaveDeepSeekValida, gravarChaveDeepSeek, lerChaveDeepSeek } from "../chaves.js";
+import {
+  apagarChaveDeepSeek,
+  apagarChaveFusai,
+  chaveDeepSeekValida,
+  chaveFusaiValida,
+  gravarChaveDeepSeek,
+  gravarChaveFusai,
+  lerChaveDeepSeek,
+  lerChaveFusai,
+} from "../chaves.js";
 import type { Transcritor } from "../voz/transcricao.js";
 import type { EstadoAssistente, EventoWs, PerfilResumo, PreferenciasAssistente } from "../tipos.js";
 import { VOZES_PIPER, type MensagemSalva, type VozPiper } from "./contratos.js";
@@ -49,6 +58,7 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
     return {
       cerebro: true,
       temChaveDeepSeek: lerChaveDeepSeek() !== undefined,
+      temChaveFusai: lerChaveFusai() !== undefined,
       modelos: { fala: fala.estado(), vad: vad.estado() },
       preferencias: preferencias(),
     };
@@ -127,6 +137,20 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
     try {
       if (esquecer === true) apagarChaveDeepSeek();
       else gravarChaveDeepSeek(chave);
+    } catch {
+      return void res.status(500).json({ erro: "Falha no Gerenciador de Credenciais do Windows." });
+    }
+    avisar();
+    res.json({ ok: true });
+  });
+
+  // Chave da Fusai do coordenador dos projetos: as mesmas regras, direto para o cofre.
+  app.post("/api/jarvis/chave-fusai", (req, res) => {
+    const { chave, esquecer } = req.body ?? {};
+    if (esquecer !== true && !chaveFusaiValida(chave)) return void res.status(400).json({ erro: "Chave em formato inválido. Ela começa com fai_." });
+    try {
+      if (esquecer === true) apagarChaveFusai();
+      else gravarChaveFusai(chave);
     } catch {
       return void res.status(500).json({ erro: "Falha no Gerenciador de Credenciais do Windows." });
     }

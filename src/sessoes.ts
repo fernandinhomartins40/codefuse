@@ -668,12 +668,12 @@ export function arquivoDaFerramenta(entrada: unknown): string | undefined {
 }
 
 /**
- * Troca por *** o que parece chave, token ou senha: sk-ant-, sk-, AIza, ghp_, xox?-, Bearer e NOME_KEY=valor.
+ * Troca por *** o que parece chave, token ou senha: sk-ant-, sk-, AIza, fai_, ghp_, xox?-, Bearer e NOME_KEY=valor.
  * Aplicado em todo texto que entra no log e na linha do tempo.
  */
 export function ocultarSegredos(texto: string): string {
   return texto
-    .replace(/\b(sk-ant-|sk-|AIza|gh[pousr]_|xox[abprs]-)[A-Za-z0-9_-]{16,}/g, "$1***")
+    .replace(/\b(sk-ant-|sk-|AIza|fai_|gh[pousr]_|xox[abprs]-)[A-Za-z0-9_-]{16,}/g, "$1***")
     .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/-]{16,}=*/gi, "$1***")
     .replace(/\b([A-Za-z_]*(?:api[_-]?key|token|secret|password|passwd|senha)[A-Za-z_]*)(\s*[:=]\s*["']?)[^\s"'&]{6,}/gi, "$1$2***");
 }

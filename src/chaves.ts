@@ -80,3 +80,27 @@ export function gravarChavePonte(chave: string): void {
 export function apagarChavePonte(): boolean {
   return entradaPonte().deletePassword();
 }
+
+// Coordenador dos projetos: chave da Fusai (fai_live_...) no mesmo cofre. Mesmas regras: nunca sai do servidor.
+const entradaFusai = () => new Entry(SERVICO, "fusai");
+
+export function lerChaveFusai(): string | undefined {
+  try {
+    return entradaFusai().getPassword() ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function gravarChaveFusai(chave: string): void {
+  entradaFusai().setPassword(chave);
+}
+
+export function apagarChaveFusai(): boolean {
+  return entradaFusai().deletePassword();
+}
+
+/** Formato básico de uma chave da Fusai (fai_live_... ou fai_test_...). Não confirma que a chave funciona. */
+export function chaveFusaiValida(chave: unknown): chave is string {
+  return typeof chave === "string" && /^fai_[A-Za-z0-9_-]{16,200}$/.test(chave);
+}

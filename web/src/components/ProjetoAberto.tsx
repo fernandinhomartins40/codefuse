@@ -75,6 +75,7 @@ export function ProjetoAberto({
   const { plano, recarregar } = usePlano(p.id);
   const linha = useLinha(p.id);
   const conversaRef = useRef<HTMLDivElement>(null);
+  const campoRef = useRef<HTMLInputElement>(null); // Ajustar leva ao campo de mensagem
   const focoNaCobranca = useRef(false); // o foco vai para o formulário, não volta ao botão ⋯
   const travado = agenteOcupado(a);
   const projetoTravado = ocupado(p);
@@ -135,7 +136,7 @@ export function ProjetoAberto({
       paraAssistente(t.trim());
       return setTexto("");
     }
-    // Sem menção vai para a IA principal do projeto; com @, direto para aquela IA.
+    // Sem menção vai ao coordenador (sem chave dele, à IA principal); com @, direto para aquela IA.
     const m = t.match(MENCAO);
     const alvo = m && (m[2].toLowerCase() as Provedor);
     if (alvo && !p.agentes.some((x) => x.provedor === alvo)) return mostrarErro(`O ${NOME_PROVEDOR[alvo]} não está neste projeto.`);
@@ -393,6 +394,15 @@ export function ProjetoAberto({
       <div ref={conversaRef} hidden={vendoPlano} role="log" aria-label={`Conversa de ${p.nome}`} className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-[18px] *:shrink-0 max-md:px-4">
         {linha.length === 0 && <p className="dica">Nenhuma mensagem ainda. Escreva abaixo para começar.</p>}
         <Conversa linha={linha} logCompleto={logCompleto} varios={varios} projetoId={p.id} />
+        {/* O coordenador propôs um plano: nada vai às IAs antes do ok do dono. */}
+        {plano?.aguardando && (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="solido" onClick={() => post(`/projetos/${p.id}/coordenador/comecar`)}>
+              Começar
+            </Button>
+            <Button onClick={() => campoRef.current?.focus()}>Ajustar</Button>
+          </div>
+        )}
         {a.status === "em_espera" && (
           <div className="flex flex-col items-start gap-2 text-[13px]">
             <p className="dica m-0 text-[13px]">
@@ -461,9 +471,10 @@ export function ProjetoAberto({
           </select>
         )}
         <input
+          ref={campoRef}
           className="campo min-w-0 flex-1"
           aria-label={destino === "assistente" ? "Mensagem para o assistente" : `Mensagem para ${p.nome}`}
-          placeholder={destino === "assistente" ? "Mensagem para o assistente" : varios ? `Para o ${NOME_PROVEDOR[principal.provedor]}. Use @ para outra IA` : `Mensagem para ${p.nome}`}
+          placeholder={destino === "assistente" ? "Mensagem para o assistente" : plano?.aguardando ? "Escreva o ajuste ou ok para começar" : varios ? "Para o coordenador. Use @ para uma IA só" : `Mensagem para ${p.nome}`}
           autoComplete="off"
           value={texto}
           onChange={(e) => setTexto(e.target.value)}

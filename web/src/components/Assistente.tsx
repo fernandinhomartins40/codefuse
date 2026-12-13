@@ -110,6 +110,7 @@ export function PainelAssistente({
 }) {
   const [prefs, setPrefs] = useState(false);
   const [chave, setChave] = useState("");
+  const [chaveFusai, setChaveFusai] = useState("");
   const [erroPrefs, setErroPrefs] = useState<string | null>(null);
   const lista = useRef<HTMLOListElement>(null);
   const campoChave = useRef<HTMLInputElement>(null);
@@ -227,6 +228,32 @@ export function PainelAssistente({
             Salvar
           </Button>
           {e?.temChaveDeepSeek && <Button onClick={() => void a.esquecerChave()}>Esquecer</Button>}
+        </form>
+      )}
+
+      {prefs && e && (
+        <form
+          className="flex flex-wrap items-center gap-2 text-[13px]"
+          aria-label="Chave da Fusai"
+          onSubmit={async (ev) => {
+            ev.preventDefault();
+            if (chaveFusai.trim() && (await a.salvarChaveFusai(chaveFusai.trim()))) setChaveFusai("");
+          }}
+        >
+          <p className="m-0 basis-full text-fg-2">O coordenador dos projetos usa a Fusai. Sem ela, usa a chave do DeepSeek.</p>
+          <input
+            type="password"
+            className="campo min-w-0 flex-1"
+            aria-label="Chave da Fusai"
+            placeholder={e.temChaveFusai ? "Chave salva. Digite outra para trocar." : "Chave da Fusai (fai_live_...)"}
+            autoComplete="off"
+            value={chaveFusai}
+            onChange={(ev) => setChaveFusai(ev.target.value)}
+          />
+          <Button type="submit" disabled={!chaveFusai.trim()}>
+            Salvar
+          </Button>
+          {e.temChaveFusai && <Button onClick={() => void a.esquecerChaveFusai()}>Esquecer</Button>}
         </form>
       )}
 

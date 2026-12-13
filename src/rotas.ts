@@ -6,6 +6,7 @@ import { apagarChave, chaveValida, FORMATO_CHAVE, gravarChave } from "./chaves.j
 import { ErroGestao, type Gestao } from "./gestao.js";
 import { apagarPlano, apagarTarefa, criarTarefa, editarTarefa, ErroPlano, listarTarefas, ondeParei } from "./plano.js";
 import type { ProjetoSessoes, Sessao } from "./sessoes.js";
+import type { Coordenador } from "./coordenador.js";
 import { PROVEDORES, type Provedor } from "./motores/contrato.js";
 
 export interface DepsRotas {
@@ -15,6 +16,7 @@ export interface DepsRotas {
   reavaliar(): void;
   liberar(projetoId: string, provedor?: Provedor): void; // lança se não está em espera
   cofre?: { gravar: typeof gravarChave; apagar: typeof apagarChave }; // injeção para testes
+  coordenador?: Coordenador; // sem ele, mensagem sem menção vai direto para a IA principal
 }
 
 const texto = (v: unknown) => (typeof v === "string" ? v : "");
@@ -45,6 +47,7 @@ export function registrarRotas(app: express.Express, d: DepsRotas): void {
     gerir(async (req) => {
       const r = await gestao.removerProjeto(texto(req.params.id));
       apagarPlano(texto(req.params.id));
+      d.coordenador?.esquecer(texto(req.params.id));
       return r;
     }),
   );
@@ -82,21 +85,22 @@ export function registrarRotas(app: express.Express, d: DepsRotas): void {
   });
 
   // Plano do projeto. Escrita passa pela conferência de Origin do servidor, como as outras rotas que agem.
+  // aguardando: o coordenador propôs e espera o ok do dono. O resumo é o do coordenador (IA, em cache) ou o montado.
+  const estadoPlano = (id: string) => d.coordenador?.estadoPlano(id) ?? { tarefas: listarTarefas(id), resumo: ondeParei(listarTarefas(id)) };
   /** Confere o projeto, faz a mudança e avisa o plano inteiro pelo /ws. */
   const noPlano = (acao: (id: string, req: express.Request) => unknown) =>
     gerir((req) => {
       const id = texto(req.params.id);
       if (!d.sessoes.has(id)) throw new ErroPlano(404, "Projeto não encontrado.");
       const r = acao(id, req);
-      const tarefas = listarTarefas(id);
-      gestao.transmitir({ tipo: "plano", projetoId: id, tarefas, resumo: ondeParei(tarefas) });
+      gestao.transmitir({ tipo: "plano", projetoId: id, ...estadoPlano(id) });
       return r;
     });
   app.get("/api/projetos/:id/plano", (req, res) => {
     const id = texto(req.params.id);
     if (!d.sessoes.has(id)) return void res.status(404).json({ erro: "Projeto não encontrado." });
-    const tarefas = listarTarefas(id);
-    res.json({ tarefas, resumo: ondeParei(tarefas) });
+    res.json(estadoPlano(id));
+    d.coordenador?.abrir(id); // resumo com IA só se algo mudou desde o último; chega pelo evento "plano"
   });
   app.post("/api/projetos/:id/plano", noPlano((id, req) => criarTarefa(id, req.body ?? {})));
   app.patch("/api/projetos/:id/plano/:tarefa", noPlano((id, req) => editarTarefa(id, texto(req.params.tarefa), req.body ?? {})));
@@ -107,7 +111,21 @@ export function registrarRotas(app: express.Express, d: DepsRotas): void {
     if (!s) return;
     const t = req.body?.texto;
     if (typeof t !== "string" || !t.trim()) return void res.status(400).json({ erro: "Mensagem vazia." });
-    void s.enviar(t.trim());
+    // Sem agente na rota (mensagem sem menção): vai ao coordenador, que responde pela linha do tempo.
+    if (!req.params.provedor && d.coordenador) d.coordenador.receber(s.projeto.id, t.trim()).catch((e: Error) => console.error(`[coordenador] ${e.message}`));
+    else void s.enviar(t.trim());
+    res.json({ ok: true });
+  });
+
+  // O dono aprovou o plano do coordenador (botão Começar).
+  app.post("/api/projetos/:id/coordenador/comecar", (req, res) => {
+    if (!d.coordenador) return void res.status(404).json({ erro: "Coordenador desligado." });
+    if (!d.sessoes.has(texto(req.params.id))) return void res.status(404).json({ erro: "Projeto não encontrado." });
+    try {
+      d.coordenador.comecar(texto(req.params.id));
+    } catch (e) {
+      return void res.status(409).json({ erro: (e as Error).message });
+    }
     res.json({ ok: true });
   });
 
@@ -135,8 +153,6 @@ export function registrarRotas(app: express.Express, d: DepsRotas): void {
   });
 
   app.post(nasDuas("perfil"), gerir((req) => gestao.trocarConta(texto(req.params.id), texto(req.params.provedor) || undefined, req.body?.perfil)));
-
-  app.post(nasDuas("continuar-em"), gerir((req) => gestao.continuarEm(texto(req.params.id), texto(req.params.provedor) || undefined, req.body?.perfil)));
 
   app.post(nasDuas("nova-conversa"), (req, res) => {
     const s = obterAgente(req, res);

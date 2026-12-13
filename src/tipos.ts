@@ -129,7 +129,7 @@ export type EventoWs =
   | { tipo: "projeto"; projeto: ProjetoResumo }
   | { tipo: "linha"; projetoId: string; novas: EntradaLinha[] } // entradas novas da linha do tempo; ao conectar, use a rota
   | { tipo: "perfis"; perfis: PerfilResumo[] }
-  | { tipo: "plano"; projetoId: string; tarefas: Tarefa[]; resumo: string } // o plano inteiro depois de cada mudança
+  | { tipo: "plano"; projetoId: string; tarefas: Tarefa[]; resumo: string; aguardando?: boolean } // o plano inteiro depois de cada mudança; aguardando: o coordenador espera o ok
   | { tipo: "login"; perfil: string; fim: true } // a janela de login da conta fechou ou o login foi detectado; não vem ao cancelar
   | { tipo: "atencao"; projetoId: string; motivo: MotivoAtencao; texto: string; provedor?: Provedor } // provedor: agente que pediu
   | { tipo: "voz"; modelo: EstadoModeloVoz } // RF-18: progresso do download do modelo
@@ -173,6 +173,7 @@ export interface PreferenciasAssistente {
 export interface EstadoAssistente {
   cerebro: boolean; // módulo do cérebro carregado
   temChaveDeepSeek: boolean; // a chave fica no Gerenciador de Credenciais e nunca sai do servidor
+  temChaveFusai: boolean; // coordenador dos projetos; sem ela ele usa a do DeepSeek
   modelos: { fala: EstadoModeloVoz; vad: EstadoModeloVoz }; // ~21 MB a voz, ~2 MB a detecção de fala
   preferencias: PreferenciasAssistente;
 }
@@ -201,7 +202,8 @@ export type MensagemVozServidor =
 /**
  * API HTTP (corpo JSON; erro responde { erro: string } com 4xx):
  * GET  /api/estado                          -> EstadoCompleto
- * POST /api/projetos/:id/mensagem           { texto }
+ * POST /api/projetos/:id/mensagem           { texto }   sem agente: vai ao coordenador (propõe o plano e espera o ok)
+ * POST /api/projetos/:id/coordenador/comecar             o dono aprovou o plano proposto (409 se nenhum espera)
  * POST /api/projetos/:id/permissao/:pid     { permitir: boolean, sempre?: boolean }
  * POST /api/projetos/:id/parar
  * POST /api/projetos/:id/perfil             { perfil }   (409 se trabalhando)
@@ -228,6 +230,7 @@ export type MensagemVozServidor =
  * GET  /api/jarvis/estado                   -> EstadoAssistente
  * POST /api/jarvis/preferencias             Partial<PreferenciasAssistente> -> EstadoAssistente (a voz troca na hora)
  * POST /api/jarvis/chave                    { chave } ou { esquecer: true }   chave do DeepSeek, direto para o cofre
+ * POST /api/jarvis/chave-fusai              { chave } ou { esquecer: true }   chave da Fusai do coordenador, direto para o cofre
  * POST /api/jarvis/baixar                   baixa a voz e a detecção de fala que faltarem; progresso no evento "assistente"
  * POST /api/jarvis/falar                    { texto } -> quadro de áudio (application/octet-stream); 409 se a voz não está pronta
  * WS   /ws-voz                              conversa por voz (MensagemVozPainel e MensagemVozServidor)

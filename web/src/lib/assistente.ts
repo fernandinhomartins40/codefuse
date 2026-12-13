@@ -252,6 +252,8 @@ export function useAssistente() {
     baixar: () => post("/jarvis/baixar"),
     salvarChave: (chave: string) => post("/jarvis/chave", { chave }),
     esquecerChave: () => post("/jarvis/chave", { esquecer: true }),
+    salvarChaveFusai: (chave: string) => post("/jarvis/chave-fusai", { chave }),
+    esquecerChaveFusai: () => post("/jarvis/chave-fusai", { esquecer: true }),
     amostra: () => falar("Olá. É assim que eu falo com você."),
   };
 }

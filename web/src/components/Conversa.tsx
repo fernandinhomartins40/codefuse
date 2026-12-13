@@ -84,6 +84,7 @@ export function Conversa({ linha, logCompleto, varios, projetoId }: { linha: Ent
                 <span className="font-mono text-[11px] text-fg-3">{hora(e.quando)}</span>
               </span>
             )}
+            {e.autor === "coordenador" && e.tipo === "voce" && <span className="dica">Para {NOME_PROVEDOR[e.agente]}</span>}
             <div className={`msg ${e.autor === "coordenador" ? "" : e.tipo}${recolhido ? " line-clamp-3" : ""}`} title={recolhido ? e.texto : undefined}>
               {e.texto}
             </div>

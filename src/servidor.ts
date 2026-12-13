@@ -27,6 +27,8 @@ import type { Provedor } from "./motores/contrato.js";
 import { hostLocal, origemLocal, pedidoLocal } from "./origem.js";
 import { registrarPonte } from "./ponte.js";
 import { registrarMcp } from "./mcp.js";
+import { gerarMidia } from "./midia.js";
+import { criarCoordenador, pensarDoCofre } from "./coordenador.js";
 import type { EntradaLinha, EstadoCompleto, EventoWs, MotivoAtencao, PerfilResumo } from "./tipos.js";
 
 const PORTA = Number(process.env.PORTA ?? 4777);
@@ -153,7 +155,14 @@ const gestao = criarGestao({
   persistir,
 });
 registrarGestao(gestao);
-registrarRotas(app, { gestao, sessoes, persistir, reavaliar, liberar });
+// Coordenador de cada projeto: mensagem sem menção vira plano; pensa com a Fusai ou o DeepSeek, nunca com as contas Claude.
+const coordenador = criarCoordenador({
+  sessoes,
+  transmitir: (e) => transmitir(e),
+  pensar: pensarDoCofre,
+  gerarMidia: (pedido, projeto) => gerarMidia(pedido, { projeto, motor: motorDe, logado: contaLogada, lerChave }),
+});
+registrarRotas(app, { gestao, sessoes, persistir, reavaliar, liberar, coordenador });
 registrarMcp(app, { sessoes, porta: PORTA, contexto: { motor: motorDe, logado: contaLogada, lerChave } }); // gerar_imagem e gerar_video
 
 /** "Rodar mesmo assim". Sem provedor: todos os agentes em espera do projeto. Lança se nenhum está em espera. */
