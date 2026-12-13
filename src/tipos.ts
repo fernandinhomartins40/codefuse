@@ -1,5 +1,5 @@
 // Contrato entre servidor (src/) e painel (web/). Só tipos: o painel importa com `import type`.
-import type { VozPiper } from "./jarvis/contratos.js";
+import type { Voz } from "./jarvis/contratos.js";
 import type { Provedor } from "./motores/contrato.js";
 export type { Provedor };
 
@@ -164,12 +164,12 @@ export interface RespostaVoz {
 
 /** Preferências do assistente em config/voz.json. */
 export interface PreferenciasAssistente {
-  voz: VozPiper;
+  voz: Voz;
   velocidade: number; // 0.5 a 2; 1 = normal
   modeloAssistente?: string; // vazio: o padrão do cérebro
   sempreOuvindo: boolean; // microfone ligado ao abrir o painel, esperando a palavra de ativação; padrão true
-  palavraAtivacao: string; // padrão "Jarvis"
-  janelaConversaS: number; // segundos aceitando a próxima fala sem a palavra; padrão 20
+  palavraAtivacao: string; // padrão "Fuseco"
+  janelaConversaS: number; // segundos aceitando a próxima fala sem a palavra; padrão 10
 }
 
 export interface EstadoAssistente {
@@ -178,9 +178,14 @@ export interface EstadoAssistente {
   temChaveFusai: boolean; // coordenador dos projetos; sem ela ele usa a do DeepSeek
   modelos: { fala: EstadoModeloVoz; vad: EstadoModeloVoz }; // ~21 MB a voz, ~2 MB a detecção de fala
   preferencias: PreferenciasAssistente;
+  /** Verificação de locutor ("Ensinar minha voz"): só a impressão da voz fica em data/locutor.json. */
+  locutor: import("./voz/locutor.js").EstadoLocutor;
+  /** Pedidos à IA paga feitos pela voz hoje (cérebro e roteador). Em espera, zero. */
+  chamadasIaHoje: number;
 }
 
-export type FaseAssistente = "parado" | "ouvindo" | "pensando" | "falando";
+/** parado = microfone desligado; em_espera = escuta só local esperando a palavra; ouvindo = esperando o pedido. */
+export type FaseAssistente = "parado" | "em_espera" | "ouvindo" | "pensando" | "falando";
 
 /** Mensagens JSON do painel no WebSocket /ws-voz. O microfone vai em quadros binários Float32 16 kHz mono. */
 export type MensagemVozPainel =

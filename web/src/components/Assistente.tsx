@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { EstadoModeloVoz } from "../../../src/tipos";
-import type { VozPiper } from "../../../src/jarvis/contratos";
+import type { Voz } from "../../../src/jarvis/contratos";
 import { Button } from "@/components/ui/button";
 import type { Assistente } from "@/lib/assistente";
+import { MinhaVoz } from "@/components/MinhaVoz";
 import { MessageCircle } from "lucide-react";
 
-const NOMES_VOZ: Record<VozPiper, string> = {
-  "miro-high": "Miro (masculina, padrão)",
+const NOMES_VOZ: Record<Voz, string> = {
+  "canora-rafael": "Rafael (masculina, melhor qualidade, padrão)",
+  "canora-beatriz": "Beatriz (feminina, melhor qualidade)",
+  "miro-high": "Miro (masculina, leve)",
   "faber-medium": "Faber (masculina)",
   "cadu-medium": "Cadu (masculina grave)",
   "jeff-medium": "Jeff (masculina)",
@@ -14,7 +17,7 @@ const NOMES_VOZ: Record<VozPiper, string> = {
   "edresson-low": "Edresson (masculina, baixa qualidade)",
 };
 
-const ROTULO_FASE = { parado: "Microfone desligado", ouvindo: "Ouvindo", pensando: "Pensando", falando: "Falando" };
+const ROTULO_FASE = { parado: "Microfone desligado", em_espera: "Em espera", ouvindo: "Ouvindo", pensando: "Pensando", falando: "Falando" };
 const palavraDe = (a: Assistente) => a.estado?.preferencias.palavraAtivacao ?? "Jarvis";
 
 const IconeConversa = () => <MessageCircle size={16} aria-hidden="true" />;
@@ -136,8 +139,8 @@ export function PainelAssistente({
     salvar();
   }
 
-  if (!cheio && !a.aberto && !a.conversa && a.fase === "parado") return null;
-  const rotulo = a.fase === "parado" && a.escuta ? `Diga "${palavraDe(a)}"` : ROTULO_FASE[a.fase];
+  if (!cheio && !a.aberto && !a.conversa && (a.fase === "parado" || a.fase === "em_espera")) return null;
+  const rotulo = a.fase === "em_espera" && a.escuta ? `Diga "${palavraDe(a)}"` : ROTULO_FASE[a.fase];
   const e = a.estado;
   const { semChave, faltaModelo } = pendencias(a, transcricao);
   const baixando = e?.modelos.fala.estado === "baixando" || e?.modelos.vad.estado === "baixando" || transcricao?.estado === "baixando";
@@ -145,7 +148,7 @@ export function PainelAssistente({
   return (
     <section className={`assistente${cheio ? " min-h-0 flex-1 border-t-0 bg-transparent px-5 py-4" : ""}`} aria-label="Assistente de voz">
       <div className="flex flex-wrap items-center gap-2.5">
-        {a.fase !== "parado" && a.fase !== "pensando" ? (
+        {a.fase === "ouvindo" || a.fase === "falando" ? (
           <span className="wave" aria-hidden="true">
             <i />
             <i />
@@ -184,7 +187,7 @@ export function PainelAssistente({
 
       {faltaModelo && (
         <div className="flex flex-wrap items-center gap-3 text-[13px]">
-          <span className="flex-1">A conversa por voz usa modelos locais: voz (~21 MB), detecção de fala (~2 MB) e transcrição (~490 MB).</span>
+          <span className="flex-1">A conversa por voz usa modelos locais: voz (~330 MB a Canora, ~21 MB as leves), detecção de fala (~1 MB) e transcrição (~490 MB).</span>
           {e && <Progresso nome="Voz" m={e.modelos.fala} />}
           {e && <Progresso nome="Detecção de fala" m={e.modelos.vad} />}
           {transcricao && <Progresso nome="Transcrição" m={transcricao} />}
@@ -264,9 +267,9 @@ export function PainelAssistente({
             <select
               className="campo py-1"
               value={e.preferencias.voz}
-              onChange={(ev) => void a.salvarPreferencias({ voz: ev.target.value as VozPiper })}
+              onChange={(ev) => void a.salvarPreferencias({ voz: ev.target.value as Voz })}
             >
-              {(Object.keys(NOMES_VOZ) as VozPiper[]).map((v) => (
+              {(Object.keys(NOMES_VOZ) as Voz[]).map((v) => (
                 <option key={v} value={v}>
                   {NOMES_VOZ[v]}
                 </option>
@@ -331,6 +334,7 @@ export function PainelAssistente({
             />
             s
           </label>
+          <MinhaVoz locutor={e.locutor} />
           {erroPrefs && (
             <p role="alert" className="m-0 basis-full text-[13px] text-err">
               {erroPrefs}

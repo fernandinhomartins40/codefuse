@@ -86,7 +86,7 @@ function montar(opcoes: { frases?: string[]; segurar?: boolean; ouvido?: string[
 }
 
 const ateParar = async (m: ReturnType<typeof montar>) => {
-  while (m.fases().at(-1) !== "parado" && m.fases().at(-1) !== "ouvindo") await espera();
+  while (!["parado", "em_espera", "ouvindo"].includes(m.fases().at(-1) as string)) await espera();
 };
 
 test("frases e áudios saem na ordem, com o id da resposta", async () => {
@@ -125,17 +125,17 @@ test("espera -> conversa -> espera: a palavra ativa, a fala seguinte dispensa a 
   await ateParar(m);
   assert.deepEqual(m.pedidos, ["como está o financeiro?", "e a loja?"]);
   await espera(150); // passa o prazo
-  assert.equal(m.fases().at(-1), "parado");
+  assert.equal(m.fases().at(-1), "em_espera");
   await m.falar();
   assert.deepEqual(m.pedidos, ["como está o financeiro?", "e a loja?"]);
 });
 
-test("só a palavra: responde \"Pois não?\" sem o cérebro e entra em conversa", async () => {
+test("só a palavra: entra em conversa sem falar nem chamar o cérebro (o painel toca o bipe)", async () => {
   const m = montar({ ouvido: ["Jarvis."] });
   await m.ligar();
   await m.falar();
   await ateParar(m);
-  assert.deepEqual(m.assistente(), ["Pois não?"]);
+  assert.deepEqual(m.assistente(), []);
   assert.deepEqual(m.pedidos, []);
   assert.equal(m.fases().at(-1), "ouvindo");
 });
@@ -148,7 +148,7 @@ test("despedida em conversa volta para a espera", async () => {
   await m.falar();
   await ateParar(m);
   assert.deepEqual(m.assistente(), ["Até mais."]);
-  assert.equal(m.fases().at(-1), "parado");
+  assert.equal(m.fases().at(-1), "em_espera");
   await m.falar();
   assert.deepEqual(m.pedidos, []);
 });

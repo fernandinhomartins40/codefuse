@@ -7,6 +7,7 @@ import type { ProjetoSessoes } from "../sessoes.js";
 import type { EventoWs, IntencaoVoz, RespostaVoz } from "../tipos.js";
 import { criarTranscritor } from "./transcricao.js";
 import { criarRoteador, pedidoDaVoz } from "./roteador.js";
+import { consumoIa } from "./consumo.js";
 
 const TAXA = 16000;
 const MAX_SEGUNDOS = 60;
@@ -19,7 +20,11 @@ export function rotasDeVoz(
   // Carrega sob demanda (1ª transcrição) ou pelo assistente quando a escuta contínua está ligada (montagem.ts, R5-03).
   const transcritor = criarTranscritor();
   const roteador = criarRoteador({
-    query,
+    // Cada pergunta ao Haiku conta no consumo de IA do dia.
+    query: (...args: Parameters<typeof query>) => {
+      consumoIa().registrar();
+      return query(...args);
+    },
     ambiente: () => {
       // O roteador usa o Haiku: só contas do Claude.
       const p = perfilDoRoteador(d.perfis.filter((x) => x.provedor === "claude"), perfilLogado);

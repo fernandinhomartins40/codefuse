@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EstadoAssistente, FaseAssistente, MensagemVozPainel, MensagemVozServidor, PreferenciasAssistente } from "../../../src/tipos";
 import { iniciarCaptura, PRECISA_GESTO } from "./gravador";
-import { aoTocar, lerQuadro, pararAudio, tocar } from "./reprodutor";
+import { aoTocar, bipe, lerQuadro, pararAudio, tocar } from "./reprodutor";
 import { falar, falarNoNavegador } from "./avisos";
 import { enderecoWs, post } from "./socket";
 
@@ -22,6 +22,7 @@ export type AvisoMicrofone = "permitir" | "bloqueado" | undefined;
 export function useAssistente() {
   const [estado, setEstado] = useState<EstadoAssistente | null>(null);
   const [fase, setFase] = useState<FaseAssistente>("parado");
+  const faseServidor = useRef<FaseAssistente>("parado"); // para o bipe de ativação
   const [tocando, setTocando] = useState(false);
   const [escuta, setEscuta] = useState(false); // microfone ligado
   const [aviso, setAviso] = useState<AvisoMicrofone>();
@@ -88,7 +89,12 @@ export function useAssistente() {
         } catch {
           return;
         }
-        if (m.tipo === "estado") setFase(m.fase);
+        if (m.tipo === "estado") {
+          // Ouviu "Fuseco": bipe curto de confirmação antes de escutar o pedido.
+          if (faseServidor.current === "em_espera" && (m.fase === "ouvindo" || m.fase === "pensando")) bipe();
+          faseServidor.current = m.fase;
+          setFase(m.fase);
+        }
         else if (m.tipo === "interromper") calar();
         else if (m.tipo === "voce") anotar({ de: "voce", texto: m.texto });
         else if (m.tipo === "assistente") {
@@ -235,7 +241,7 @@ export function useAssistente() {
     escuta,
     aviso,
     // Em conversa: o microfone ligado e o assistente fora da espera da palavra.
-    conversa: escuta && fase !== "parado",
+    conversa: escuta && fase !== "parado" && fase !== "em_espera",
     falas,
     erro,
     aberto,

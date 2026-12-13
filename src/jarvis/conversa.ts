@@ -6,6 +6,7 @@
 import type { FaseAssistente, MensagemVozPainel, MensagemVozServidor } from "../tipos.js";
 import type { Audio, Cerebro, Fala, Segmentador, Vad } from "./contratos.js";
 import { detectarAtivacao, ehDespedida } from "./ativacao.js";
+import { pedacosParaFalar } from "../voz/normalizar.js";
 
 const TAXA = 16000;
 const MIN_AMOSTRAS = TAXA * 0.25; // trechos menores são ruído
@@ -65,8 +66,8 @@ export function atenderVoz(d: DepsVoz) {
   const mudar = (f: FaseAssistente) => {
     if (f !== fase) json({ tipo: "estado", fase: (fase = f) });
   };
-  // "parado" com o microfone ligado = esperando a palavra; "ouvindo" = modo conversa.
-  const ociosa = () => mudar(modo === "conversa" ? "ouvindo" : "parado");
+  // "em_espera" = microfone ligado esperando a palavra (só escuta local); "ouvindo" = modo conversa; "parado" = microfone desligado.
+  const ociosa = () => mudar(modo === "conversa" ? "ouvindo" : seg ? "em_espera" : "parado");
   const tocando = () => Date.now() < tocaAte; // só com áudio tocando pode haver eco; pensando, não
 
   /** Mantém o modo conversa até `janelaMs` depois do fim do áudio; esgotado, volta a esperar a palavra. */
@@ -125,18 +126,21 @@ export function atenderVoz(d: DepsVoz) {
       const comAudio = fala?.estado().estado === "pronto";
       json({ tipo: "assistente", id, texto: t, audio: comAudio, ...(erro ? { erro } : {}) });
       if (!fala || !comAudio) return;
-      const i = indice++;
-      // Sintetiza em fila: a próxima frase fica pronta enquanto a anterior toca no painel.
-      audios = audios
-        .then(async () => {
-          if (!viva()) return;
-          const a = await fala.sintetizar(t, d.velocidade());
-          if (!viva()) return;
-          mudar("falando");
-          d.enviar(quadroDeAudio(id, i, a));
-          tocaAte = Math.max(tocaAte, Date.now()) + (a.amostras.length / a.taxa) * 1000;
-        })
-        .catch((e: Error) => console.error(`[jarvis] fala: ${e.message}`));
+      // Frase longa vai em pedaços (nas vírgulas): o primeiro toca enquanto o resto sintetiza.
+      for (const pedaco of pedacosParaFalar(t)) {
+        const i = indice++;
+        // Sintetiza em fila: o próximo pedaço fica pronto enquanto o anterior toca no painel.
+        audios = audios
+          .then(async () => {
+            if (!viva()) return;
+            const a = await fala.sintetizar(pedaco, d.velocidade());
+            if (!viva()) return;
+            mudar("falando");
+            d.enviar(quadroDeAudio(id, i, a));
+            tocaAte = Math.max(tocaAte, Date.now()) + (a.amostras.length / a.taxa) * 1000;
+          })
+          .catch((e: Error) => console.error(`[jarvis] fala: ${e.message}`));
+      }
     };
     const impedimento = d.impedimento();
     const cerebro = d.cerebro();
@@ -219,9 +223,11 @@ export function atenderVoz(d: DepsVoz) {
       void responder("", "Até mais.");
       return;
     }
+    // Só a palavra: o painel toca o bipe de confirmação (saída de "em_espera") e escuta o pedido até o silêncio.
+    if (!pedido.trim()) return entrarEmConversa();
     modo = "conversa";
     clearTimeout(prazo); // rearmado no fim da resposta
-    void responder(pedido, pedido.trim() ? undefined : "Pois não?");
+    void responder(pedido);
   }
 
   async function ligar(sim: boolean): Promise<void> {

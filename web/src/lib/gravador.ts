@@ -8,7 +8,9 @@ export const TAXA = 16000;
 
 /** Começa a gravar. Devolve a função que para e entrega o áudio em 16 kHz. */
 export async function iniciarGravacao(): Promise<() => Promise<Float32Array>> {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  });
   const ctx = new AudioContext();
   try {
     // Criado depois do pedido de permissão, o contexto pode nascer suspenso e não gravar nada.

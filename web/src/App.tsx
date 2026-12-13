@@ -101,7 +101,7 @@ export default function App() {
   }, [pararDeFalar]);
   if (estado) carregou.current = true;
 
-  const faixaAberta = assistente.aberto || assistente.conversa || assistente.fase !== "parado";
+  const faixaAberta = assistente.aberto || assistente.conversa || (assistente.fase !== "parado" && assistente.fase !== "em_espera");
   const projetos = useMemo(() => ordenar(estado?.projetos ?? []), [estado]);
   const aberto = projetos.find((p) => p.id === selecionado) ?? projetos[0];
   const login = useLogin(estado?.perfis ?? [], recarregar);

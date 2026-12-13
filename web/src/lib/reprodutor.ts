@@ -36,6 +36,24 @@ export function tocar(amostras: Float32Array, taxa: number, aviso = false): void
   avisar();
 }
 
+/** Som curto de confirmação: "ouvi a palavra, pode falar". Não conta como fala do assistente. */
+export function bipe(): void {
+  ctx ??= new AudioContext();
+  void ctx.resume();
+  const t = ctx.currentTime;
+  for (const [hz, inicio] of [[880, 0], [1320, 0.07]] as const) {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.frequency.value = hz;
+    g.gain.setValueAtTime(0.0001, t + inicio);
+    g.gain.exponentialRampToValueAtTime(0.12, t + inicio + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + inicio + 0.09);
+    o.connect(g).connect(ctx.destination);
+    o.start(t + inicio);
+    o.stop(t + inicio + 0.1);
+  }
+}
+
 /** Para tudo na hora, inclusive a voz do navegador usada como reserva. */
 export function pararAudio(): void {
   for (const f of fontes) {

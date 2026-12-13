@@ -14,9 +14,11 @@ import {
 } from "../chaves.js";
 import type { Transcritor } from "../voz/transcricao.js";
 import type { EstadoAssistente, EventoWs, PerfilResumo, PreferenciasAssistente } from "../tipos.js";
-import { VOZES_PIPER, type MensagemSalva, type VozPiper } from "./contratos.js";
+import { VOZ_PADRAO, VOZES, type Cerebro, type MensagemSalva, type Voz } from "./contratos.js";
 import { criarFala } from "../voz/fala.js";
 import { criarVad } from "../voz/vad.js";
+import { criarLocutor, rotasDoLocutor } from "../voz/locutor.js";
+import { consumoIa } from "../voz/consumo.js";
 import { criarCerebro } from "./cerebro.js";
 import { criarFerramentas, type SessaoFerramentas } from "./ferramentas.js";
 import { atenderVoz, quadroDeAudio } from "./conversa.js";
@@ -36,12 +38,12 @@ export interface DepsJarvis {
 /** Preferências válidas do voz.json; valores estranhos voltam ao padrão. */
 function preferencias(): PreferenciasAssistente {
   const c = lerConfigVoz() as ConfigVoz & { sempreOuvindo?: unknown; palavraAtivacao?: unknown; janelaConversaS?: unknown };
-  const voz = VOZES_PIPER.includes(c.voz as VozPiper) ? (c.voz as VozPiper) : "miro-high";
+  const voz = VOZES.includes(c.voz as Voz) ? (c.voz as Voz) : VOZ_PADRAO;
   const velocidade = typeof c.velocidade === "number" && c.velocidade >= 0.5 && c.velocidade <= 2 ? c.velocidade : 1;
   const modeloAssistente = typeof c.modeloAssistente === "string" && c.modeloAssistente ? c.modeloAssistente : undefined;
   const sempreOuvindo = c.sempreOuvindo !== false;
-  const palavraAtivacao = palavraValida(c.palavraAtivacao) ? c.palavraAtivacao.trim() : "Jarvis";
-  const janelaConversaS = janelaValida(c.janelaConversaS) ? c.janelaConversaS : 20;
+  const palavraAtivacao = palavraValida(c.palavraAtivacao) ? c.palavraAtivacao.trim() : "Fuseco";
+  const janelaConversaS = janelaValida(c.janelaConversaS) ? c.janelaConversaS : 10;
   return { voz, velocidade, modeloAssistente, sempreOuvindo, palavraAtivacao, janelaConversaS };
 }
 
@@ -50,7 +52,9 @@ const janelaValida = (s: unknown): s is number => typeof s === "number" && s >= 
 
 export function montarJarvis(app: express.Express, d: DepsJarvis) {
   const fala = criarFala({ voz: preferencias().voz });
-  const vad = criarVad();
+  const locutor = criarLocutor();
+  // Trechos de outra voz (TV, gente ao redor) param aqui, antes da transcrição, se o dono ensinou a voz dele.
+  const vad = criarVad({ aceitarTrecho: locutor.aceitar });
 
   const ferramentas = criarFerramentas({ sessoes: d.sessoes, perfis: d.resumoPerfis, liberar: d.liberar });
 
@@ -61,6 +65,8 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       temChaveFusai: lerChaveFusai() !== undefined,
       modelos: { fala: fala.estado(), vad: vad.estado() },
       preferencias: preferencias(),
+      locutor: locutor.estado(),
+      chamadasIaHoje: consumoIa().hoje(),
     };
   }
   const avisar = () => d.transmitir({ tipo: "assistente", estado: estado() });
@@ -75,6 +81,16 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       aoSalvarHistorico: salvarHistoricoJarvis,
     });
   let cerebro = novoCerebro();
+  // Cada pedido ao cérebro (IA paga) conta no consumo do dia; só chega aqui depois da palavra de ativação.
+  const cerebroContado = (): Cerebro => ({
+    ...cerebro,
+    conversar: (texto, eventos) => {
+      consumoIa().registrar();
+      avisar();
+      return cerebro.conversar(texto, eventos);
+    },
+  });
+  rotasDoLocutor(app, locutor, () => avisar());
 
   // Carrega sem travar: a primeira fala não paga o carregamento. São ~0,8 GB, então só quando a voz vai ser usada.
   const aquecer = () => {
@@ -93,7 +109,7 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
 
   app.post("/api/jarvis/preferencias", async (req, res) => {
     const { voz, velocidade, modeloAssistente, sempreOuvindo, palavraAtivacao, janelaConversaS } = req.body ?? {};
-    if (voz !== undefined && !VOZES_PIPER.includes(voz)) return void res.status(400).json({ erro: "Voz desconhecida." });
+    if (voz !== undefined && !VOZES.includes(voz)) return void res.status(400).json({ erro: "Voz desconhecida." });
     if (velocidade !== undefined && !(typeof velocidade === "number" && velocidade >= 0.5 && velocidade <= 2)) {
       return void res.status(400).json({ erro: "Velocidade deve ficar entre 0,5 e 2." });
     }
@@ -197,7 +213,7 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       },
       vad: () => vad,
       fala: () => fala,
-      cerebro: () => cerebro,
+      cerebro: cerebroContado,
       transcrever: async (a) => (await d.transcritor.transcrever(a, 16000)).texto,
       velocidade: () => preferencias().velocidade,
       impedimento: () => (lerChaveDeepSeek() === undefined ? SEM_CHAVE : undefined),
