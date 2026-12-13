@@ -154,6 +154,8 @@ export function registrarRotas(app: express.Express, d: DepsRotas): void {
 
   app.post(nasDuas("perfil"), gerir((req) => gestao.trocarConta(texto(req.params.id), texto(req.params.provedor) || undefined, req.body?.perfil)));
 
+  app.post(nasDuas("continuar-em"), gerir((req) => gestao.continuarEm(texto(req.params.id), texto(req.params.provedor) || undefined, req.body?.perfil)));
+
   app.post(nasDuas("nova-conversa"), (req, res) => {
     const s = obterAgente(req, res);
     if (!s) return;
