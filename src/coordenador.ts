@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DADOS, gravarAtomico, lerJsonDeDados } from "./config.js";
 import { criarTarefa, editarTarefa, listarTarefas, ondeParei, apagarTarefa } from "./plano.js";
 import { iaDeMidia, tipoDoArquivo, type PedidoMidia } from "./midia.js";
-import { NOME_PROVEDOR, type Provedor } from "./motores/contrato.js";
+import { NOME_PROVEDOR, PROVEDORES, type Provedor } from "./motores/contrato.js";
 import { iaDoCofre, type IaPaga } from "./ia.js";
 import { consumoIa } from "./voz/consumo.js";
 import { DADOS_DO_AGENTE } from "./jarvis/cerebro.js";
@@ -95,9 +95,10 @@ const MAX_PASSOS = 8;
 const SISTEMA_PLANO = `Você é o coordenador de um projeto no Fuseco. O dono pede algo; você divide em tarefas pequenas para as IAs do projeto.
 Tipos de tarefa: "codigo" (escrever código, arquivos de texto, comandos), "imagem" (gerar uma imagem), "video" (gerar um vídeo).
 Responda só com JSON, sem nada fora dele:
-{"resposta": "uma frase curta para o dono", "tarefas": [{"titulo": "até 80 letras", "tipo": "codigo", "instrucao": "instrução completa e autossuficiente para a IA", "depende": [1]}]}
+{"resposta": "uma frase curta para o dono", "tarefas": [{"titulo": "até 80 letras", "tipo": "codigo", "instrucao": "instrução completa e autossuficiente para a IA", "depende": [1], "ia": null}]}
 Regras: no máximo ${MAX_PASSOS} tarefas, junte o que for pequeno. Cada imagem ou vídeo é uma tarefa própria, com a descrição visual na instrução.
 "depende" lista os números (começando em 1) das tarefas anteriores cujo resultado esta usa; deixe vazio se não usa nenhum.
+"ia" só vale em tarefa de código: "claude", "codex" ou "antigravity" quando o dono disser qual IA faz aquela tarefa; nos outros casos, null.
 Se o pedido for só uma pergunta ou conversa, responda em "resposta" e deixe "tarefas" vazio.
 Português do Brasil, frases curtas, sem exclamação.`;
 
@@ -110,7 +111,7 @@ const OK = /^(?:ok|okay|pode|sim|comec\w*|manda|vai|bora|aprovado|segue)(?:[\s,.
 export const ehOk = (texto: string) => OK.test(semAcento(texto.trim()));
 
 /** JSON da resposta do modelo, mesmo dentro de ```json. Lança se não houver. */
-export function lerPlanoDoModelo(texto: string): { resposta: string; tarefas: { titulo: string; tipo: TipoPasso; instrucao: string; depende: number[] }[] } {
+export function lerPlanoDoModelo(texto: string): { resposta: string; tarefas: { titulo: string; tipo: TipoPasso; instrucao: string; depende: number[]; ia?: Provedor }[] } {
   const ini = texto.indexOf("{");
   const fim = texto.lastIndexOf("}");
   if (ini < 0 || fim < ini) throw new Error("O coordenador não entendeu a resposta da IA.");
@@ -122,6 +123,7 @@ export function lerPlanoDoModelo(texto: string): { resposta: string; tarefas: { 
       tipo: (["codigo", "imagem", "video"].includes(t?.tipo) ? t.tipo : "codigo") as TipoPasso,
       instrucao: String(t?.instrucao ?? t?.titulo ?? "").trim().slice(0, 4000),
       depende: (Array.isArray(t?.depende) ? t.depende : []).map(Number).filter((n: number) => Number.isInteger(n) && n >= 1 && n <= i),
+      ia: PROVEDORES.find((p) => p === String(t?.ia ?? "").trim().toLowerCase()),
     }))
     .filter((t: { titulo: string }) => t.titulo);
   return { resposta: String(bruto?.resposta ?? "").trim().slice(0, 600), tarefas };
@@ -161,9 +163,10 @@ export function criarCoordenador(d: DepsCoordenador) {
   }
   const avisarPlano = (id: string) => d.transmitir({ tipo: "plano", projetoId: id, ...estadoPlano(id) });
 
-  /** IA de cada tipo: código no Claude se ele está no projeto (senão a principal); mídia na IA de mídia do projeto. */
-  function iaDoTipo(p: ProjetoSessoes, tipo: TipoPasso): Provedor {
+  /** IA de cada tipo: código na que o dono pediu, no Claude se ele está no projeto ou na principal; mídia na IA de mídia do projeto. */
+  function iaDoTipo(p: ProjetoSessoes, tipo: TipoPasso, pedida?: Provedor): Provedor {
     if (tipo !== "codigo") return iaDeMidia(p.projeto, tipo);
+    if (pedida && p.agente(pedida)) return pedida;
     return p.agente("claude") ? "claude" : p.principal.provedor;
   }
 
@@ -219,7 +222,7 @@ export function criarCoordenador(d: DepsCoordenador) {
     }
     const passos: Passo[] = [];
     for (const t of plano.tarefas) {
-      const tarefa = criarTarefa(id, { titulo: t.titulo, provedor: iaDoTipo(p, t.tipo) });
+      const tarefa = criarTarefa(id, { titulo: t.titulo, provedor: iaDoTipo(p, t.tipo, t.ia) });
       passos.push({ tarefa: tarefa.id, tipo: t.tipo, instrucao: t.instrucao, depende: t.depende.map((n) => passos[n - 1].tarefa) });
     }
     const prop: Proposta = { pedido, passos };

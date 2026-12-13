@@ -59,6 +59,10 @@ async function tratar(m) {
         upd(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ Agent execution terminated due to error.\n" } });
         return ok({ stopReason: "end_turn" });
       }
+      if (t === "verificar-conta") {
+        upd(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ Verification Required\n" } });
+        return ok({ stopReason: "end_turn" });
+      }
       if (t === "esperar") return; // nunca responde: o teste cancela
       return ok({ stopReason: "end_turn" });
     }
@@ -175,6 +179,9 @@ test("sem login, chave recusada, limite e executável ausente viram mensagens cu
   const api2 = await turno("falha-api").p;
   assert.equal(api2.ok, false);
   assert.match(api2.erro!, /parou com erro/);
+  const ver = await turno("verificar-conta").p;
+  assert.equal(ver.ok, false);
+  assert.match(ver.erro!, /verificar esta conta/);
   const sem = criarMotorAntigravity(() => ({ exe: join(dir, "nao-existe.exe"), args: [] }));
   const r = await sem.executarTurno({ texto: "oi", pasta: dir, conta: { id: "a", pasta: dir }, sinal: new AbortController().signal, eventos: {} as any });
   assert.equal(r.ok, false);

@@ -186,6 +186,9 @@ export function criarMotorAntigravity(comando: () => ComandoBase = () => ({ exe:
       soltarTexto();
       if (op.sinal.aborted || r?.stopReason === "cancelled") return { ok: false, erro: "Interrompido." };
       // O agy 1.5.1 encerra com end_turn e só este texto quando a API falha (ex.: chave inválida); detalhes no log do agy.
+      // Conta barrada pela checagem de segurança do Google: o agy também encerra como se fosse sucesso, só com este aviso.
+      if (/^\W*Verification Required\W*$/i.test(ultimo))
+        return { ok: false, erro: "O Google pediu para verificar esta conta. Abra o Antigravity no terminal com o comando agy, mande um oi e siga o link de verificação." };
       if (/Agent execution terminated due to error/i.test(ultimo))
         return { ok: false, erro: `O Antigravity parou com erro. Detalhes em ${join(op.conta.pasta, "antigravity-cli", "log")}.` };
       if (r?.stopReason && r.stopReason !== "end_turn") return { ok: false, resumo: ultimo || undefined, erro: PARADAS[r.stopReason] ?? `O turno parou: ${r.stopReason}.` };

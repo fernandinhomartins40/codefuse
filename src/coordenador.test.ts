@@ -113,6 +113,13 @@ test("lerPlanoDoModelo aceita ```json, limita dependências às tarefas anterior
   assert.throws(() => lerPlanoDoModelo("sem json"));
 });
 
+test("a tarefa de código vai para a IA que o dono pediu; IA fora do projeto ou inventada cai no Claude", async () => {
+  const t = (titulo: string, ia: string | null) => ({ titulo, tipo: "codigo", instrucao: titulo, depende: [], ia });
+  const { c, id } = montar([JSON.stringify({ resposta: "", tarefas: [t("a", "codex"), t("b", null), t("c", "antigravity"), t("d", "gemini")] })]);
+  await c.receber(id, "o Codex faz a tarefa a");
+  assert.deepEqual(listarTarefas(id).map((x) => x.provedor), ["codex", "claude", "claude", "claude"]);
+});
+
 test("pedido vira plano proposto e nada vai às IAs antes do ok; depois do ok a imagem passa o caminho para o Claude", async () => {
   const { c, p, id, motores, eventos, midias, coordenador } = montar([PLANO_SOL]);
   await c.receber(id, "crie um arquivo ola.txt com uma frase e uma imagem pequena de um sol");
