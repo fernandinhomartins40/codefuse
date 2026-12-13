@@ -91,7 +91,7 @@ const sherpa = require(workerData.sherpa);
 let tts;
 try {
   tts = new sherpa.OfflineTts(workerData.config);
-  tts.generate({ text: "Oi.", sid: 0, speed: 1 }); // aquece: a primeira síntese custa o dobro
+  tts.generate({ text: "Oi.", sid: 0, speed: 1, enableExternalBuffer: false }); // aquece: a primeira síntese custa o dobro
   parentPort.postMessage({ tipo: "pronto", taxa: tts.sampleRate });
 } catch (e) {
   parentPort.postMessage({ tipo: "falha", mensagem: String((e && e.message) || e) });
