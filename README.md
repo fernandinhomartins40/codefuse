@@ -86,18 +86,9 @@ Para recriar o ícone a partir da marca do design: `powershell -ExecutionPolicy 
 - **Permissões.** Edições de arquivo são aceitas sozinhas. Comandos e outras ferramentas pedem Permitir ou Negar no painel.
 - **Segurança.** O servidor escuta só em `127.0.0.1`. O painel nunca lê as credenciais; só verifica se `.credentials.json` existe.
 
-## Sessões abertas no VS Code (hooks)
+## Hooks do VS Code (removidos)
 
-O painel recebe os hooks `Stop` e `Notification` do Claude Code em `POST /api/hooks`. Quando a pasta da sessão é a pasta de um projeto, o projeto mostra "Sessão aberta no VS Code" com a última mensagem e o painel avisa. Sessões em pastas que não são projetos são ignoradas, assim como as sessões do próprio painel.
-
-```powershell
-.\scripts\instalar-hooks.ps1                  # instala em todos os perfis
-.\scripts\instalar-hooks.ps1 -Perfil empresa  # só num perfil
-.\scripts\instalar-hooks.ps1 -Padrao          # também em %USERPROFILE%\.claude
-.\scripts\instalar-hooks.ps1 -Remover         # desfaz
-```
-
-O script faz backup do `settings.json` (`settings.json.bak-<data>`), não duplica e preserva os hooks que já existem. Com o painel fechado, o hook sai em silêncio. Reabra as sessões do VS Code depois de instalar.
+O painel não recebe mais os hooks das sessões abertas no VS Code: a rota `/api/hooks` e os scripts `instalar-hooks.ps1` e `enviar-hook.ps1` saíram. Se você instalou os hooks antes, tire à mão: em cada pasta de conta (`%USERPROFILE%\.claude-<id>`, e `%USERPROFILE%\.claude` se usou `-Padrao`), abra o `settings.json` e apague, dentro de `hooks.Stop` e `hooks.Notification`, as entradas cujo `command` tem `enviar-hook.ps1` (se o evento ficar vazio, apague o evento). O backup antigo (`settings.json.bak-<data>`) continua ao lado. Reabra as sessões do VS Code depois.
 
 ## Cobrança por projeto (chave de API)
 

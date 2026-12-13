@@ -16,7 +16,6 @@ import {
 } from "./config.js";
 import { ProjetoSessoes, type Sessao } from "./sessoes.js";
 import { lerChave } from "./chaves.js";
-import { lerHook, sessaoDoHook } from "./hooks.js";
 import { reavaliarEspera } from "./prioridade.js";
 import { rotasDeVoz } from "./voz/rotas.js";
 import { montarJarvis } from "./jarvis/montagem.js";
@@ -131,7 +130,7 @@ function estadoCompleto(): EstadoCompleto {
 }
 
 const app = express();
-// Host local em tudo (DNS rebinding); Origin do painel em tudo que age (CSRF). curl e hooks não mandam Origin.
+// Host local em tudo (DNS rebinding); Origin do painel em tudo que age (CSRF). curl não manda Origin.
 app.use((req, res, next) => {
   const leitura = req.method === "GET" || req.method === "HEAD";
   if (hostLocal(req.headers.host, PORTA) && (leitura || origemLocal(req.headers.origin, PORTA))) return next();
@@ -172,15 +171,6 @@ function liberar(projetoId: string, provedor?: Provedor): void {
   for (const a of alvos) liberados.add(a.id);
   reavaliar();
 }
-
-// RF-15: hooks Stop e Notification de sessões abertas fora do painel. cwd sem projeto é ignorado.
-app.post("/api/hooks", (req, res) => {
-  const hook = lerHook(req.body);
-  if (typeof hook === "string") return void res.status(400).json({ erro: hook });
-  const s = sessaoDoHook(hook, sessoes.values());
-  if (s) s.marcarExterna(hook.hook_event_name, hook.mensagem);
-  res.json({ ok: true, projeto: s?.projeto.id ?? null });
-});
 
 // RF-18: transcrição local e roteamento da fala para o projeto.
 const { transcritor } = rotasDeVoz(app, { sessoes, perfis, transmitir: (e) => transmitir(e) });

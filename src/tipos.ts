@@ -102,7 +102,6 @@ export interface ProjetoResumo {
   log: EntradaLog[]; // últimas 30 entradas
   cobranca: Cobranca;
   temChave: boolean; // há chave de API no Gerenciador de Credenciais; a chave nunca sai do servidor
-  externa?: { evento: "Stop" | "Notification"; mensagem: string; quando: number }; // RF-15: sessão aberta no VS Code
   agentes: AgenteResumo[];
   midia?: { imagem: Provedor; video: Provedor }; // IA que faz imagem e vídeo para as outras (gerar_imagem, gerar_video)
 }
@@ -121,7 +120,7 @@ export interface EstadoCompleto {
   projetos: ProjetoResumo[];
 }
 
-export type MotivoAtencao = "permissao" | "pronto" | "erro" | "espera" | "externa" | "limite";
+export type MotivoAtencao = "permissao" | "pronto" | "erro" | "espera" | "limite";
 
 /** Mensagens do servidor no WebSocket /ws. */
 export type EventoWs =
@@ -222,7 +221,6 @@ export type MensagemVozServidor =
  * POST /api/projetos/:id/midia              { imagem?: Provedor, video?: Provedor } -> ProjetoResumo  IA de mídia do projeto
  * POST /mcp                                 MCP local (gerar_imagem, gerar_video), Authorization: Bearer <chave do agente>
  * GET  /api/projetos/:id/linha              -> { entradas: EntradaLinha[] }  linha do tempo do projeto (404 sem projeto)
- * POST /api/hooks                           JSON dos hooks Stop e Notification do Claude Code (sessões externas)
  * GET  /api/voz/estado                      -> EstadoModeloVoz
  * POST /api/voz/baixar                      baixa o modelo (~490 MB); progresso no evento WebSocket "voz"
  * POST /api/voz/transcrever?aberto=<id>     corpo application/octet-stream: Float32 16 kHz mono, até 60 s -> RespostaVoz

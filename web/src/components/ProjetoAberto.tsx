@@ -9,7 +9,7 @@ import { usePlano } from "@/lib/plano";
 import { EquipeAgora } from "./Equipe";
 import { AvisoLimite } from "./AvisoLimite";
 import { api, mostrarErro, post, useLinha } from "@/lib/socket";
-import { agenteOcupado, CHAVE_API, hora, naMesmaPasta, NOME_PROVEDOR, ocupado, PROVEDORES, rotaAgente } from "@/lib/projetos";
+import { agenteOcupado, CHAVE_API, naMesmaPasta, NOME_PROVEDOR, ocupado, PROVEDORES, rotaAgente } from "@/lib/projetos";
 
 const CONFIRMA = "basis-full rounded-lg border border-line px-3 py-2.5 text-[13px] text-fg-2";
 
@@ -369,14 +369,6 @@ export function ProjetoAberto({
         <p className="dica m-0 border-b border-line px-5 py-1.5" role="status">
           {juntos.map((x) => NOME_PROVEDOR[x.provedor]).join(" e ")} estão na mesma pasta ao mesmo tempo, sem cópia isolada.
         </p>
-      )}
-
-      {p.externa && (
-        <div className="border-b border-line px-5 py-2 text-[13px] text-fg-2" role="status">
-          <span className="font-semibold">Sessão aberta no VS Code</span>
-          <span className="ml-2 font-mono text-xs text-fg-3">{hora(p.externa.quando)}</span>
-          {p.externa.mensagem && <p className="m-0 mt-0.5 line-clamp-2 text-fg-3">{p.externa.mensagem}</p>}
-        </div>
       )}
 
       {/* Onde parei: o resumo do plano ao abrir o projeto. */}

@@ -1,5 +1,5 @@
 // Qualquer página aberta no navegador consegue mandar POST para 127.0.0.1 (CSRF) ou apontar o próprio domínio
-// para cá (DNS rebinding). Só o painel, na porta dele, e clientes fora do navegador (curl, hooks) passam.
+// para cá (DNS rebinding). Só o painel, na porta dele, e clientes fora do navegador (curl) passam.
 
 const local = (hostname: string) => hostname === "127.0.0.1" || hostname === "localhost";
 
@@ -14,7 +14,7 @@ export function hostLocal(host: string | undefined, porta: number): boolean {
   }
 }
 
-/** Origin ausente (curl, hooks, app) passa; presente, só a do próprio painel. Barra o CSRF. */
+/** Origin ausente (curl, app) passa; presente, só a do próprio painel. Barra o CSRF. */
 export function origemLocal(origem: string | undefined, porta: number): boolean {
   if (origem === undefined) return true;
   try {

@@ -4,7 +4,7 @@ import { pedidoLocal } from "./origem.js";
 
 test("pedidoLocal aceita o painel e clientes sem Origin, recusa outros sites e DNS rebinding", () => {
   const p = 4777;
-  assert.equal(pedidoLocal({ host: "127.0.0.1:4777" }, p), true); // curl, hooks
+  assert.equal(pedidoLocal({ host: "127.0.0.1:4777" }, p), true); // curl
   assert.equal(pedidoLocal({ host: "localhost:4777", origin: "http://localhost:4777" }, p), true);
   assert.equal(pedidoLocal({ host: "127.0.0.1:4777", origin: "http://127.0.0.1:4777" }, p), true);
   assert.equal(pedidoLocal({ host: "127.0.0.1:4777", origin: "https://exemplo.com" }, p), false);

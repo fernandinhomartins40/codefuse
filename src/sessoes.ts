@@ -504,7 +504,6 @@ function motorIndisponivel(provedor: Provedor): Motor {
  */
 export class ProjetoSessoes extends EventEmitter {
   agentes: Sessao[] = [];
-  externa?: ProjetoResumo["externa"];
   /** Linha do tempo do projeto: todos os agentes, em ordem de chegada; só as últimas MAX_LINHA. */
   linha: EntradaLinha[];
 
@@ -587,13 +586,6 @@ export class ProjetoSessoes extends EventEmitter {
     for (const s of provedor ? this.agentes.filter((x) => x.provedor === provedor) : this.agentes) s.parar();
   }
 
-  /** RF-15: hook de uma sessão deste projeto aberta fora do painel (VS Code). */
-  marcarExterna(evento: "Stop" | "Notification", mensagem: string): void {
-    this.externa = { evento, mensagem: mensagem.slice(0, 600), quando: Date.now() };
-    this.emit("atencao", "externa", evento === "Stop" ? `${this.projeto.nome} terminou no VS Code` : mensagem.slice(0, 200));
-    this.emit("mudou");
-  }
-
   /**
    * IAs em paralelo: se outro agente já trabalha na mesma pasta, este passa para uma cópia isolada (git worktree,
    * branch codefuse/<projeto>-<provedor>), criada uma vez e guardada. Sem git ou fora de um repositório: avisa e segue junto.
@@ -643,7 +635,6 @@ export class ProjetoSessoes extends EventEmitter {
       log: p?.log.slice(-30) ?? [],
       cobranca: p?.cobranca ?? "assinatura",
       temChave: p?.temChave ?? false,
-      externa: this.externa,
       agentes,
       midia: { imagem: iaDeMidia(this.projeto, "imagem"), video: iaDeMidia(this.projeto, "video") },
     };
