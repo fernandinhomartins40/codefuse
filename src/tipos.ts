@@ -41,6 +41,19 @@ export interface EntradaLinha extends EntradaLog {
   detalhe: boolean; // true nas ferramentas: o painel mostra recolhido
 }
 
+export type EstadoTarefa = "falta" | "fazendo" | "feito" | "bloqueado";
+
+/** Uma tarefa do plano do projeto, em data/plano.json (projeto -> lista). Editada à mão pela aba Plano. */
+export interface Tarefa {
+  id: string;
+  titulo: string;
+  provedor?: Provedor; // IA responsável; sem ela, ninguém foi escolhido
+  estado: EstadoTarefa;
+  motivo?: string; // só em "bloqueado"
+  criadaEm: number; // epoch ms
+  atualizadaEm: number;
+}
+
 export interface PermissaoResumo {
   id: string;
   ferramenta: string; // ex.: "Bash"
@@ -91,6 +104,7 @@ export interface ProjetoResumo {
   temChave: boolean; // há chave de API no Gerenciador de Credenciais; a chave nunca sai do servidor
   externa?: { evento: "Stop" | "Notification"; mensagem: string; quando: number }; // RF-15: sessão aberta no VS Code
   agentes: AgenteResumo[];
+  midia?: { imagem: Provedor; video: Provedor }; // IA que faz imagem e vídeo para as outras (gerar_imagem, gerar_video)
 }
 
 export interface PerfilResumo {
@@ -115,6 +129,7 @@ export type EventoWs =
   | { tipo: "projeto"; projeto: ProjetoResumo }
   | { tipo: "linha"; projetoId: string; novas: EntradaLinha[] } // entradas novas da linha do tempo; ao conectar, use a rota
   | { tipo: "perfis"; perfis: PerfilResumo[] }
+  | { tipo: "plano"; projetoId: string; tarefas: Tarefa[]; resumo: string } // o plano inteiro depois de cada mudança
   | { tipo: "login"; perfil: string; fim: true } // a janela de login da conta fechou ou o login foi detectado; não vem ao cancelar
   | { tipo: "atencao"; projetoId: string; motivo: MotivoAtencao; texto: string; provedor?: Provedor } // provedor: agente que pediu
   | { tipo: "voz"; modelo: EstadoModeloVoz } // RF-18: progresso do download do modelo
@@ -201,6 +216,9 @@ export type MensagemVozServidor =
  *                                           -> { ok, arquivos }  (409 { erro, arquivos } se a pasta principal tem
  *                                           mudanças ou há conflito; o merge é desfeito, nada fica pela metade)
  * POST   /api/projetos/:id/agentes/:provedor/descartar-copia   remove a cópia isolada e o branch (409 se trabalhando)
+ * GET  /api/projetos/:id/midia?caminho=<arquivo>  imagem ou vídeo do projeto (ou da cópia isolada); 400 outro tipo, 404 fora
+ * POST /api/projetos/:id/midia              { imagem?: Provedor, video?: Provedor } -> ProjetoResumo  IA de mídia do projeto
+ * POST /mcp                                 MCP local (gerar_imagem, gerar_video), Authorization: Bearer <chave do agente>
  * GET  /api/projetos/:id/linha              -> { entradas: EntradaLinha[] }  linha do tempo do projeto (404 sem projeto)
  * POST /api/hooks                           JSON dos hooks Stop e Notification do Claude Code (sessões externas)
  * GET  /api/voz/estado                      -> EstadoModeloVoz

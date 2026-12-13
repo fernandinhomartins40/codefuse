@@ -4,7 +4,9 @@ import { basename, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { autorPadrao, type AgenteProjeto, type EstadoProjetoSalvo, type Perfil, type Projeto } from "./config.js";
 import type { AgenteResumo, Autor, EntradaLinha, EntradaLog, ProjetoResumo, Status } from "./tipos.js";
-import { NOME_PROVEDOR, type InfoLimite, type Motor, type Provedor, type RespostaPermissao } from "./motores/contrato.js";
+import { NOME_PROVEDOR, type InfoLimite, type Motor, type PedidoPermissao, type Provedor, type RespostaPermissao } from "./motores/contrato.js";
+import { acessoMcp } from "./mcp-acesso.js";
+import { iaDeMidia } from "./midia.js";
 import { lerChave as lerChaveDoCofre } from "./chaves.js";
 import { branchDa, criarCopia } from "./worktree.js";
 
@@ -306,6 +308,7 @@ export class Sessao extends EventEmitter {
         conta: this.perfil,
         chaveApi,
         sinal: abort.signal,
+        mcp: acessoMcp(this.id),
         eventos: {
           sessao: (id) => {
             if (id && id !== this.sessionId) {
@@ -409,6 +412,18 @@ export class Sessao extends EventEmitter {
       this.definirStatus("aguardando_permissao", `Quer rodar ${resumo}`);
       this.emit("atencao", "permissao", `${this.nome} pede permissão para usar ${ferramenta}`);
     });
+  }
+
+  /** Pedido de um turno de mídia (fora da fila): aparece no painel deste agente; depois o status volta ao de antes. */
+  async permissaoDeMidia(p: PedidoPermissao, sinal: AbortSignal): Promise<RespostaPermissao> {
+    const antes = { status: this.status, atividade: this.atividade };
+    const r = await this.pedirPermissao(p.ferramenta, p.resumo, p.podeSempre, sinal);
+    if (!this.emTurno && this.permissoes.size === 0) {
+      this.status = antes.status;
+      this.atividade = antes.atividade;
+      this.mudou();
+    }
+    return r;
   }
 
   private depoisDePermissao(): void {
@@ -626,6 +641,7 @@ export class ProjetoSessoes extends EventEmitter {
       temChave: p?.temChave ?? false,
       externa: this.externa,
       agentes,
+      midia: { imagem: iaDeMidia(this.projeto, "imagem"), video: iaDeMidia(this.projeto, "video") },
     };
   }
 }

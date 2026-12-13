@@ -408,6 +408,7 @@ export function criarGestao(d: DepsGestao) {
     login,
     cancelarLogin,
     listarPastas,
+    transmitir: d.transmitir, // para as rotas que avisam pelo /ws sem passar pela gestão (plano)
   };
 }
 

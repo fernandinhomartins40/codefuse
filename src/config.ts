@@ -31,6 +31,7 @@ export interface Projeto {
   pasta: string;
   prioridade: number;
   agentes: AgenteProjeto[]; // o primeiro é o principal (rotas antigas e campos antigos do resumo)
+  midia?: Partial<Record<"imagem" | "video", Provedor>>; // IA que faz imagem e vídeo; padrão imagem Codex, vídeo Claude
 }
 
 /** O que sobrevive a reinícios do servidor, por agente de cada projeto (RF-08). */

@@ -7,7 +7,7 @@ import {
   type SDKMessage,
   type SDKRateLimitInfo,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { InfoLimite, Motor, OpcoesTurno, ResultadoTurno } from "./contrato.js";
+import { NOME_MCP, type InfoLimite, type Motor, type OpcoesTurno, type ResultadoTurno } from "./contrato.js";
 import { ambienteDoPerfil, copiarHistoricoDaSessao } from "../perfis.js";
 import { acharClaude } from "../gestao-login.js";
 import { resumirEntrada } from "../sessoes.js";
@@ -51,6 +51,11 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
           settingSources: ["user", "project", "local"],
           // Opcional: usar o Claude Code instalado na máquina em vez do binário do SDK.
           pathToClaudeCodeExecutable: process.env.CLAUDE_EXECUTAVEL || undefined,
+          // MCP do codefuse: as ferramentas dele rodam sem pedido no painel (o turno de mídia pede o que precisar).
+          ...(op.mcp && {
+            mcpServers: { [NOME_MCP]: { type: "http", url: op.mcp.url, headers: { Authorization: `Bearer ${op.mcp.chave}` }, timeout: 1_800_000 } },
+            allowedTools: [`mcp__${NOME_MCP}`],
+          }),
           canUseTool: async (ferramenta, entrada, { signal, suggestions }): Promise<PermissionResult> => {
             const r = await op.eventos.pedirPermissao(
               { ferramenta, resumo: resumirEntrada(entrada), podeSempre: (suggestions?.length ?? 0) > 0 },

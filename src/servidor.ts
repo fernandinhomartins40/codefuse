@@ -26,6 +26,7 @@ import { contaLogada, motorDe } from "./motores/index.js";
 import type { Provedor } from "./motores/contrato.js";
 import { hostLocal, origemLocal, pedidoLocal } from "./origem.js";
 import { registrarPonte } from "./ponte.js";
+import { registrarMcp } from "./mcp.js";
 import type { EntradaLinha, EstadoCompleto, EventoWs, MotivoAtencao, PerfilResumo } from "./tipos.js";
 
 const PORTA = Number(process.env.PORTA ?? 4777);
@@ -153,6 +154,7 @@ const gestao = criarGestao({
 });
 registrarGestao(gestao);
 registrarRotas(app, { gestao, sessoes, persistir, reavaliar, liberar });
+registrarMcp(app, { sessoes, porta: PORTA, contexto: { motor: motorDe, logado: contaLogada, lerChave } }); // gerar_imagem e gerar_video
 
 /** "Rodar mesmo assim". Sem provedor: todos os agentes em espera do projeto. Lança se nenhum está em espera. */
 function liberar(projetoId: string, provedor?: Provedor): void {

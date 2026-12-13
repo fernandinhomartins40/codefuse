@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ContaMotor, InfoLimite, Motor, OpcoesTurno, PedidoPermissao, ResultadoTurno } from "./contrato.js";
+import { NOME_MCP, type AcessoMcp, type ContaMotor, type InfoLimite, type Motor, type OpcoesTurno, type PedidoPermissao, type ResultadoTurno } from "./contrato.js";
 import type * as P from "./codex-protocolo.js";
 import { ambienteLimpo } from "../perfis.js";
 import { edicaoLivre } from "./edicao.js";
@@ -30,6 +30,15 @@ const ARGS_API = [
   'model_providers.codefuse-api={name="OpenAI",base_url="https://api.openai.com/v1",env_key="OPENAI_API_KEY",wire_api="responses"}',
   "-c",
   'model_provider="codefuse-api"',
+];
+/** MCP do codefuse por HTTP; a chave vai pelo ambiente (CODEFUSE_MCP_CHAVE), não pela linha de comando.
+ *  tool_timeout_sec: um vídeo leva minutos (o padrão do Codex é 60 s). */
+export const VAR_CHAVE_MCP = "CODEFUSE_MCP_CHAVE";
+export const argsMcp = (mcp: AcessoMcp) => [
+  "-c", `mcp_servers.${NOME_MCP}.url="${mcp.url}"`,
+  "-c", `mcp_servers.${NOME_MCP}.bearer_token_env_var="${VAR_CHAVE_MCP}"`,
+  "-c", `mcp_servers.${NOME_MCP}.tool_timeout_sec=1800`,
+  "-c", `mcp_servers.${NOME_MCP}.default_tools_approval_mode="approve"`,
 ];
 const POLITICA = { approvalPolicy: "untrusted", sandbox: "workspace-write" } as const;
 
@@ -88,8 +97,10 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
   if (op.sinal.aborted) return { ok: false, erro: INTERROMPIDO };
   fs.mkdirSync(op.conta.pasta, { recursive: true });
   const exe = executavelCodex();
-  const args = ["app-server", ...ARGS_CONTA, ...(op.chaveApi ? ARGS_API : [])];
-  const opcoes = { cwd: op.pasta, env: ambienteCodex(op.conta, op.chaveApi), windowsHide: true };
+  const args = ["app-server", ...ARGS_CONTA, ...(op.chaveApi ? ARGS_API : []), ...(op.mcp ? argsMcp(op.mcp) : [])];
+  const env = ambienteCodex(op.conta, op.chaveApi);
+  if (op.mcp) env[VAR_CHAVE_MCP] = op.mcp.chave;
+  const opcoes = { cwd: op.pasta, env, windowsHide: true };
   // .mjs/.js = app-server falso dos testes
   const proc = /\.m?js$/.test(exe) ? spawn(process.execPath, [exe, ...args], opcoes) : spawn(exe, args, opcoes);
 

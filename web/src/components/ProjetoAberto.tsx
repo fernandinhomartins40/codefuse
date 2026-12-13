@@ -2,7 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AgenteResumo, PerfilResumo, ProjetoResumo, Provedor } from "../../../src/tipos";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ListTodo } from "lucide-react";
 import { Conversa } from "./Conversa";
+import { Plano } from "./Plano";
+import { usePlano } from "@/lib/plano";
 import { PedidoPermissao } from "./PedidoPermissao";
 import { api, mostrarErro, post } from "@/lib/socket";
 import { agenteOcupado, CHAVE_API, hora, naMesmaPasta, NOME_PROVEDOR, ocupado, primeiroPedido, PROVEDORES, rotaAgente } from "@/lib/projetos";
@@ -62,6 +65,8 @@ export function ProjetoAberto({
   const [logCompleto, setLogCompleto] = useState(false);
   const [texto, setTexto] = useState("");
   const [destino, setDestino] = useState<"projeto" | "assistente">("projeto");
+  const [vendoPlano, setVendoPlano] = useState(false);
+  const { plano, recarregar } = usePlano(p.id);
   const conversaRef = useRef<HTMLDivElement>(null);
   const focoNaCobranca = useRef(false); // o foco vai para o formulário, não volta ao botão ⋯
   const travado = agenteOcupado(a);
@@ -292,10 +297,13 @@ export function ProjetoAberto({
               <button
                 key={x.provedor}
                 type="button"
-                aria-current={x === a ? "true" : undefined}
-                onClick={() => onAba(x.provedor)}
+                aria-current={x === a && !vendoPlano ? "true" : undefined}
+                onClick={() => {
+                  setVendoPlano(false);
+                  onAba(x.provedor);
+                }}
                 className={`-mb-px flex items-center gap-1.5 border-0 border-b-2 bg-transparent px-2.5 py-1.5 text-[13px] ${
-                  x === a ? "border-fg font-semibold text-fg" : "border-transparent text-fg-2 hover:text-fg"
+                  x === a && !vendoPlano ? "border-fg font-semibold text-fg" : "border-transparent text-fg-2 hover:text-fg"
                 }`}
               >
                 <span className={`dot s-${x.status} mt-0 shrink-0`} aria-hidden="true" />
@@ -322,6 +330,17 @@ export function ProjetoAberto({
                 +
               </button>
             )}
+            <button
+              type="button"
+              aria-current={vendoPlano ? "true" : undefined}
+              onClick={() => setVendoPlano(true)}
+              className={`-mb-px flex items-center gap-1.5 border-0 border-b-2 bg-transparent px-2.5 py-1.5 text-[13px] ${
+                vendoPlano ? "border-fg font-semibold text-fg" : "border-transparent text-fg-2 hover:text-fg"
+              }`}
+            >
+              <ListTodo size={14} aria-hidden="true" />
+              Plano
+            </button>
           </div>
           <span className="row-sub min-w-0 flex-1 basis-24 px-2 text-xs" title={a.atividade}>
             {a.atividade}
@@ -356,7 +375,20 @@ export function ProjetoAberto({
         </div>
       )}
 
-      <div ref={conversaRef} role="log" aria-label={`Conversa de ${nomeAgente}`} className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-[18px] *:shrink-0">
+      {/* Onde parei: o resumo do plano ao abrir o projeto. */}
+      {!vendoPlano && plano && plano.tarefas.length > 0 && (
+        <div className="flex items-start gap-2 border-b border-line px-5 py-2 text-[13px] text-fg-2" role="status">
+          <p className="m-0 min-w-0 flex-1">
+            <span className="font-semibold text-fg">Onde parei.</span> {plano.resumo}
+          </p>
+          <button type="button" className="shrink-0 border-0 bg-transparent p-0 text-accent underline" onClick={() => setVendoPlano(true)}>
+            Ver plano
+          </button>
+        </div>
+      )}
+
+      {vendoPlano && <Plano projetoId={p.id} provedores={p.agentes.map((x) => x.provedor)} plano={plano} recarregar={() => void recarregar()} />}
+      <div ref={conversaRef} hidden={vendoPlano} role="log" aria-label={`Conversa de ${nomeAgente}`} className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-[18px] *:shrink-0">
         {a.log.length === 0 && <p className="dica">Nenhuma mensagem ainda. Escreva abaixo para começar.</p>}
         <Conversa log={a.log} logCompleto={logCompleto} />
         {a.permissoes.map((pd, i) => (
@@ -422,6 +454,7 @@ export function ProjetoAberto({
 
       {faixaVoz}
       <form
+        hidden={vendoPlano}
         className="flex items-center gap-2 border-t border-line px-4 py-3"
         onSubmit={(e) => {
           e.preventDefault();

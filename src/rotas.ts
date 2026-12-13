@@ -4,6 +4,7 @@ import type express from "express";
 import { salvarNoAgente } from "./config.js";
 import { apagarChave, chaveValida, FORMATO_CHAVE, gravarChave } from "./chaves.js";
 import { ErroGestao, type Gestao } from "./gestao.js";
+import { apagarPlano, apagarTarefa, criarTarefa, editarTarefa, ErroPlano, listarTarefas, ondeParei } from "./plano.js";
 import type { ProjetoSessoes, Sessao } from "./sessoes.js";
 import { PROVEDORES, type Provedor } from "./motores/contrato.js";
 
@@ -27,6 +28,7 @@ function gerir(acao: (req: express.Request) => unknown) {
       res.json((await acao(req)) ?? { ok: true });
     } catch (e) {
       if (e instanceof ErroGestao) return void res.status(e.status).json({ erro: e.message, ...(e.arquivos && { arquivos: e.arquivos }) });
+      if (e instanceof ErroPlano) return void res.status(e.status).json({ erro: e.message });
       throw e;
     }
   };
@@ -38,7 +40,14 @@ export function registrarRotas(app: express.Express, d: DepsRotas): void {
 
   app.post("/api/projetos", gerir((req) => gestao.criarProjeto(req.body ?? {})));
   app.patch("/api/projetos/:id", gerir((req) => gestao.editarProjeto(texto(req.params.id), req.body ?? {})));
-  app.delete("/api/projetos/:id", gerir((req) => gestao.removerProjeto(texto(req.params.id))));
+  app.delete(
+    "/api/projetos/:id",
+    gerir(async (req) => {
+      const r = await gestao.removerProjeto(texto(req.params.id));
+      apagarPlano(texto(req.params.id));
+      return r;
+    }),
+  );
   app.post("/api/projetos/:id/agentes", gerir((req) => gestao.adicionarAgente(texto(req.params.id), req.body ?? {})));
   app.delete("/api/projetos/:id/agentes/:provedor", gerir((req) => gestao.removerAgente(texto(req.params.id), texto(req.params.provedor))));
   app.post("/api/projetos/:id/agentes/:provedor/juntar", gerir((req) => gestao.juntar(texto(req.params.id), texto(req.params.provedor))));
@@ -71,6 +80,27 @@ export function registrarRotas(app: express.Express, d: DepsRotas): void {
     if (!p) return void res.status(404).json({ erro: "Projeto não encontrado." });
     res.json({ entradas: p.linha });
   });
+
+  // Plano do projeto. Escrita passa pela conferência de Origin do servidor, como as outras rotas que agem.
+  /** Confere o projeto, faz a mudança e avisa o plano inteiro pelo /ws. */
+  const noPlano = (acao: (id: string, req: express.Request) => unknown) =>
+    gerir((req) => {
+      const id = texto(req.params.id);
+      if (!d.sessoes.has(id)) throw new ErroPlano(404, "Projeto não encontrado.");
+      const r = acao(id, req);
+      const tarefas = listarTarefas(id);
+      gestao.transmitir({ tipo: "plano", projetoId: id, tarefas, resumo: ondeParei(tarefas) });
+      return r;
+    });
+  app.get("/api/projetos/:id/plano", (req, res) => {
+    const id = texto(req.params.id);
+    if (!d.sessoes.has(id)) return void res.status(404).json({ erro: "Projeto não encontrado." });
+    const tarefas = listarTarefas(id);
+    res.json({ tarefas, resumo: ondeParei(tarefas) });
+  });
+  app.post("/api/projetos/:id/plano", noPlano((id, req) => criarTarefa(id, req.body ?? {})));
+  app.patch("/api/projetos/:id/plano/:tarefa", noPlano((id, req) => editarTarefa(id, texto(req.params.tarefa), req.body ?? {})));
+  app.delete("/api/projetos/:id/plano/:tarefa", noPlano((id, req) => apagarTarefa(id, texto(req.params.tarefa))));
 
   app.post(nasDuas("mensagem"), (req, res) => {
     const s = obterAgente(req, res);

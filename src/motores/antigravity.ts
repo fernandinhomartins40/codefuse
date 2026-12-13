@@ -1,9 +1,9 @@
 // Motor do Antigravity (Google): `agy acp`, Agent Client Protocol por stdio (cliente em ./acp.ts).
 // Verificado com o agy 1.5.1 no Windows 11 (instalador oficial em %LOCALAPPDATA%\agy\bin\agy.exe).
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
-import type { ContaMotor, Motor, OpcoesTurno, ResultadoTurno } from "./contrato.js";
+import { NOME_MCP, type AcessoMcp, type ContaMotor, type Motor, type OpcoesTurno, type ResultadoTurno } from "./contrato.js";
 import { ClienteAcp, ErroRpc, metodoInexistente } from "./acp.js";
 import { ambienteLimpo } from "../perfis.js";
 import { edicaoLivre } from "./edicao.js";
@@ -35,6 +35,28 @@ export function ambienteAntigravity(chaveApi?: string): NodeJS.ProcessEnv {
 // <pasta>\antigravity-cli e <pasta>\config sem tocar em %USERPROFILE%\.gemini.
 const argsConta = (conta: ContaMotor) => ["acp", "--gemini-dir", conta.pasta];
 
+/**
+ * MCP do codefuse em <pasta da conta>\config\mcp_config.json (o agy lê dali com --gemini-dir), mantendo os outros
+ * servidores do arquivo. Sem mcp, tira só a entrada do codefuse.
+ * shortcut: a chave fica no arquivo enquanto o servidor roda (o agy não lê MCP do session/new); some no próximo turno sem MCP.
+ */
+export function gravarMcpAntigravity(conta: ContaMotor, mcp?: AcessoMcp): void {
+  const arquivo = join(conta.pasta, "config", "mcp_config.json");
+  const texto = existsSync(arquivo) ? readFileSync(arquivo, "utf8").replace(/^﻿/, "") : "";
+  let atual: any;
+  try {
+    atual = texto.trim() ? JSON.parse(texto) : {};
+  } catch {
+    return; // JSON do usuário inválido: não sobrescreve
+  }
+  const servidores = { ...(atual.mcpServers ?? {}) };
+  if (mcp) servidores[NOME_MCP] = { serverUrl: mcp.url, headers: { Authorization: `Bearer ${mcp.chave}` } };
+  else if (!(NOME_MCP in servidores)) return;
+  else delete servidores[NOME_MCP];
+  mkdirSync(join(conta.pasta, "config"), { recursive: true });
+  writeFileSync(arquivo, JSON.stringify({ ...atual, mcpServers: servidores }, null, 2));
+}
+
 function resumoDaFerramenta(t: any): string {
   const e = t?.rawInput;
   const direto = e?.command ?? e?.cmd ?? e?.CommandLine ?? e?.path ?? e?.file_path ?? e?.TargetFile ?? t?.locations?.[0]?.path;
@@ -62,6 +84,11 @@ export function criarMotorAntigravity(comando: () => ComandoBase = () => ({ exe:
   async function executarTurno(op: OpcoesTurno): Promise<ResultadoTurno> {
     if (op.sinal.aborted) return { ok: false, erro: "Interrompido." };
     const base = comando();
+    try {
+      gravarMcpAntigravity(op.conta, op.mcp);
+    } catch {
+      // sem gravar o MCP o turno segue, só sem gerar_imagem e gerar_video
+    }
     const fim = new AbortController(); // cancela pedidos de permissão abertos
     const ferramentas = new Map<string, any>(); // toolCallId -> último estado conhecido
     let sessionId: string | undefined;

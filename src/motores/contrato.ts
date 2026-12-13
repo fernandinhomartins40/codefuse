@@ -41,6 +41,13 @@ export interface EventosTurno {
   limite(info: InfoLimite): void;
 }
 
+/** MCP local do codefuse (gerar_imagem, gerar_video): só em 127.0.0.1, chave do agente só em memória. */
+export interface AcessoMcp {
+  url: string;
+  chave: string; // vai como Authorization: Bearer <chave>
+}
+export const NOME_MCP = "codefuse";
+
 export interface OpcoesTurno {
   texto: string;
   pasta: string; // cwd do projeto (ou da cópia isolada)
@@ -49,6 +56,7 @@ export interface OpcoesTurno {
   chaveApi?: string; // só no modo api do projeto; lida do cofre na hora
   sinal: AbortSignal; // Parar
   eventos: EventosTurno;
+  mcp?: AcessoMcp; // sem ele, o turno roda sem as ferramentas do codefuse (turnos de mídia e testes)
 }
 
 export interface ResultadoTurno {

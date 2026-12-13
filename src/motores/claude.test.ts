@@ -78,3 +78,13 @@ test("sessão filha não herda a sessão do Claude Code que abriu o codefuse nem
     for (const k of Object.keys(herdadas)) delete process.env[k];
   }
 });
+
+test("MCP do codefuse vai em mcpServers com a chave no cabeçalho e as ferramentas liberadas", async () => {
+  let opcoes: any;
+  const m = criarMotorClaude(((q: any) => ((opcoes = q.options), (async function* () {})())) as never);
+  await m.executarTurno({ ...turno, mcp: { url: "http://127.0.0.1:1/mcp", chave: "k" } });
+  assert.deepEqual(opcoes.mcpServers.codefuse, { type: "http", url: "http://127.0.0.1:1/mcp", headers: { Authorization: "Bearer k" }, timeout: 1_800_000 });
+  assert.deepEqual(opcoes.allowedTools, ["mcp__codefuse"]);
+  await m.executarTurno(turno);
+  assert.equal(opcoes.mcpServers, undefined);
+});
