@@ -1,7 +1,8 @@
 // Palavra de ativação ("Jarvis"): decide, só com o texto transcrito localmente, se a fala é para o assistente.
 // Nada sai do computador antes de passar por aqui.
 
-const VOCATIVOS = new Set(["ei", "eis", "ey", "hei", "hey", "oi", "ok", "okay", "ola", "alo", "e", "fala"]);
+// "no" e "eu" não são vocativos: o Parakeet os inventa antes da palavra ("No Fuseco, como estão...").
+const VOCATIVOS = new Set(["no", "eu", "ei", "eis", "ey", "hei", "hey", "oi", "ok", "okay", "ola", "alo", "e", "fala"]);
 const DESPEDIDAS = new Set([
   "obrigado", "obrigada", "muito obrigado", "muito obrigada", "valeu", "tchau", "pode parar", "para", "pare",
   "ate mais", "ate logo", "so isso", "e so isso", "era isso", "era so isso", "pode ir", "chega", "encerrar", "dispensado",
