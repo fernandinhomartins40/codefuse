@@ -14,10 +14,31 @@ export type Status =
 
 export type Cobranca = "assinatura" | "api"; // RF-16
 
+/** Quem fala numa entrada: a IA (pelo provedor), você, o coordenador (orquestrador do projeto) ou o sistema. */
+export type Autor = Provedor | "voce" | "coordenador" | "sistema";
+
+/**
+ * Uma entrada do log de um agente. O texto passa por ocultarSegredos antes de entrar: chave, token ou senha
+ * nunca chegam ao log, ao data/ nem ao painel.
+ * estado.json antigo não tinha autor: migrarEstado (config.ts) preenche pelo tipo e pelo provedor do agente.
+ */
 export interface EntradaLog {
   tipo: "voce" | "claude" | "ferramenta" | "sistema"; // "claude" = resposta do agente, de qualquer provedor
+  autor: Autor; // "claude" e "ferramenta": o provedor do agente; "voce": você ou o coordenador; "sistema": o codefuse
   texto: string;
   quando: number; // epoch ms
+  arquivo?: string; // só em "ferramenta": o arquivo que a ferramenta tocou, como o motor mandou
+}
+
+/**
+ * Linha do tempo do projeto: as entradas de todos os agentes juntas, em ordem de chegada (quando crescente).
+ * Guardada em data/linha-do-tempo.json (projeto -> lista), só as últimas MAX_LINHA (300) por projeto.
+ * Sem o arquivo (estado antigo), começa com os logs salvos dos agentes juntados por quando.
+ */
+export interface EntradaLinha extends EntradaLog {
+  n: number; // sequência do projeto, crescente: junta a rota e o socket sem repetir (descarte n <= o último visto)
+  agente: Provedor; // conversa onde a entrada aconteceu; em "voce", o agente que recebeu a mensagem
+  detalhe: boolean; // true nas ferramentas: o painel mostra recolhido
 }
 
 export interface PermissaoResumo {
@@ -44,6 +65,7 @@ export interface AgenteResumo {
   temChave: boolean;
   pasta: string; // onde o agente trabalha: a cópia isolada ou a pasta do projeto
   isolado: boolean; // trabalha numa cópia isolada (git worktree, branch codefuse/<projeto>-<provedor>)
+  arquivo?: string; // arquivo em que mexe agora: o da última ferramenta do turno em andamento (quadro Equipe agora)
 }
 
 /**
@@ -91,6 +113,7 @@ export type MotivoAtencao = "permissao" | "pronto" | "erro" | "espera" | "extern
 export type EventoWs =
   | ({ tipo: "estado" } & EstadoCompleto) // enviado ao conectar
   | { tipo: "projeto"; projeto: ProjetoResumo }
+  | { tipo: "linha"; projetoId: string; novas: EntradaLinha[] } // entradas novas da linha do tempo; ao conectar, use a rota
   | { tipo: "perfis"; perfis: PerfilResumo[] }
   | { tipo: "login"; perfil: string; fim: true } // a janela de login da conta fechou ou o login foi detectado; não vem ao cancelar
   | { tipo: "atencao"; projetoId: string; motivo: MotivoAtencao; texto: string; provedor?: Provedor } // provedor: agente que pediu
@@ -178,6 +201,7 @@ export type MensagemVozServidor =
  *                                           -> { ok, arquivos }  (409 { erro, arquivos } se a pasta principal tem
  *                                           mudanças ou há conflito; o merge é desfeito, nada fica pela metade)
  * POST   /api/projetos/:id/agentes/:provedor/descartar-copia   remove a cópia isolada e o branch (409 se trabalhando)
+ * GET  /api/projetos/:id/linha              -> { entradas: EntradaLinha[] }  linha do tempo do projeto (404 sem projeto)
  * POST /api/hooks                           JSON dos hooks Stop e Notification do Claude Code (sessões externas)
  * GET  /api/voz/estado                      -> EstadoModeloVoz
  * POST /api/voz/baixar                      baixa o modelo (~490 MB); progresso no evento WebSocket "voz"

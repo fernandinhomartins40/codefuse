@@ -2,8 +2,8 @@ import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { AgenteProjeto, EstadoProjetoSalvo, Perfil, Projeto } from "./config.js";
-import type { AgenteResumo, EntradaLog, ProjetoResumo, Status } from "./tipos.js";
+import { autorPadrao, type AgenteProjeto, type EstadoProjetoSalvo, type Perfil, type Projeto } from "./config.js";
+import type { AgenteResumo, Autor, EntradaLinha, EntradaLog, ProjetoResumo, Status } from "./tipos.js";
 import { NOME_PROVEDOR, type InfoLimite, type Motor, type Provedor, type RespostaPermissao } from "./motores/contrato.js";
 import { lerChave as lerChaveDoCofre } from "./chaves.js";
 import { branchDa, criarCopia } from "./worktree.js";
@@ -31,6 +31,7 @@ const agendarPadrao: Agendar = (fn, ms) => {
 };
 
 const MAX_LOG = 80;
+export const MAX_LINHA = 300; // entradas da linha do tempo guardadas por projeto
 export const MENSAGEM_RETOMADA = "Continue de onde parou.";
 
 /**
@@ -38,6 +39,7 @@ export const MENSAGEM_RETOMADA = "Continue de onde parou.";
  * Eventos:
  * - "mudou" ()                                  qualquer mudança visível no resumo
  * - "persistir" ()                              sessionId, log ou cópia isolada mudaram (RF-08)
+ * - "registro" (entrada: EntradaLog)            entrada nova no log (vai para a linha do tempo do projeto)
  * - "atencao" (motivo, texto)                   MotivoAtencao
  * - "uso" (perfilId, percentual, renovaEm?)     uso da conta em modo assinatura; exibição e espera do RF-17, nunca escolha de conta
  */
@@ -51,6 +53,7 @@ export class Sessao extends EventEmitter {
   pausadoAte?: number;
   temChave = false; // definido pelo servidor; a chave em si nunca fica aqui
   copia?: string; // pasta da cópia isolada (git worktree), quando houver
+  arquivo?: string; // arquivo da última ferramenta do turno em andamento; some quando o turno acaba
   private espera?: string; // RF-17: motivo da espera, definido pelo servidor
   private fila: string[] = [];
   private permissoes = new Map<string, PermissaoPendente>();
@@ -143,6 +146,7 @@ export class Sessao extends EventEmitter {
       temChave: this.temChave,
       pasta: this.pastaEfetiva,
       isolado: this.copia !== undefined,
+      ...(this.arquivo && { arquivo: this.arquivo }),
     };
   }
 
@@ -151,9 +155,9 @@ export class Sessao extends EventEmitter {
   }
 
   /** Põe a mensagem na fila (RF-07). Devolve a promessa do turno iniciado, se houver. */
-  enviar(texto: string): Promise<void> {
+  enviar(texto: string, autor: "voce" | "coordenador" = "voce"): Promise<void> {
     this.fila.push(texto);
-    this.registrar("voce", texto);
+    this.registrar("voce", texto, { autor });
     // Pausado por limite: a mensagem espera a retomada na mesma conta. Em espera (RF-17): espera a liberação.
     if (this.ocupado || this.status === "pausado_limite" || this.status === "em_espera") return Promise.resolve();
     return this.processarFila();
@@ -256,6 +260,10 @@ export class Sessao extends EventEmitter {
       await this.turno(texto);
     } finally {
       this.emTurno = false;
+      if (this.arquivo) {
+        this.arquivo = undefined;
+        this.mudou();
+      }
     }
     // Depois de um erro a fila fica parada: o erro tende a se repetir (sem login, sem chave, pasta sumida) e a
     // mensagem seguinte pode depender da que falhou. Ela segue, na ordem, quando o usuário mandar outra mensagem.
@@ -309,7 +317,9 @@ export class Sessao extends EventEmitter {
             if (t.trim()) this.registrar("claude", t);
           },
           ferramenta: (nome, entrada) => {
-            this.registrar("ferramenta", `${nome} ${resumirEntrada(entrada)}`);
+            const arquivo = arquivoDaFerramenta(entrada);
+            if (arquivo) this.arquivo = arquivo;
+            this.registrar("ferramenta", `${nome} ${resumirEntrada(entrada)}`, { arquivo });
             if (this.status === "trabalhando") this.atividade = descreverFerramenta(nome, entrada);
           },
           pedirPermissao: (p, sinal) => this.pedirPermissao(p.ferramenta, p.resumo, p.podeSempre, sinal),
@@ -408,9 +418,13 @@ export class Sessao extends EventEmitter {
     else this.mudou();
   }
 
-  registrar(tipo: EntradaLog["tipo"], texto: string): void {
-    this.log.push({ tipo, texto: texto.slice(0, 2000), quando: Date.now() });
+  /** Sem autor: pelo tipo (voce, sistema) ou o provedor do agente (claude, ferramenta). */
+  registrar(tipo: EntradaLog["tipo"], texto: string, extra: { autor?: Autor; arquivo?: string } = {}): void {
+    const entrada: EntradaLog = { tipo, autor: extra.autor ?? autorPadrao(tipo, this.provedor), texto: ocultarSegredos(texto).slice(0, 2000), quando: Date.now() };
+    if (extra.arquivo) entrada.arquivo = ocultarSegredos(extra.arquivo).slice(0, 300);
+    this.log.push(entrada);
     if (this.log.length > MAX_LOG) this.log.splice(0, this.log.length - MAX_LOG);
+    this.emit("registro", entrada);
     this.emit("persistir");
     this.mudou();
   }
@@ -443,6 +457,7 @@ export interface DepsProjeto {
   motor(provedor: Provedor): Motor | undefined;
   salvo?(provedor: Provedor): EstadoProjetoSalvo | undefined;
   sessao?: Omit<Dependencias, "antesDoTurno">; // agendar e lerChave, nos testes
+  linha?: EntradaLinha[]; // linha do tempo salva; sem ela, começa dos logs salvos dos agentes
 }
 
 /** Motor que só explica por que o agente não roda (motor ausente nesta versão). */
@@ -466,14 +481,26 @@ function motorIndisponivel(provedor: Provedor): Motor {
  * - "atencao" (motivo, texto, provedor)
  * - "uso" (perfilId, percentual, renovaEm?)
  * - "agente" (sessao)                           agente novo adicionado
+ * - "linha" (entrada: EntradaLinha)             entrada nova na linha do tempo
  */
 export class ProjetoSessoes extends EventEmitter {
   agentes: Sessao[] = [];
   externa?: ProjetoResumo["externa"];
+  /** Linha do tempo do projeto: todos os agentes, em ordem de chegada; só as últimas MAX_LINHA. */
+  linha: EntradaLinha[];
 
   constructor(public projeto: Projeto, private d: DepsProjeto) {
     super();
     for (const a of projeto.agentes) this.abrir(a);
+    this.linha = d.linha?.slice(-MAX_LINHA) ?? juntarLogs(this.agentes);
+  }
+
+  private anotar(s: Sessao, e: EntradaLog): void {
+    const n = (this.linha.at(-1)?.n ?? 0) + 1;
+    const entrada: EntradaLinha = { ...e, n, agente: s.provedor, detalhe: e.tipo === "ferramenta" };
+    this.linha.push(entrada);
+    if (this.linha.length > MAX_LINHA) this.linha.splice(0, this.linha.length - MAX_LINHA);
+    this.emit("linha", entrada);
   }
 
   private abrir(agente: AgenteProjeto): Sessao {
@@ -485,6 +512,7 @@ export class ProjetoSessoes extends EventEmitter {
       antesDoTurno: (x) => this.antesDoTurno(x),
     });
     s.on("mudou", () => this.emit("mudou"));
+    s.on("registro", (e: EntradaLog) => this.anotar(s, e));
     s.on("persistir", () => this.emit("persistir", s));
     s.on("atencao", (motivo: string, texto: string) => this.emit("atencao", motivo, texto, s.provedor));
     s.on("uso", (...a: unknown[]) => this.emit("uso", ...a));
@@ -600,6 +628,34 @@ export class ProjetoSessoes extends EventEmitter {
       agentes,
     };
   }
+}
+
+/** Estado antigo sem linha do tempo: os logs salvos dos agentes, juntados por quando. */
+function juntarLogs(agentes: Sessao[]): EntradaLinha[] {
+  return agentes
+    .flatMap((s) => s.log.map((e) => ({ ...e, agente: s.provedor, detalhe: e.tipo === "ferramenta" })))
+    .sort((a, b) => a.quando - b.quando)
+    .slice(-MAX_LINHA)
+    .map((e, i) => ({ ...e, n: i + 1 }));
+}
+
+/** Caminho do arquivo que a ferramenta toca: Claude (file_path, notebook_path, path), Codex (arquivos), Antigravity (locations). */
+export function arquivoDaFerramenta(entrada: unknown): string | undefined {
+  if (!entrada || typeof entrada !== "object") return undefined;
+  const e = entrada as Record<string, any>;
+  const c = e.file_path ?? e.notebook_path ?? e.path ?? e.TargetFile ?? e.arquivos?.[0] ?? e.locations?.[0]?.path;
+  return typeof c === "string" && c ? c : undefined;
+}
+
+/**
+ * Troca por *** o que parece chave, token ou senha: sk-ant-, sk-, AIza, ghp_, xox?-, Bearer e NOME_KEY=valor.
+ * Aplicado em todo texto que entra no log e na linha do tempo.
+ */
+export function ocultarSegredos(texto: string): string {
+  return texto
+    .replace(/\b(sk-ant-|sk-|AIza|gh[pousr]_|xox[abprs]-)[A-Za-z0-9_-]{16,}/g, "$1***")
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/-]{16,}=*/gi, "$1***")
+    .replace(/\b([A-Za-z_]*(?:api[_-]?key|token|secret|password|passwd|senha)[A-Za-z_]*)(\s*[:=]\s*["']?)[^\s"'&]{6,}/gi, "$1$2***");
 }
 
 function hora(ms: number): string {

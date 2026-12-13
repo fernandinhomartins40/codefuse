@@ -2,7 +2,7 @@ import { readFileSync, existsSync, mkdirSync, renameSync, rmSync, openSync, writ
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Cobranca, EntradaLog } from "./tipos.js";
+import type { Autor, Cobranca, EntradaLinha, EntradaLog } from "./tipos.js";
 import { PROVEDORES, type Provedor } from "./motores/contrato.js";
 
 export const RAIZ = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -58,13 +58,22 @@ export function migrarProjeto(p: Projeto & { perfil?: string; cobranca?: Cobranc
   return { ...resto, agentes: [{ provedor: "claude", perfil: perfil ?? "", ...(cobranca && { cobranca }) }] };
 }
 
-/** estado.json antigo guardava o estado direto no projeto: era o do Claude. */
+/** Autor de uma entrada sem autor (estado.json antigo): sai do tipo e do provedor do agente dono do log. */
+export function autorPadrao(tipo: EntradaLog["tipo"], provedor: Provedor): Autor {
+  return tipo === "voce" || tipo === "sistema" ? tipo : provedor;
+}
+
+/** estado.json antigo guardava o estado direto no projeto: era o do Claude. Entradas sem autor ganham o autor pelo tipo. */
 export function migrarEstado(bruto: unknown): EstadoSalvo {
   const saida: EstadoSalvo = {};
   if (!bruto || typeof bruto !== "object") return saida;
   for (const [id, e] of Object.entries(bruto as Record<string, any>)) {
     if (!e || typeof e !== "object") continue;
-    saida[id] = Object.keys(e).some(ehProvedor) ? e : { claude: e };
+    const porProvedor: EstadoSalvo[string] = Object.keys(e).some(ehProvedor) ? e : { claude: e };
+    for (const [provedor, estado] of Object.entries(porProvedor) as [Provedor, EstadoProjetoSalvo][]) {
+      if (Array.isArray(estado?.log)) estado.log = estado.log.map((x) => (x.autor ? x : { ...x, autor: autorPadrao(x.tipo, provedor) }));
+    }
+    saida[id] = porProvedor;
   }
   return saida;
 }
@@ -169,6 +178,26 @@ export function salvarEstado(estado: EstadoSalvo): void {
     gravarAtomico(ARQUIVO_ESTADO, JSON.stringify(estado, null, 2));
   } catch (e) {
     console.error(`Falha ao gravar data/estado.json: ${(e as Error).message}`);
+  }
+}
+
+/** data/linha-do-tempo.json: projeto -> linha do tempo (EntradaLinha). Sem segredos: o texto já vem limpo do registrar. */
+const ARQUIVO_LINHA = () => join(DADOS, "data", "linha-do-tempo.json");
+
+export function lerLinhas(): Record<string, EntradaLinha[]> {
+  const bruto = lerJsonDeDados(ARQUIVO_LINHA());
+  const saida: Record<string, EntradaLinha[]> = {};
+  if (!bruto || typeof bruto !== "object") return saida;
+  for (const [id, l] of Object.entries(bruto)) if (Array.isArray(l)) saida[id] = l;
+  return saida;
+}
+
+/** Nunca lança, como salvarEstado. */
+export function salvarLinhas(linhas: Record<string, EntradaLinha[]>): void {
+  try {
+    gravarAtomico(ARQUIVO_LINHA(), JSON.stringify(linhas));
+  } catch (e) {
+    console.error(`Falha ao gravar data/linha-do-tempo.json: ${(e as Error).message}`);
   }
 }
 

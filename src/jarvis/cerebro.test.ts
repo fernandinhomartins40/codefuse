@@ -81,7 +81,7 @@ function coletor() {
 
 const projeto = (id: string, nome: string, extra: Partial<ProjetoResumo> = {}): ProjetoResumo => ({
   id, nome, pasta: "C:\\dev\\" + id, prioridade: 1, perfil: "pessoal", status: "pronto", atividade: "", ultimoResumo: "Testes passaram.",
-  atualizadoEm: 0, filaPendente: 0, permissoes: [], log: [{ tipo: "claude", texto: "Rodei os testes.", quando: 0 }], cobranca: "assinatura", temChave: false, agentes: [],
+  atualizadoEm: 0, filaPendente: 0, permissoes: [], log: [{ tipo: "claude", autor: "claude", texto: "Rodei os testes.", quando: 0 }], cobranca: "assinatura", temChave: false, agentes: [],
   ...extra,
 });
 

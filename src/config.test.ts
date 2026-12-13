@@ -23,7 +23,8 @@ test("gravarAtomico troca o arquivo inteiro e não deixa temporário, nem quando
 test("estado.json antigo (por projeto) vira o estado do agente claude; o novo fica como está", () => {
   const log = [{ tipo: "voce" as const, texto: "oi", quando: 1 }];
   const antigo = { loja: { sessionId: "s1", log, pausa: { ate: 5, fila: ["x"] } }, vazio: {}, quebrado: null };
-  assert.deepEqual(migrarEstado(antigo), { loja: { claude: { sessionId: "s1", log, pausa: { ate: 5, fila: ["x"] } } }, vazio: { claude: {} } });
+  const comAutor = [{ ...log[0], autor: "voce" }];
+  assert.deepEqual(migrarEstado(antigo), { loja: { claude: { sessionId: "s1", log: comAutor, pausa: { ate: 5, fila: ["x"] } } }, vazio: { claude: {} } });
   const novo = { loja: { claude: { sessionId: "s1" }, codex: { sessionId: "c1", copia: "C:\wt" } } };
   assert.deepEqual(migrarEstado(novo), novo);
   assert.deepEqual(migrarEstado("lixo"), {});

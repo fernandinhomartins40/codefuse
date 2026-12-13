@@ -497,3 +497,32 @@ test("R4-08: depois de um erro a fila fica parada e segue, na ordem, com a próx
   );
   assert.equal(s.status, "pronto");
 });
+
+test("autor de cada entrada e arquivo em que o agente mexe agora", async () => {
+  let arquivoNoTurno: string | undefined;
+  const { m } = motorFalso("codex", [
+    async (op) => {
+      op.eventos.ferramenta("apply_patch", { arquivos: ["src/a.ts", "src/b.ts"] });
+      arquivoNoTurno = s.resumo().arquivo;
+      op.eventos.ferramenta("shell", { comando: "npm test", pasta: op.pasta }); // comando não troca o arquivo
+      op.eventos.texto("Feito.");
+      return { ok: true, resumo: "Feito." };
+    },
+  ]);
+  const p = projetoCodex();
+  const s = new Sessao(p, p.agentes[0], contaCodex, m);
+  await s.enviar("corrige", "coordenador");
+  assert.equal(arquivoNoTurno, "src/a.ts");
+  assert.equal(s.resumo().arquivo, undefined, "o arquivo some quando o turno acaba");
+  assert.deepEqual(
+    s.log.map((e) => [e.tipo, e.autor, e.arquivo]),
+    [
+      ["voce", "coordenador", undefined],
+      ["ferramenta", "codex", "src/a.ts"],
+      ["ferramenta", "codex", undefined],
+      ["claude", "codex", undefined],
+    ],
+  );
+  s.registrar("sistema", "x");
+  assert.equal(s.log.at(-1)!.autor, "sistema");
+});

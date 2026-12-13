@@ -65,6 +65,13 @@ export function registrarRotas(app: express.Express, d: DepsRotas): void {
     return s;
   }
 
+  // Só leitura: o Host local já é conferido no servidor (DNS rebinding); outro site não lê a resposta sem CORS.
+  app.get("/api/projetos/:id/linha", (req, res) => {
+    const p = d.sessoes.get(texto(req.params.id));
+    if (!p) return void res.status(404).json({ erro: "Projeto não encontrado." });
+    res.json({ entradas: p.linha });
+  });
+
   app.post(nasDuas("mensagem"), (req, res) => {
     const s = obterAgente(req, res);
     if (!s) return;

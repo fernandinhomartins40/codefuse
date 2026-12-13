@@ -8,7 +8,9 @@ import {
   carregarPerfis,
   carregarProjetos,
   lerEstadoSalvo,
+  lerLinhas,
   salvarEstado,
+  salvarLinhas,
   type Perfil,
   type Projeto,
 } from "./config.js";
@@ -23,7 +25,7 @@ import { registrarRotas } from "./rotas.js";
 import { contaLogada, motorDe } from "./motores/index.js";
 import type { Provedor } from "./motores/contrato.js";
 import { hostLocal, origemLocal, pedidoLocal } from "./origem.js";
-import type { EstadoCompleto, EventoWs, MotivoAtencao, PerfilResumo } from "./tipos.js";
+import type { EntradaLinha, EstadoCompleto, EventoWs, MotivoAtencao, PerfilResumo } from "./tipos.js";
 
 const PORTA = Number(process.env.PORTA ?? 4777);
 const DEV = process.argv.includes("--dev");
@@ -34,6 +36,7 @@ process.on("uncaughtException", (erro) => console.error("Exceção não tratada:
 
 const perfis = carregarPerfis(); // pode estar vazio no primeiro uso: as contas são criadas pela tela
 const estadoSalvo = lerEstadoSalvo();
+const linhas = lerLinhas(); // data/linha-do-tempo.json, projeto -> linha do tempo
 const sessoes = new Map<string, ProjetoSessoes>(); // um por projeto, com os agentes dentro
 const usoPorPerfil = new Map<string, number>();
 const cancelarRenovacao = new Map<string, () => void>();
@@ -54,6 +57,7 @@ function abrirSessao(projeto: Projeto): ProjetoSessoes {
     perfil: (id) => perfis.find((p) => p.id === id),
     motor: motorDe,
     salvo: (provedor) => estadoSalvo[projeto.id]?.[provedor],
+    linha: linhas[projeto.id],
   });
   for (const a of sessao.agentes) a.temChave = lerChave(projeto.id, a.provedor) !== undefined;
   sessao.on("agente", (a: Sessao) => (a.temChave = lerChave(projeto.id, a.provedor) !== undefined));
@@ -68,6 +72,17 @@ function abrirSessao(projeto: Projeto): ProjetoSessoes {
     });
   });
   sessao.on("persistir", (a: Sessao) => persistir(a));
+  // Linha do tempo: como o "mudou", junta as entradas do mesmo ciclo num evento e numa gravação.
+  let novas: EntradaLinha[] = [];
+  sessao.on("linha", (e: EntradaLinha) => {
+    if (novas.push(e) > 1) return;
+    setImmediate(() => {
+      transmitir({ tipo: "linha", projetoId: projeto.id, novas });
+      novas = [];
+      linhas[projeto.id] = sessao.linha;
+      salvarLinhas(linhas);
+    });
+  });
   sessao.on("atencao", (motivo: MotivoAtencao, texto: string, provedor?: Provedor) =>
     transmitir({ tipo: "atencao", projetoId: projeto.id, motivo, texto, ...(provedor && { provedor }) }),
   );
