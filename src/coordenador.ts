@@ -2,6 +2,7 @@
 // entre as IAs (código: Claude; imagem e vídeo: a IA de mídia do projeto). Pensa com a API do DeepSeek ou, sem ela, a da
 // Fusai: nunca gasta o limite das contas Claude. Nunca troca de conta, nunca aprova permissão e nunca junta cópia
 // isolada: isso é sempre do dono.
+import { randomUUID } from "node:crypto";
 import { URL_PADRAO } from "./jarvis/cerebro.js";
 import { custo, type UsoTokens } from "./voz/credito.js";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
@@ -212,9 +213,20 @@ const curto = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : 
 export function criarCoordenador(d: DepsCoordenador) {
   const bruto = lerJsonDeDados(ARQUIVO()) as Partial<Salvo> | undefined;
   const salvo: Salvo = { propostas: {}, resumos: { ...(bruto?.resumos ?? {}) } };
-  // shortcut: um plano em execução não sobrevive a reiniciar o servidor (os acompanhamentos ficam na memória); as
-  // tarefas ficam no plano como estavam e o dono pede de novo. Guardar os acompanhamentos se isso incomodar.
-  for (const [id, p] of Object.entries(bruto?.propostas ?? {})) if (p && !p.rodando && Array.isArray(p.passos)) salvo.propostas[id] = p;
+  // Plano que estava andando quando o app fechou: volta esperando o ok do dono, com o que já foi feito guardado. Nunca
+  // recomeça sozinho, para não gastar as contas sem ele saber.
+  for (const [id, p] of Object.entries(bruto?.propostas ?? {})) {
+    if (!p || !Array.isArray(p.passos)) continue;
+    salvo.propostas[id] = p;
+    if (!p.rodando) continue;
+    p.rodando = false;
+    for (const s of p.passos) {
+      const t = listarTarefas(id).find((x) => x.id === s.tarefa);
+      if (!t) continue;
+      // depende, pedido e plano: o plano pode ser de uma versão que ainda não os guardava na tarefa.
+      editarTarefa(id, t.id, { depende: s.depende, pedido: p.pedido, plano: t.plano ?? p.passos[0].tarefa, ...(t.estado === "fazendo" && { estado: "falta" }) });
+    }
+  }
   const resumindo = new Set<string>();
   const duvidas = new Map<string, string>(); // projeto -> pedido que esperou resposta a uma pergunta do coordenador
   const ocupados = new Map<string, Set<Provedor>>(); // projeto -> IAs com uma tarefa do coordenador agora
@@ -294,7 +306,9 @@ export function criarCoordenador(d: DepsCoordenador) {
   function descartarProposta(id: string) {
     const prop = salvo.propostas[id];
     if (!prop) return;
+    const tarefas = listarTarefas(id);
     for (const s of prop.passos) {
+      if (tarefas.find((t) => t.id === s.tarefa)?.estado !== "falta") continue; // plano retomado: o que já andou fica no histórico
       try {
         apagarTarefa(id, s.tarefa);
       } catch {
@@ -336,9 +350,11 @@ export function criarCoordenador(d: DepsCoordenador) {
       return plano.perguntas.length ? avisarDono(p, texto) : falar(p, texto);
     }
     const passos: Passo[] = [];
+    const grupo = randomUUID();
     for (const t of plano.tarefas) {
-      const tarefa = criarTarefa(id, { titulo: t.titulo, provedor: iaDoTipo(p, t.tipo, t.ia) });
-      passos.push({ tarefa: tarefa.id, tipo: t.tipo, instrucao: t.instrucao, depende: t.depende.map((n) => passos[n - 1].tarefa), porque: t.porque });
+      const depende = t.depende.map((n) => passos[n - 1].tarefa);
+      const tarefa = criarTarefa(id, { titulo: t.titulo, provedor: iaDoTipo(p, t.tipo, t.ia), plano: grupo, pedido, depende });
+      passos.push({ tarefa: tarefa.id, tipo: t.tipo, instrucao: t.instrucao, depende, porque: t.porque });
     }
     const prop: Proposta = { pedido, passos };
     salvo.propostas[id] = prop;
@@ -385,6 +401,7 @@ export function criarCoordenador(d: DepsCoordenador) {
   function concluir(p: ProjetoSessoes, prop: Proposta, passo: Passo, ia: Provedor, estado: EstadoTarefa, motivo?: string) {
     ocupados.get(p.projeto.id)?.delete(ia);
     marcar(p.projeto.id, passo.tarefa, estado, motivo);
+    gravar(); // resultado e arquivos do passo: se o app fechar, o plano continua daqui
     avancar(p, prop);
   }
 

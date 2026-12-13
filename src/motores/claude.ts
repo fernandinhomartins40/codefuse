@@ -48,7 +48,7 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
     let escrevendo = "";
     try {
       const conversa = consultar({
-        prompt: op.texto,
+        prompt: op.texto + IDIOMA,
         options: {
           cwd: op.pasta,
           resume: op.sessaoId,
@@ -60,6 +60,7 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
           permissionMode: "acceptEdits", // sem isto o SDK usa 'auto' (RF-09)
           settingSources: ["user", "project", "local"],
           systemPrompt: { type: "preset", preset: "claude_code", append: IDIOMA }, // o dono só lê português
+          settings: { language: "Português do Brasil" },
           // Opcional: usar o Claude Code instalado na máquina em vez do binário do SDK.
           pathToClaudeCodeExecutable: process.env.CLAUDE_EXECUTAVEL || undefined,
           // MCP do codefuse: as ferramentas dele rodam sem pedido no painel (o turno de mídia pede o que precisar).

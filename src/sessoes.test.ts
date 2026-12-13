@@ -70,7 +70,7 @@ test("limite rejeitado pausa, agenda retomada e retoma na mesma conta", async ()
 
   agendados[0].fn();
   await new Promise((r) => setImmediate(r));
-  assert.equal(chamadas[1].prompt, MENSAGEM_RETOMADA);
+  assert.ok(chamadas[1].prompt.startsWith(MENSAGEM_RETOMADA));
   assert.equal(chamadas[1].options?.env?.CLAUDE_CONFIG_DIR, perfil.pasta);
   assert.equal(chamadas[1].options?.permissionMode, "acceptEdits");
   assert.equal(s.perfil.id, "pessoal");
@@ -176,7 +176,7 @@ test("pausa por limite sobrevive ao reinício do servidor e retoma na mesma cont
   assert.equal(agendados.length, 1);
   agendados[0]();
   await new Promise((r) => setImmediate(r));
-  assert.equal(depois.chamadas[0].prompt, MENSAGEM_RETOMADA);
+  assert.ok(depois.chamadas[0].prompt.startsWith(MENSAGEM_RETOMADA));
   assert.equal(depois.chamadas[0].options?.env?.CLAUDE_CONFIG_DIR, perfil.pasta);
 
   // Parar durante a pausa apaga a pausa salva.

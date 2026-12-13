@@ -14,7 +14,7 @@ const empresa: Perfil = { id: "empresa", nome: "Empresa", pasta: "C:\\perfis\\em
 function montar(id: string, prioridade: number, perfil: Perfil, cobranca: Cobranca = "assinatura") {
   const prompts: string[] = [];
   const query = ((p: { prompt: string }) => {
-    prompts.push(p.prompt);
+    prompts.push(p.prompt.split("\n\n(")[0]); // sem a regra do português
     return (async function* () {
       yield { type: "result", subtype: "success", is_error: false, result: "Feito.", session_id: id } as SDKMessage;
     })() as unknown as Query;

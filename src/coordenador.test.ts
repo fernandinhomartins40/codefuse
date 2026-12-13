@@ -251,3 +251,26 @@ test("relato da IA: Feito e Falta no fim, nada vira sem falta, sem ponto final n
   assert.equal(lerRelato("Feito: revisei\nFalta: nada desta tarefa")?.falta, undefined);
   assert.deepEqual(lerRelato("Feito: li o código\nFalta: rodar os testes, sem npm aqui."), { feito: "li o código", falta: "rodar os testes, sem npm aqui" });
 });
+
+test("app fecha com o plano andando: ele volta esperando o ok, com o feito guardado, e ajustar não apaga o que foi feito", async () => {
+  const plano = JSON.stringify({ tarefas: [{ titulo: "Um", tipo: "codigo", instrucao: "faça um", depende: [] }, { titulo: "Dois", tipo: "codigo", instrucao: "faça dois", depende: [1] }, { titulo: "Três", tipo: "codigo", instrucao: "faça três", depende: [2] }] });
+  const { c, p, id, motores } = montar([plano]);
+  await c.receber(id, "faz tudo");
+  const [um, dois] = listarTarefas(id);
+  assert.deepEqual([dois.depende, dois.pedido, dois.plano === um.plano], [[um.id], "faz tudo", true]);
+  // A primeira termina; a segunda fica aberta quando o app "fecha".
+  const rodar = motores.claude.motor.executarTurno;
+  motores.claude.motor.executarTurno = async (op) => {
+    motores.claude.segurar = op.texto.includes("faça dois");
+    return rodar(op);
+  };
+  c.comecar(id);
+  await esperar(() => listarTarefas(id)[1].estado === "fazendo");
+  const resposta = JSON.stringify({ tarefas: [{ titulo: "Dois e meio", tipo: "codigo", instrucao: "outra coisa", depende: [] }] });
+  const denovo = criarCoordenador({ sessoes: new Map([[id, p]]), transmitir: () => {}, pensar: () => async () => resposta, gerarMidia: async () => [] });
+  assert.deepEqual(listarTarefas(id).map((t) => t.estado), ["feito", "falta", "falta"]);
+  assert.equal(denovo.estadoPlano(id).aguardando, true); // não recomeça sozinho
+  await denovo.receber(id, "troca o resto");
+  assert.deepEqual(listarTarefas(id).map((t) => t.titulo), ["Um", "Dois e meio"]);
+  motores.claude.liberar();
+});

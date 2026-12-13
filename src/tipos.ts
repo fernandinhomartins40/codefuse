@@ -70,6 +70,9 @@ export interface Tarefa {
   estado: EstadoTarefa;
   motivo?: string; // só em "bloqueado"
   resultado?: string; // o que a IA disse que fez, numa linha (relato do fim da tarefa)
+  plano?: string; // tarefas do mesmo pedido têm o mesmo plano; sem ele (antigas), a tela junta as criadas no mesmo instante
+  pedido?: string; // o que o dono pediu, para o título do plano
+  depende?: string[]; // ids das tarefas que terminam antes
   criadaEm: number; // epoch ms
   atualizadaEm: number;
 }

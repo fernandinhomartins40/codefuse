@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AgenteResumo, PerfilResumo, ProjetoResumo, Provedor, Status } from "../../../src/tipos";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Ellipsis, ListTodo, Square } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Ellipsis, MessagesSquare, Square, Workflow } from "lucide-react";
 import { Conversa } from "./Conversa";
-import { Plano } from "./Plano";
+import { PaginaPlano } from "./PaginaPlano";
 import { AvisoLimite } from "./AvisoLimite";
 import { CONFIRMA, FormAgente, FormMidia } from "./FormulariosProjeto";
 import { Gaveta, PontoIa } from "./Gaveta";
@@ -11,6 +11,7 @@ import { GavetaIa } from "./GavetaIa";
 import { EditarProjeto, Memoria } from "./GavetaProjeto";
 import { PedidoPermissao } from "./PedidoPermissao";
 import { usePlano } from "@/lib/plano";
+import { grupoAtual, grupos } from "@/lib/fluxograma";
 import { useResposta, type Assistente } from "@/lib/assistente";
 import { criarNucleo, type EstadoNucleo } from "@/lib/nucleo";
 import { nivelMicrofone, nivelVoz } from "@/lib/nivel";
@@ -70,7 +71,7 @@ function lugares(W: number, H: number, n: number, conversando: boolean) {
   return { cx, cy, r, pontos, inicio: L + 30, topo: 56, legenda: (pontos.at(-1)?.y ?? y) + 44 };
 }
 
-type Aberta = { ia: Provedor } | "plano" | "adicionar" | "midia" | "memoria" | "editar" | "remover" | null;
+type Aberta = { ia: Provedor } | "adicionar" | "midia" | "memoria" | "editar" | "remover" | null;
 
 export function ProjetoAberto({
   projeto: p,
@@ -106,6 +107,7 @@ export function ProjetoAberto({
   onVoltar: () => void; // todos os projetos
 }) {
   const [gaveta, setGaveta] = useState<Aberta>(null);
+  const [noPlano, setNoPlano] = useState<"aberto" | "saindo" | null>(null);
   const [logCompleto, setLogCompleto] = useState(false);
   // Rascunho por projeto: voltar à lista desmonta a tela e o texto não pode se perder.
   const chaveRascunho = `rascunho:${p.id}`;
@@ -142,7 +144,7 @@ export function ProjetoAberto({
           if (el) (el.style.left = `${pt.x}px`), (el.style.top = `${pt.y}px`), (el.style.visibility = "visible");
         }),
     );
-    const ro = new ResizeObserver(() => setTamanho({ w: palco.current!.clientWidth, h: palco.current!.clientHeight }));
+    const ro = new ResizeObserver(() => palco.current && setTamanho({ w: palco.current.clientWidth, h: palco.current.clientHeight }));
     ro.observe(palco.current!);
     return () => {
       ro.disconnect();
@@ -250,8 +252,8 @@ export function ProjetoAberto({
     if (await post(`${rotaAgente(p.id, para.provedor)}/mensagem`, { texto: textoPassagem(de) })) setGaveta(null);
   }
 
-  const abertas = plano?.tarefas.filter((t) => t.estado !== "feito").length ?? 0;
-  const feitas = (plano?.tarefas.length ?? 0) - abertas;
+  const doPlano = grupoAtual(grupos(plano?.tarefas ?? []))?.tarefas ?? []; // só o plano de agora: os antigos não entram na conta
+  const feitas = doPlano.filter((t) => t.estado === "feito").length;
   const rotulo = gravando
     ? "Ouvindo"
     : estado !== "espera"
@@ -265,7 +267,7 @@ export function ProjetoAberto({
   const legenda = recente ? ultima : plano?.aguardando || ocupado(p) ? "" : plano && plano.tarefas.length > 0 ? plano.resumo : conversando ? "" : `O que vamos fazer no ${p.nome}?`;
 
   return (
-    <main className="central projeto" data-estado={estado} data-conversando={conversando}>
+    <main className="central projeto" data-estado={estado} data-conversando={conversando} data-plano={!!noPlano}>
       <section className="palco" ref={palco} aria-label={`IAs do ${p.nome}`}>
         <canvas ref={tela} className="nucleo" role="img" aria-label={`${p.nome}: ${rotulo}`} />
         {p.agentes.map((x, i) => (
@@ -328,7 +330,7 @@ export function ProjetoAberto({
       </section>
 
       <div className="cabeca-projeto">
-        <button type="button" className="redondo menor vidro" aria-label="Todos os projetos" title="Todos os projetos" onClick={onVoltar}>
+        <button type="button" className="redondo menor vidro" aria-label={noPlano ? "Voltar à conversa" : "Todos os projetos"} title={noPlano ? "Voltar à conversa" : "Todos os projetos"} onClick={() => (noPlano ? setNoPlano("saindo") : onVoltar())}>
           <ArrowLeft size={17} aria-hidden="true" />
         </button>
         <DropdownMenu>
@@ -357,9 +359,9 @@ export function ProjetoAberto({
             <Square size={13} aria-hidden="true" /> <span className="no-celular-nao">Parar</span>
           </button>
         )}
-        <button type="button" className="botao vidro" aria-label="Plano" onClick={() => setGaveta("plano")}>
-          <ListTodo size={16} aria-hidden="true" /> <span className="no-celular-nao">Plano</span>
-          {plano && plano.tarefas.length > 0 ? `${feitas}/${plano.tarefas.length}` : ""}
+        <button type="button" className="botao vidro" aria-label={noPlano ? "Voltar à conversa" : "Plano"} onClick={() => setNoPlano(noPlano ? "saindo" : "aberto")}>
+          {noPlano ? <MessagesSquare size={16} aria-hidden="true" /> : <Workflow size={16} aria-hidden="true" />} <span className="no-celular-nao">{noPlano ? "Conversa" : "Plano"}</span>
+          {!noPlano && doPlano.length > 0 ? `${feitas}/${doPlano.length}` : ""}
         </button>
         <DropdownMenu>
           <DropdownMenuTrigger className="redondo menor vidro" aria-label="Mais ações do projeto">
@@ -508,11 +510,26 @@ export function ProjetoAberto({
           </form>
         </div>
       </div>
+      {noPlano && (
+        <PaginaPlano
+          projeto={p}
+          plano={plano}
+          origem={{ cx: lugar.cx, cy: lugar.cy, r: lugar.r, tom: ultimaAtiva }}
+          saindo={noPlano === "saindo"}
+          recarregar={() => void recarregar()}
+          onFechar={() => setNoPlano("saindo")}
+          onSaiu={() => setNoPlano(null)}
+          onAjustar={() => {
+            setNoPlano("saindo");
+            setTimeout(() => campoRef.current?.focus(), 700); // quando a conversa volta
+          }}
+        />
+      )}
       {pendencia && <div className="pendencia">{pendencia}</div>}
 
       <Gaveta
         aberta={naGaveta ? naGaveta.provedor : typeof gaveta === "string" ? gaveta : undefined}
-        titulo={naGaveta ? NOME_PROVEDOR[naGaveta.provedor] : ({ plano: "Plano", adicionar: "Incluir uma IA", midia: "Imagem e vídeo", memoria: "O que o Fuseco sabe", editar: "Editar projeto", remover: "Tirar do painel" }[gaveta as string] ?? "")}
+        titulo={naGaveta ? NOME_PROVEDOR[naGaveta.provedor] : ({ adicionar: "Incluir uma IA", midia: "Imagem e vídeo", memoria: "O que o Fuseco sabe", editar: "Editar projeto", remover: "Tirar do painel" }[gaveta as string] ?? "")}
         marca={naGaveta && <PontoIa ia={naGaveta.provedor} ativa={agenteOcupado(naGaveta)} />}
         onFechar={() => setGaveta(null)}
       >
@@ -528,8 +545,6 @@ export function ProjetoAberto({
             onContas={onContas}
             onFechar={() => setGaveta(null)}
           />
-        ) : gaveta === "plano" ? (
-          <Plano projetoId={p.id} provedores={p.agentes.map((x) => x.provedor)} plano={plano} recarregar={() => void recarregar()} />
         ) : gaveta === "adicionar" ? (
           <FormAgente projeto={p} perfis={perfis} onContas={onContas} onFechar={() => setGaveta(null)} onAdicionado={onAba} />
         ) : gaveta === "midia" ? (
