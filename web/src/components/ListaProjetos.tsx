@@ -15,11 +15,11 @@ export function ListaProjetos(props: {
   return (
     <nav
       aria-label="Projetos"
-      className="flex shrink-0 flex-col overflow-y-auto border-line bg-panel max-md:max-h-[40vh] max-md:border-b md:w-[320px] md:border-r lg:w-[340px]"
+      className="flex shrink-0 flex-col overflow-y-auto border-line bg-panel max-md:min-h-0 max-md:flex-1 md:w-[320px] md:border-r lg:w-[340px]"
     >
       <div className="flex items-center justify-between py-1.5 pr-2.5 pl-4">
         <span className="rotulo">Projetos</span>
-        <button type="button" className="iconbtn size-7" aria-label="Novo projeto" title="Novo projeto" onClick={props.onNovo}>
+        <button type="button" className="iconbtn size-7 max-md:size-11" aria-label="Novo projeto" title="Novo projeto" onClick={props.onNovo}>
           <Plus size={14} aria-hidden="true" />
         </button>
       </div>
@@ -41,7 +41,7 @@ export function ListaProjetos(props: {
                   <span aria-label={`Aviso ${props.fila.posicao} de ${props.fila.total}`}>
                     {props.fila.posicao} de {props.fila.total}
                   </span>
-                  <button type="button" className="rotulo border-0 bg-transparent p-0 underline" onClick={props.fila.onProximo}>
+                  <button type="button" className="rotulo border-0 bg-transparent p-0 underline max-md:min-h-11" onClick={props.fila.onProximo}>
                     Próximo
                   </button>
                 </span>

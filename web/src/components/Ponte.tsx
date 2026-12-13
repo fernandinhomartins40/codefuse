@@ -46,7 +46,7 @@ export function IndicadorPonte() {
         aria-label={`${rotulo}. Preferências do túnel`}
       >
         {e.conectado ? <Cable size={14} className="text-done" aria-hidden="true" /> : <Unplug size={14} className="text-fg-3" aria-hidden="true" />}
-        <span className="max-sm:hidden">{rotulo}</span>
+        <span>{rotulo}</span>
       </DialogPrimitive.Trigger>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50" />

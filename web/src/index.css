@@ -117,5 +117,8 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: 0.55; }
 @media (max-width: 767px) {
   .iconbtn { width: 44px; height: 44px; }
   .campo { min-height: 44px; }
+  /* Menu da barra superior: textos em linha cheia, botões de ícone lado a lado. */
+  .menu-barra > :not(.iconbtn) { flex-basis: 100%; }
+  .menu-barra button { min-height: 44px; }
 }
 }

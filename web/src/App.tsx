@@ -16,13 +16,27 @@ import { BotaoConversa, CampoAssistente, IndicadorEscuta, PainelAssistente, pend
 import { BoasVindas, Contas, FormProjeto, useLogin } from "@/components/Gestao";
 import type { Provedor } from "../../src/tipos";
 
+// Celular: lista e projeto são duas telas; o projeto aberto fica no hash para o Voltar do navegador funcionar.
+const projetoDoHash = () => decodeURIComponent(location.hash.match(/^#projeto-(.+)/)?.[1] ?? "") || undefined;
+const CELULAR = "(max-width: 767px)";
+function useCelular() {
+  const [celular, setCelular] = useState(() => matchMedia(CELULAR).matches);
+  useEffect(() => {
+    const m = matchMedia(CELULAR);
+    const f = () => setCelular(m.matches);
+    m.addEventListener("change", f);
+    return () => m.removeEventListener("change", f);
+  }, []);
+  return celular;
+}
+
 const campoDeTexto = (el: Element | null) =>
   el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el as HTMLElement | null)?.isContentEditable;
 
 export default function App() {
   const [voz, setVoz] = useState(() => localStorage.getItem("voz") !== "off");
   const [temaClaro, setTemaClaro] = useState(() => localStorage.getItem("tema") === "light");
-  const [selecionado, setSelecionado] = useState<string>();
+  const [selecionado, setSelecionado] = useState(projetoDoHash);
   const [abas, setAbas] = useState<Record<string, Provedor>>({}); // aba aberta por projeto
   const [busca, setBusca] = useState(false);
   // Gestão na coluna direita: contas, novo projeto ou edição de um projeto.
@@ -30,6 +44,7 @@ export default function App() {
   const [erro, setErro] = useState<string | null>(null);
   const [agora, setAgora] = useState(Date.now());
   const carregou = useRef(false);
+  const celular = useCelular();
 
   // RF-18: o microfone do campo e Ctrl Espaço gravam; o botão do topo só liga e desliga os avisos falados.
   const proximoRef = useRef(() => {});
@@ -98,7 +113,18 @@ export default function App() {
     if (p && pede) setAbas((x) => ({ ...x, [p.id]: pede.provedor }));
     setSelecionado(id);
     setTela(null);
+    if (id !== projetoDoHash()) history.pushState(null, "", id ? `#projeto-${encodeURIComponent(id)}` : location.pathname + location.search);
   };
+  useEffect(() => {
+    const f = () => {
+      setSelecionado(projetoDoHash());
+      setTela(null);
+    };
+    window.addEventListener("popstate", f);
+    return () => window.removeEventListener("popstate", f);
+  }, []);
+  // No celular a lista é uma tela só; Contas, formulários e boas-vindas sem projeto ficam na outra.
+  const naLista = celular && !selecionado && tela === null && !(boasVindas && projetos.length === 0);
   const entrar = (perfilId: string) => {
     void login.entrar(perfilId);
     if (!boasVindas) setTela("contas"); // a espera do login aparece em Contas
@@ -187,7 +213,7 @@ export default function App() {
   }, []);
 
   return (
-    <div className="flex h-full flex-col max-md:h-auto max-md:min-h-full">
+    <div className="flex h-full flex-col">
       <BarraSuperior
         perfis={estado?.perfis ?? []}
         conectado={conectado}
@@ -229,15 +255,22 @@ export default function App() {
         </div>
       )}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <ListaProjetos
-          projetos={projetos}
-          selecionado={aberto?.id}
-          agora={agora}
-          onAbrir={abrir}
-          onNovo={() => setTela({})}
-          fila={{ posicao: fila.posicao, total: fila.total, onProximo: fila.proximo }}
-        />
-        {tela === "contas" && estado ? (
+        {(!celular || naLista) && (
+          <ListaProjetos
+            projetos={projetos}
+            selecionado={celular ? undefined : aberto?.id}
+            agora={agora}
+            onAbrir={abrir}
+            onNovo={() => setTela({})}
+            fila={{ posicao: fila.posicao, total: fila.total, onProximo: fila.proximo }}
+          />
+        )}
+        {naLista ? (
+          <>
+            <PainelAssistente a={assistente} transcricao={gravador.modelo} baixarTranscricao={gravador.baixar} />
+            <FaixaVoz voz={gravador} />
+          </>
+        ) : tela === "contas" && estado ? (
           <Contas perfis={estado.perfis} projetos={projetos} login={login} recarregar={recarregar} onFechar={() => setTela(null)} />
         ) : typeof tela === "object" && tela && estado ? (
           <FormProjeto
@@ -274,6 +307,7 @@ export default function App() {
             agente={agenteAberto(aberto, abas[aberto.id])}
             onAba={(provedor) => setAbas((x) => ({ ...x, [aberto.id]: provedor }))}
             onContas={() => setTela("contas")}
+            onVoltar={() => abrir(undefined)}
             perfis={estado?.perfis ?? []}
             faixaVoz={
               <>

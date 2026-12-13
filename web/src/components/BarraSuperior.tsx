@@ -1,9 +1,9 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { PerfilResumo } from "../../../src/tipos";
 import { NOME_PROVEDOR } from "@/lib/projetos";
 import { IndicadorPonte } from "@/components/Ponte";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Mic, Search, SunMoon } from "lucide-react";
+import { Menu, Mic, Search, SunMoon } from "lucide-react";
 
 const IconeMic = () => <Mic size={16} aria-hidden="true" />;
 const IconeTema = () => <SunMoon size={16} aria-hidden="true" />;
@@ -22,8 +22,9 @@ export function BarraSuperior(props: {
   onEntrar?: (perfilId: string) => void;
 }) {
   const semLogin = props.perfis.filter((p) => p.logado === false).length;
+  const [menu, setMenu] = useState(false); // celular: o que não cabe na linha fica neste menu
   return (
-    <header className="flex flex-wrap items-center gap-2.5 border-b border-line bg-panel px-3.5 py-2.5">
+    <header className="relative flex flex-wrap items-center gap-2.5 border-b border-line bg-panel px-3.5 py-2.5 max-md:flex-nowrap max-md:py-1.5">
       <div className="flex items-center gap-2 font-semibold tracking-[-0.01em]">
         <span className="relative size-[18px] rounded-[5px] border-[1.5px] border-fg" aria-hidden="true">
           <span className="absolute inset-[3px] rounded-[2px] bg-accent" />
@@ -36,20 +37,38 @@ export function BarraSuperior(props: {
         onClick={props.onBusca}
         aria-label="Buscar projeto"
         title="Buscar projeto (Ctrl K)"
-        className="flex max-w-[360px] min-w-[140px] flex-1 max-sm:max-w-[34px] max-sm:min-w-[34px] max-sm:justify-center max-sm:px-0 items-center gap-2 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-left text-[13px] text-fg-3"
+        className="flex max-w-[360px] min-w-[140px] flex-1 max-md:max-w-none max-md:min-w-0 max-md:min-h-11 items-center gap-2 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-left text-[13px] text-fg-3"
       >
         <Search size={14} aria-hidden="true" />
-        <span className="flex-1 truncate max-sm:hidden">Buscar projeto</span>
-        <span className="kbd max-sm:hidden">Ctrl K</span>
+        <span className="flex-1 truncate">Buscar projeto</span>
+        <span className="kbd max-md:hidden">Ctrl K</span>
       </button>
 
       {!props.conectado && (
-        <span role="status" className="text-xs text-err">
+        <span role="status" className="text-xs text-err max-md:truncate">
           {props.carregado ? "Desconectado. Tentando de novo." : "Conectando."}
         </span>
       )}
 
-      <span className="flex-1" />
+      <button
+        type="button"
+        className="iconbtn shrink-0 md:hidden"
+        aria-label="Mais opções"
+        aria-expanded={menu}
+        onClick={() => setMenu(!menu)}
+      >
+        <Menu size={18} aria-hidden="true" />
+      </button>
+      {menu && <div className="fixed inset-0 z-30 md:hidden" aria-hidden="true" onClick={() => setMenu(false)} />}
+      {/* No PC o contêiner some (contents) e tudo fica na linha como antes. */}
+      <div
+        className={`menu-barra md:contents ${menu ? "max-md:flex" : "max-md:hidden"} max-md:absolute max-md:top-full max-md:right-2 max-md:z-40 max-md:mt-1 max-md:w-64 max-md:flex-wrap max-md:gap-1 max-md:rounded-xl max-md:border max-md:border-line max-md:bg-panel max-md:p-2 max-md:shadow-xl`}
+        onClick={(e) => {
+          // Fecha ao escolher; liga-desliga e o que abre outra janela deixam o menu aberto.
+          if (!(e.target as Element).closest("[aria-pressed], [aria-haspopup]")) setMenu(false);
+        }}
+      >
+      <span className="flex-1 max-md:hidden" />
 
       {props.perfis.length > 1 ? (
         // Várias contas: um menu só, para o topo caber em uma linha. O resumo mostra quantas estão sem login.
@@ -145,6 +164,7 @@ export function BarraSuperior(props: {
       >
         <IconeTema />
       </button>
+      </div>
     </header>
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AgenteResumo, PerfilResumo, ProjetoResumo, Provedor } from "../../../src/tipos";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Image, ListTodo, MessagesSquare, MoreHorizontal, Video } from "lucide-react";
+import { ArrowLeft, Image, ListTodo, MessagesSquare, MoreHorizontal, Video } from "lucide-react";
 import { Conversa } from "./Conversa";
 import { Plano } from "./Plano";
 import { usePlano } from "@/lib/plano";
@@ -48,6 +48,7 @@ export function ProjetoAberto({
   onRemovido,
   onEntrar,
   onContas,
+  onVoltar,
 }: {
   projeto: ProjetoResumo;
   agente: AgenteResumo; // o do cartão escolhido no quadro Equipe agora: conta, cobrança e ações valem para ele
@@ -61,6 +62,7 @@ export function ProjetoAberto({
   onRemovido?: () => void;
   onEntrar?: (perfilId: string) => void; // conta sem login no seletor leva ao login
   onContas: () => void;
+  onVoltar?: () => void; // celular: volta para a lista de projetos
 }) {
   const [removendo, setRemovendo] = useState<"projeto" | "agente" | null>(null);
   const [contaPendente, setContaPendente] = useState<string | null>(null);
@@ -156,6 +158,11 @@ export function ProjetoAberto({
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 border-b border-line px-5 pt-3.5 pb-3 max-md:gap-x-2 max-md:px-4 max-md:py-2">
+        {onVoltar && (
+          <button type="button" className="iconbtn -ml-2 border-0 md:hidden" aria-label="Voltar para os projetos" title="Voltar" onClick={onVoltar}>
+            <ArrowLeft size={18} aria-hidden="true" />
+          </button>
+        )}
         <div className="flex min-w-0 flex-1 basis-48 flex-col gap-0.5 max-md:basis-0">
           <h1 className="m-0 flex items-center gap-2 truncate text-[22px] leading-tight max-md:text-lg font-semibold tracking-[-0.02em]">
             <span className="truncate">{p.nome}</span>
@@ -453,7 +460,7 @@ export function ProjetoAberto({
       )}
       <form
         hidden={vendoPlano}
-        className="flex items-center gap-2 border-t border-line px-4 py-3 max-md:sticky max-md:bottom-0 max-md:bg-bg max-md:px-3"
+        className="flex items-center gap-2 border-t border-line px-4 py-3 max-md:px-3"
         onSubmit={(e) => {
           e.preventDefault();
           void enviar(texto);
