@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { Autor, EntradaLinha } from "../../../src/tipos";
 import { hora, NOME_PROVEDOR } from "@/lib/projetos";
+import { ehMidia, Midia } from "./Midia";
 
 /** Cor do nome de cada IA e do coordenador (tokens --ia-* do index.css). */
 export const COR_AUTOR: Record<Autor, string> = {
@@ -58,7 +59,7 @@ function Acoes({ itens, comNome }: { itens: EntradaLinha[]; comNome: boolean }) 
 }
 
 /** Conversa única do projeto: todas as IAs, você e o coordenador. Sistema fica limitado a 3 linhas até "Ver log completo". */
-export function Conversa({ linha, logCompleto, varios }: { linha: EntradaLinha[]; logCompleto: boolean; varios: boolean; projetoId?: string }) {
+export function Conversa({ linha, logCompleto, varios, projetoId }: { linha: EntradaLinha[]; logCompleto: boolean; varios: boolean; projetoId?: string }) {
   let anterior: Autor | null = null;
   return (
     <>
@@ -86,6 +87,7 @@ export function Conversa({ linha, logCompleto, varios }: { linha: EntradaLinha[]
             <div className={`msg ${e.autor === "coordenador" ? "" : e.tipo}${recolhido ? " line-clamp-3" : ""}`} title={recolhido ? e.texto : undefined}>
               {e.texto}
             </div>
+            {projetoId && !e.detalhe && ehMidia(e.arquivo) && <Midia projetoId={projetoId} arquivo={e.arquivo!} />}
           </div>
         );
       })}

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AgenteResumo, PerfilResumo, ProjetoResumo, Provedor } from "../../../src/tipos";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { ListTodo, MessagesSquare, MoreHorizontal } from "lucide-react";
+import { Image, ListTodo, MessagesSquare, MoreHorizontal, Video } from "lucide-react";
 import { Conversa } from "./Conversa";
 import { Plano } from "./Plano";
 import { usePlano } from "@/lib/plano";
@@ -64,6 +64,7 @@ export function ProjetoAberto({
   const [removendo, setRemovendo] = useState<"projeto" | "agente" | null>(null);
   const [contaPendente, setContaPendente] = useState<string | null>(null);
   const [editandoCobranca, setEditandoCobranca] = useState(false);
+  const [vendoMidia, setVendoMidia] = useState(false);
   const [adicionando, setAdicionando] = useState(false);
   const [confirmaCopia, setConfirmaCopia] = useState<"juntar" | "descartar" | null>(null);
   const [logCompleto, setLogCompleto] = useState(false);
@@ -237,6 +238,7 @@ export function ProjetoAberto({
             >
               Cobrança
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setVendoMidia(true)}>IA de imagem e vídeo</DropdownMenuItem>
             {/* O outro agente não vê esta conversa: vai o último resumo e onde está o trabalho. */}
             {outros.map((o) => (
               <DropdownMenuItem key={o.provedor} disabled={!a.ultimoResumo} onSelect={() => passarPara(o)}>
@@ -260,6 +262,7 @@ export function ProjetoAberto({
             )}
           </DropdownMenuContent>
         </DropdownMenu>
+        {vendoMidia && <FormMidia projeto={p} onFechar={() => setVendoMidia(false)} />}
         {editandoCobranca && <FormCobranca key={a.provedor} rota={`${base}/cobranca`} agente={a} onFechar={() => setEditandoCobranca(false)} />}
         {removendo === "projeto" && (
           <div className={CONFIRMA} role="group" aria-label="Confirmar remoção">
@@ -662,6 +665,43 @@ function CopiaIsolada({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Qual IA gera imagem e qual gera vídeo para as outras (gerar_imagem e gerar_video). Cada escolha salva na hora. */
+function FormMidia({ projeto: p, onFechar }: { projeto: ProjetoResumo; onFechar: () => void }) {
+  const atual = p.midia ?? { imagem: "codex", video: "claude" };
+  const campos = [
+    { chave: "imagem", nome: "Imagem", icone: <Image size={14} aria-hidden="true" /> },
+    { chave: "video", nome: "Vídeo", icone: <Video size={14} aria-hidden="true" /> },
+  ] as const;
+  return (
+    <div className={`${CONFIRMA} flex flex-col gap-2.5`} role="group" aria-label="IA de imagem e vídeo">
+      <div className="flex flex-wrap gap-3">
+        {campos.map((c) => (
+          <label key={c.chave} className="flex flex-col gap-1">
+            <span className="rotulo flex items-center gap-1.5">
+              {c.icone}
+              {c.nome}
+            </span>
+            <select
+              className="campo py-1.5"
+              value={atual[c.chave]}
+              onChange={(e) => void post(`/projetos/${p.id}/midia`, { [c.chave]: e.target.value })}
+            >
+              {PROVEDORES.map((x) => (
+                <option key={x} value={x} className="bg-panel">
+                  {NOME_PROVEDOR[x]}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+      </div>
+      <div>
+        <Button onClick={onFechar}>Fechar</Button>
+      </div>
     </div>
   );
 }
