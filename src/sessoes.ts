@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { autorPadrao, type AgenteProjeto, type EstadoProjetoSalvo, type Perfil, type Projeto } from "./config.js";
+import { autorPadrao, chavesOrquestrador, type AgenteProjeto, type EstadoProjetoSalvo, type Perfil, type Projeto } from "./config.js";
 import type { AgenteResumo, Autor, EntradaLinha, EntradaLog, PassoTrabalho, ProjetoResumo, Status } from "./tipos.js";
 import { fimDaSaida, lerPasso } from "./passos.js";
 import { frasear } from "./frases-passos.js";
@@ -676,9 +676,14 @@ export class ProjetoSessoes extends EventEmitter {
    */
   private async antesDoTurno(s: Sessao): Promise<void> {
     if (s.copia) return;
+    // Orquestrador novo: toda IA trabalha numa cópia, mesmo sozinha; só assim o trabalho passa pelo portão e pela
+    // junção e chega à main. Sem ele, a cópia só existe quando outra IA usa a mesma pasta ao mesmo tempo.
+    const sempre = chavesOrquestrador(this.projeto).orquestradorNovo;
     const outro = this.agentes.find((o) => o !== s && o.ocupado && mesmaPasta(o.pastaEfetiva, s.pastaEfetiva));
-    if (!outro) return;
-    const aviso = `Os dois agentes estão usando a mesma pasta ao mesmo tempo (${NOME_PROVEDOR[outro.provedor]} também está trabalhando).`;
+    if (!outro && !sempre) return;
+    const aviso = outro
+      ? `Os dois agentes estão usando a mesma pasta ao mesmo tempo (${NOME_PROVEDOR[outro.provedor]} também está trabalhando).`
+      : "Sem cópia isolada, o trabalho fica na pasta do projeto e não passa pelo portão nem chega à main.";
     if (s.agente.isolar === false) return s.registrar("sistema", aviso);
     try {
       const copia = await criarCopia(this.projeto.pasta, this.projeto.id, s.provedor);
