@@ -524,3 +524,10 @@ button.no:hover .rotulo b, .no[aria-expanded="true"] .rotulo b { color: #fff; te
   .acoes-plano { padding: 8px 12px max(14px, env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: reduce) { .pagina-plano *, .pagina-plano > * { animation: none !important; } }
+.mapa:not([data-vertical="true"]) .no { touch-action: none; cursor: grab; }
+.no.solto { z-index: 2; cursor: grabbing; }
+.no.solto, .no.solto * { animation: none !important; }
+.no.fuseco .rotulo b { font-size: 18px; }
+.no.fuseco .rotulo small { font-size: 13.5px; }
+.ficha .resolver { display: flex; flex-wrap: wrap; gap: 8px; }
+.ficha .resolver .botao { flex: 1 1 auto; min-height: 44px; }

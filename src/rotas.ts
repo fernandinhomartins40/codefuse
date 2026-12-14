@@ -144,6 +144,20 @@ export function registrarRotas(app: express.Express, d: DepsRotas): void {
     res.json({ ok: true });
   });
 
+  // O dono pediu para resolver tarefas do plano (botão Resolver na ficha ou Resolver pendências).
+  app.post("/api/projetos/:id/plano/resolver", (req, res) => {
+    if (!d.coordenador) return void res.status(404).json({ erro: "Coordenador desligado." });
+    const id = texto(req.params.id);
+    if (!d.sessoes.has(id)) return void res.status(404).json({ erro: "Projeto não encontrado." });
+    const ids = req.body?.tarefas;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 50 || !ids.every((x) => typeof x === "string")) return void res.status(400).json({ erro: "Diga quais tarefas resolver." });
+    try {
+      res.json({ ok: true, saiu: d.coordenador.resolver(id, ids) });
+    } catch (e) {
+      res.status(409).json({ erro: (e as Error).message });
+    }
+  });
+
   app.post(nasDuas("permissao/:pid"), (req, res) => {
     const s = obterAgente(req, res);
     if (!s) return;

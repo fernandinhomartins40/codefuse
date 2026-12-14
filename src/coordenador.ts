@@ -95,6 +95,7 @@ interface Passo {
   tentou?: Provedor[]; // IAs que já pegaram esta tarefa
   resultado?: string; // o que a IA relatou, passado às tarefas que dependem desta
   porque?: string; // por que o coordenador escolheu esta IA
+  extra?: string; // contexto para a próxima vez que a tarefa sair (o dono pediu para resolver), usado uma vez
 }
 interface Proposta {
   pedido: string;
@@ -353,7 +354,7 @@ export function criarCoordenador(d: DepsCoordenador) {
     const grupo = randomUUID();
     for (const t of plano.tarefas) {
       const depende = t.depende.map((n) => passos[n - 1].tarefa);
-      const tarefa = criarTarefa(id, { titulo: t.titulo, provedor: iaDoTipo(p, t.tipo, t.ia), plano: grupo, pedido, depende });
+      const tarefa = criarTarefa(id, { titulo: t.titulo, provedor: iaDoTipo(p, t.tipo, t.ia), plano: grupo, pedido, depende, instrucao: t.instrucao });
       passos.push({ tarefa: tarefa.id, tipo: t.tipo, instrucao: t.instrucao, depende, porque: t.porque });
     }
     const prop: Proposta = { pedido, passos };
@@ -465,7 +466,7 @@ export function criarCoordenador(d: DepsCoordenador) {
     };
     if (s.status === "parado") return concluir(p, prop, passo, ia, "bloqueado", "Você parou a IA.");
     if (s.status === "erro") {
-      const erro = curto(s.atividade || "erro sem detalhe", 300);
+      const erro = curto((s.atividade || "erro sem detalhe").replace(/[.\s]+$/, ""), 300); // sem ponto: vai no meio da frase
       if (tentativas < 1) return refazer(s, `A tentativa anterior parou com este erro: ${erro}. Descubra a causa, corrija e termine.\n\n`, `O ${nome} parou com erro em "${titulo}". Pedi para ele tentar de novo.`);
       const outra = p.agentes.find((x) => x !== s && !passo.tentou?.includes(x.provedor) && x.status !== "pausado_limite" && x.status !== "erro" && !ocupados.get(id)?.has(x.provedor));
       if (outra && tentativas < 2)
@@ -527,7 +528,9 @@ export function criarCoordenador(d: DepsCoordenador) {
       }
       emUso.add(ia);
       marcar(id, passo.tarefa, "fazendo");
-      if (passo.tipo === "codigo") despacharCodigo(p, prop, passo, s!);
+      const extra = passo.extra;
+      delete passo.extra;
+      if (passo.tipo === "codigo") despacharCodigo(p, prop, passo, s!, extra);
       else despacharMidia(p, prop, passo, ia);
     }
     if (emUso.size) return;
@@ -555,6 +558,45 @@ export function criarCoordenador(d: DepsCoordenador) {
     gravar();
     falar(p, "Começando.");
     avancar(p, prop);
+  }
+
+  /**
+   * O dono pediu para resolver tarefas travadas, paradas no meio ou por fazer: cada uma volta para a IA dela com o que
+   * já foi feito e o que travou. Entram no plano que está andando, ou num novo, só delas. Devolve quantas saíram.
+   */
+  function resolver(id: string, ids: string[]): number {
+    const p = projeto(id);
+    let prop = salvo.propostas[id];
+    const tarefas = listarTarefas(id).filter((t) => ids.includes(t.id) && t.estado !== "feito");
+    if (!tarefas.length) throw new Error("Nada para resolver: as tarefas já estão prontas.");
+    if (prop && !prop.rodando && tarefas.some((t) => !prop!.passos.some((s) => s.tarefa === t.id)))
+      throw new Error("Há um plano esperando o seu ok. Comece ou ajuste esse plano antes.");
+    prop ??= salvo.propostas[id] = { pedido: tarefas[0].pedido ?? tarefas[0].titulo, passos: [] };
+    const emUso = ocupados.get(id);
+    const saem = tarefas.filter((t) => {
+      const passo = prop!.passos.find((s) => s.tarefa === t.id);
+      return !(passo && prop!.rodando && t.estado === "fazendo" && t.provedor && emUso?.has(t.provedor)); // já está com a IA agora
+    });
+    for (const t of saem) {
+      const contexto = [
+        t.resultado && `O que já foi feito: ${t.resultado}`,
+        t.motivo && `Da última vez parou assim: ${t.motivo}`,
+        `Termine o que falta. Se depender de uma decisão do dono, decida pelo mais seguro e diga o que escolheu.`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+      let passo = prop.passos.find((s) => s.tarefa === t.id);
+      if (!passo) prop.passos.push((passo = { tarefa: t.id, tipo: "codigo", instrucao: t.instrucao ?? t.titulo, depende: [] }));
+      passo.depende = []; // o dono mandou fazer agora
+      passo.tentativas = 0;
+      passo.extra = `O dono pediu para resolver esta tarefa.\n${contexto}\n\n`;
+      editarTarefa(id, t.id, { estado: "falta", motivo: null, provedor: t.provedor ?? iaDoTipo(p, "codigo") });
+    }
+    prop.rodando = true;
+    gravar();
+    if (saem.length) falar(p, saem.length === 1 ? `Mandei resolver "${saem[0].titulo}".` : `Mandei resolver ${saem.length} pendências.`);
+    avancar(p, prop);
+    return saem.length;
   }
 
   /**
@@ -625,7 +667,7 @@ export function criarCoordenador(d: DepsCoordenador) {
     gravar();
   }
 
-  return { receber, comecar, estadoPlano, abrir, esquecer };
+  return { receber, comecar, resolver, estadoPlano, abrir, esquecer };
 }
 
 export type Coordenador = ReturnType<typeof criarCoordenador>;

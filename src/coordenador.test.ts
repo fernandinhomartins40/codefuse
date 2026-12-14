@@ -274,3 +274,24 @@ test("app fecha com o plano andando: ele volta esperando o ok, com o feito guard
   assert.deepEqual(listarTarefas(id).map((t) => t.titulo), ["Um", "Dois e meio"]);
   motores.claude.liberar();
 });
+
+test("resolver: a tarefa travada volta para a IA com o motivo; de um plano já fechado, vira um plano só dela", async () => {
+  const plano = JSON.stringify({ tarefas: [{ titulo: "Um", tipo: "codigo", instrucao: "faça um", depende: [] }] });
+  const { c, id, motores, coordenador } = montar([plano]);
+  motores.claude.resultado = motores.codex.resultado = { ok: false, erro: "Falhou o build." }; // as duas IAs falham: o plano trava
+  await c.receber(id, "faz um");
+  c.comecar(id);
+  await esperar(() => coordenador("").at(-1)!.startsWith("Parei"));
+  const [um] = listarTarefas(id);
+  assert.equal(um.estado, "bloqueado");
+  assert.throws(() => c.resolver(id, ["nao-existe"]), /Nada para resolver/);
+  motores.claude.resultado = motores.codex.resultado = { ok: true, resumo: "Feito: corrigi o build\nFalta: nada" } as never;
+  const ia = motores[listarTarefas(id)[0].provedor as "claude" | "codex"]; // a tarefa pode ter passado para a outra IA
+  const antes = ia.turnos.length;
+  assert.equal(c.resolver(id, [um.id]), 1);
+  await esperar(() => coordenador("").at(-1)!.startsWith("Pronto"));
+  const pedido = ia.turnos[antes]?.texto ?? "";
+  assert.match(pedido, /O dono pediu para resolver[\s\S]*Falhou o build[\s\S]*faça um/);
+  assert.equal(listarTarefas(id)[0].estado, "feito");
+  assert.equal(listarTarefas(id)[0].motivo, undefined);
+});

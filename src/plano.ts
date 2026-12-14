@@ -67,7 +67,7 @@ function validar(corpo: Record<string, unknown>, parcial: boolean): Partial<Tare
     const r = typeof corpo.resultado === "string" ? corpo.resultado.trim().slice(0, MAX_MOTIVO) : "";
     saida.resultado = r || undefined;
   }
-  for (const [campo, max] of [["plano", 80], ["pedido", 300]] as const) if (typeof corpo[campo] === "string") saida[campo] = corpo[campo].trim().slice(0, max) || undefined;
+  for (const [campo, max] of [["plano", 80], ["pedido", 300], ["instrucao", 4000]] as const) if (typeof corpo[campo] === "string") saida[campo] = corpo[campo].trim().slice(0, max) || undefined;
   if (Array.isArray(corpo.depende)) saida.depende = corpo.depende.filter((x): x is string => typeof x === "string").slice(0, 20);
   return saida;
 }

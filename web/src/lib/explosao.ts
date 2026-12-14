@@ -38,7 +38,7 @@ interface Bola {
 }
 
 const N = 1900;
-const NO_CENTRO = 300;
+const NO_CENTRO = 440; // o Fuseco, maior que as tarefas
 const NO_CAMINHO = 16;
 const BRANCO: Cor = [240, 244, 255];
 const AVISO: Cor = [255, 174, 66];

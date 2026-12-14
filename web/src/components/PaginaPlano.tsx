@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Check, ChevronLeft, ChevronRight, CircleDashed, LoaderCircle, Pause, Play, Plus, Trash2, TriangleAlert, X, type LucideIcon } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, CircleCheck, CircleDashed, LoaderCircle, Pause, Play, Plus, RotateCcw, Trash2, TriangleAlert, Wrench, X, type LucideIcon } from "lucide-react";
 import type { EstadoTarefa, ProjetoResumo, Provedor, Tarefa } from "../../../src/tipos";
 import { PontoIa } from "./Gaveta";
 import { COR_IA } from "@/lib/nucleo";
@@ -66,7 +66,60 @@ export function PaginaPlano({
   const visual = (t: Tarefa): EstadoVisual => (t.estado === "fazendo" && !andando.has(t.id) ? "parou" : t.estado);
   const agente = (ia?: Provedor) => p.agentes.find((a) => a.provedor === ia);
 
-  const desenho = useMemo(() => desenhar(tarefas, tamanho.w, tamanho.h), [g, tamanho]); // eslint-disable-line react-hooks/exhaustive-deps
+  const base = useMemo(() => desenhar(tarefas, tamanho.w, tamanho.h), [g, tamanho]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Esferas que o dono arrastou: fração do mapa, por projeto e por plano. Em pé (celular), o dedo rola a lista: não arrasta.
+  const chaveSoltos = `plano-nos:${p.id}:${g?.id}`;
+  const [soltos, setSoltos] = useState<Record<string, { x: number; y: number }>>({});
+  useEffect(() => {
+    try {
+      setSoltos(JSON.parse(localStorage.getItem(chaveSoltos) ?? "{}") ?? {});
+    } catch {
+      setSoltos({});
+    }
+  }, [chaveSoltos]);
+  const desenho = useMemo(() => {
+    if (base.vertical) return base;
+    const em = <T extends { x: number; y: number }>(id: string, l: T): T => (soltos[id] ? { ...l, x: soltos[id].x * base.largura, y: soltos[id].y * base.altura } : l);
+    return { ...base, centro: em("", base.centro), nos: base.nos.map((n) => em(n.id, n)) };
+  }, [base, soltos]);
+  const mapa = useRef<HTMLDivElement>(null);
+  const arrasto = useRef<{ id: string; dx: number; dy: number; x0: number; y0: number; moveu: boolean } | null>(null);
+  const [arrastando, setArrastando] = useState<string>();
+  /** Pegar e soltar uma esfera; um toque sem arrastar segue sendo um toque. */
+  const arrastavel = (id: string, l: { x: number; y: number }) =>
+    desenho.vertical
+      ? {}
+      : {
+          onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+            if (e.button) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            const m = mapa.current!.getBoundingClientRect();
+            arrasto.current = { id, dx: l.x - (e.clientX - m.left), dy: l.y - (e.clientY - m.top), x0: e.clientX, y0: e.clientY, moveu: false };
+          },
+          onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
+            const a = arrasto.current;
+            if (a?.id !== id || !e.buttons) return;
+            if (!a.moveu && Math.hypot(e.clientX - a.x0, e.clientY - a.y0) < 6) return; // mão tremendo num toque não arrasta
+            a.moveu = true;
+            setArrastando(id);
+            const m = mapa.current!.getBoundingClientRect();
+            const x = Math.min(base.largura - 70, Math.max(70, e.clientX - m.left + a.dx));
+            const y = Math.min(base.altura - 80, Math.max(56, e.clientY - m.top + a.dy));
+            setSoltos((s) => ({ ...s, [id]: { x: x / base.largura, y: y / base.altura } }));
+          },
+          onPointerUp: () => {
+            if (arrasto.current?.moveu) setSoltos((s) => (localStorage.setItem(chaveSoltos, JSON.stringify(s)), s));
+            else arrasto.current = null;
+            setArrastando(undefined);
+          },
+          onPointerCancel: () => ((arrasto.current = null), setArrastando(undefined)),
+        };
+  /** Soltar depois de arrastar não abre a ficha. */
+  const foiArrasto = () => {
+    const sim = !!arrasto.current?.moveu;
+    arrasto.current = null;
+    return sim;
+  };
   // Em foco: a tarefa aberta com as vizinhas, ou tudo da IA escolhida.
   const aceso = tarefa
     ? new Set([tarefa.id, ...(tarefa.depende ?? []), ...tarefas.filter((t) => t.depende?.includes(tarefa.id)).map((t) => t.id), ...(tarefa.depende?.length ? [] : [""])])
@@ -120,6 +173,15 @@ export function PaginaPlano({
   };
 
   const feitas = tarefas.filter((t) => t.estado === "feito").length;
+  // Pendência: travou ou parou no meio; o que falta só conta se nada do plano anda (senão ele chega lá sozinho).
+  const parado = !tarefas.some((t) => andando.has(t.id));
+  const pendente = (t: Tarefa) => ["bloqueado", "parou"].includes(visual(t)) || (t.estado === "falta" && parado);
+  const pendentes = tarefas.filter(pendente);
+  async function resolver(ids: string[]) {
+    const ok = await post(`${rota}/resolver`, { tarefas: ids });
+    recarregar();
+    return ok;
+  }
   const esperaOk = plano?.aguardando && g === lista.at(-1);
   const ias = [...new Set(tarefas.flatMap((t) => (t.provedor ? [t.provedor] : [])))];
 
@@ -163,10 +225,10 @@ export function PaginaPlano({
       </header>
 
       <div className="rolo" ref={rolo} data-rola={desenho.altura > tamanho.h + 1} onScroll={() => motor.current?.rolou()} onClick={(e) => !(e.target as HTMLElement).closest(".no") && (setAberta(undefined), setFoco(undefined))}>
-        <div className="mapa" key={g?.id} data-vertical={desenho.vertical} style={{ width: desenho.largura, height: desenho.altura }}>
+        <div className="mapa" ref={mapa} key={g?.id} data-vertical={desenho.vertical} style={{ width: desenho.largura, height: desenho.altura }}>
           {g && tamanho.w > 0 && (
             <>
-              <div className="no fuseco" style={lugar(desenho.centro, desenho.texto, desenho.vertical, 0)}>
+              <div className={`no fuseco${arrastando === "" ? " solto" : ""}`} style={lugar(desenho.centro, desenho.texto, desenho.vertical, 0)} {...arrastavel("", desenho.centro)} onClick={foiArrasto}>
                 <span className="rotulo">
                   <b>Fuseco</b>
                   <small>{tarefas.length === 1 ? "Pediu 1 tarefa" : `Dividiu em ${tarefas.length} tarefas`}</small>
@@ -180,11 +242,12 @@ export function PaginaPlano({
                   <button
                     key={n.id}
                     type="button"
-                    className={`no ${v}`}
+                    className={`no ${v}${arrastando === n.id ? " solto" : ""}`}
+                    {...arrastavel(n.id, n)}
                     data-apagado={!!aceso && !aceso.has(n.id)}
                     aria-expanded={aberta === n.id}
                     style={{ ...lugar(n, desenho.texto, desenho.vertical, n.etapa + 1), ...(t.provedor && ({ "--ia": COR_IA[t.provedor] } as CSSProperties)) }}
-                    onClick={() => (setFoco(undefined), setNova(false), setAberta(aberta === n.id ? undefined : n.id))}
+                    onClick={() => !foiArrasto() && (setFoco(undefined), setNova(false), setAberta(aberta === n.id ? undefined : n.id))}
                   >
                     <span className="rotulo">
                       <b>{t.titulo}</b>
@@ -204,7 +267,17 @@ export function PaginaPlano({
       </div>
 
       {tarefa ? (
-        <Ficha key={tarefa.id} tarefa={tarefa} estado={visual(tarefa)} provedores={p.agentes.map((a) => a.provedor)} rota={`${rota}/${tarefa.id}`} mudar={mudar} onFechar={() => setAberta(undefined)} />
+        <Ficha
+          key={tarefa.id}
+          tarefa={tarefa}
+          estado={visual(tarefa)}
+          podeResolver={pendente(tarefa) && !esperaOk}
+          provedores={p.agentes.map((a) => a.provedor)}
+          rota={`${rota}/${tarefa.id}`}
+          mudar={mudar}
+          onResolver={() => void resolver([tarefa.id]).then((ok) => ok && setAberta(undefined))}
+          onFechar={() => setAberta(undefined)}
+        />
       ) : nova ? (
         <NovaTarefa
           provedores={p.agentes.map((a) => a.provedor)}
@@ -226,9 +299,19 @@ export function PaginaPlano({
                 Pedir ajuste
               </button>
             )}
+            {!esperaOk && pendentes.length > 0 && (
+              <button type="button" className="botao claro" onClick={() => void resolver(pendentes.map((t) => t.id))}>
+                <Wrench size={15} aria-hidden="true" /> {pendentes.length === 1 ? "Resolver a pendência" : `Resolver as ${pendentes.length} pendências`}
+              </button>
+            )}
             <button type="button" className="botao vidro" onClick={() => setNova(true)}>
               <Plus size={16} aria-hidden="true" /> Tarefa
             </button>
+            {Object.keys(soltos).length > 0 && (
+              <button type="button" className="botao vidro" onClick={() => (localStorage.removeItem(chaveSoltos), setSoltos({}))}>
+                <RotateCcw size={15} aria-hidden="true" /> Arrumar
+              </button>
+            )}
           </div>
         )
       )}
@@ -262,13 +345,17 @@ function SeletorIa({ provedores, valor, onMudar }: { provedores: Provedor[]; val
 function Ficha({
   tarefa: t,
   estado,
+  podeResolver,
   provedores,
   rota,
   mudar,
+  onResolver,
   onFechar,
 }: {
   tarefa: Tarefa;
   estado: EstadoVisual;
+  podeResolver: boolean;
+  onResolver: () => void;
   provedores: Provedor[];
   rota: string;
   mudar: (metodo: string, caminho: string, corpo?: unknown) => Promise<boolean>;
@@ -291,7 +378,7 @@ function Ficha({
         </button>
       </header>
       {resultado && <p>{resultado}</p>}
-      {estado === "parou" && <p>Nenhuma IA está nesta tarefa agora. Peça na conversa para continuar ou mude a situação aqui.</p>}
+      {estado === "parou" && <p>Nenhuma IA está nesta tarefa agora.</p>}
       {t.estado === "bloqueado" && (
         <label>
           Por que travou
@@ -304,6 +391,23 @@ function Ficha({
             onBlur={() => motivo.trim() !== (t.motivo ?? "") && void mudar("PATCH", rota, { motivo: motivo || null })}
           />
         </label>
+      )}
+      {podeResolver && (
+        <div className="resolver">
+          <button
+            type="button"
+            className="botao claro"
+            onClick={async () => {
+              if (motivo.trim() !== (t.motivo ?? "")) await mudar("PATCH", rota, { motivo: motivo || null }); // o motivo novo vai junto
+              onResolver();
+            }}
+          >
+            <Wrench size={15} aria-hidden="true" /> {t.provedor ? `Mandar o ${NOME_PROVEDOR[t.provedor]} resolver` : "Mandar resolver"}
+          </button>
+          <button type="button" className="botao vidro" onClick={() => void mudar("PATCH", rota, { estado: "feito", motivo: null }).then((ok) => ok && onFechar())}>
+            <CircleCheck size={15} aria-hidden="true" /> Já resolvi
+          </button>
+        </div>
       )}
       <footer>
         <select className="campo" aria-label="Situação" value={t.estado} onChange={(e) => void mudar("PATCH", rota, { estado: e.target.value })}>

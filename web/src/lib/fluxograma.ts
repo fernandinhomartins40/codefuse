@@ -71,7 +71,7 @@ export function desenhar(tarefas: Tarefa[], W: number, H: number): Desenho {
 
   if (W < 760) {
     let y = 64;
-    const centro = { x: 58, y, r: 30 };
+    const centro = { x: 58, y, r: 34 };
     y += 122;
     const nos = porEtapa.flatMap((col, etapa) =>
       col.map((t, i) => {
@@ -108,7 +108,7 @@ export function desenhar(tarefas: Tarefa[], W: number, H: number): Desenho {
       return { id: t.id, etapa: juntas ? 0 : k, x: juntas ? inicio + (k ? passo : -passo) : inicio + 26 + (k + 1) * passo, y, r };
     });
   });
-  return { centro: { x: inicio, y: meio, r: 48 }, nos, arestas, largura: Math.max(W, (nos.at(-1)?.x ?? 0) + 130), altura, texto: Math.min(210, passo - 22), vertical: false };
+  return { centro: { x: inicio, y: meio, r: 62 }, nos, arestas, largura: Math.max(W, (nos.at(-1)?.x ?? 0) + 130), altura, texto: Math.min(210, passo - 22), vertical: false };
 }
 
 /** Curva de um nó ao outro, de borda a borda. */

@@ -73,6 +73,7 @@ export interface Tarefa {
   plano?: string; // tarefas do mesmo pedido têm o mesmo plano; sem ele (antigas), a tela junta as criadas no mesmo instante
   pedido?: string; // o que o dono pediu, para o título do plano
   depende?: string[]; // ids das tarefas que terminam antes
+  instrucao?: string; // o que o coordenador pediu à IA: Resolver manda de novo, mesmo depois de o plano fechar
   criadaEm: number; // epoch ms
   atualizadaEm: number;
 }
