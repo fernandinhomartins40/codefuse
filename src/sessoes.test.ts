@@ -557,3 +557,26 @@ test("aviso de limite: avisa com a conta e a hora, e sem clique nada troca de co
   assert.equal(turnos[1].conta.id, "codex-a", "renovou: retoma na mesma conta");
   assert.equal(avisos.filter(([motivo]) => motivo === "limite").length, 1, "um aviso por pausa");
 });
+
+test("orquestrador novo: grafo vai para a IA e reindexa a pasta principal depois de editar", async () => {
+  const editar = { type: "assistant", parent_tool_use_id: null, session_id: "s1", message: { content: [{ type: "tool_use", id: "t1", name: "Edit", input: { file_path: "a.ts", old_string: "a", new_string: "b" } }] } } as unknown as Partial<SDKMessage>;
+  const fim = { type: "result", subtype: "success", is_error: false, result: "Feito.", session_id: "s1" } as Partial<SDKMessage>;
+  const indexados: string[] = [];
+  const grafo = { servidorMcp: () => ({ command: "C:\\g\\cbm.exe", args: ["--tool-profile", "scout"], env: { CBM_CACHE_DIR: "C:\\i" } }), indexar: async (p: string) => (indexados.push(p), true) };
+
+  const { query, chamadas } = queryFalsa([[editar, fim], [fim]]);
+  const p = { ...projeto(), orquestradorNovo: true };
+  const s = nova(p, perfil, {}, { query, grafo });
+  await s.enviar("muda o a");
+  const op = chamadas[0].options as any;
+  assert.deepEqual(op.mcpServers.grafo, { type: "stdio", command: "C:\\g\\cbm.exe", args: ["--tool-profile", "scout"], env: { CBM_CACHE_DIR: "C:\\i" } });
+  assert.ok(op.allowedTools.includes("mcp__grafo"));
+  assert.deepEqual(indexados, [p.pasta]);
+  await s.enviar("só pergunta"); // sem edição: não reindexa
+  assert.deepEqual(indexados, [p.pasta]);
+
+  const desligado = queryFalsa([[editar, fim]]);
+  await nova(projeto(), perfil, {}, { query: desligado.query, grafo }).enviar("muda o a");
+  assert.equal((desligado.chamadas[0].options as any).mcpServers?.grafo, undefined);
+  assert.deepEqual(indexados, [p.pasta]);
+});
