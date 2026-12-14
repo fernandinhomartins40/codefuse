@@ -133,6 +133,9 @@ const ESTADO_TAREFA: Record<Tarefa["estado"], { nome: string; Icone: LucideIcon 
 
 function Fuseco({ e, titulos, plano, onComecar, onAjustar }: { e: EntradaLinha; titulos?: string[]; plano: Plano | null; onComecar: () => void; onAjustar: () => void }) {
   const { texto } = separarPlano(e.texto);
+  // Relatório do fim do plano (coordenador novo): a primeira linha é o resultado e fica em destaque.
+  const relatorio = /^Plano (?:pronto|fechado):/.test(texto);
+  const quebra = texto.indexOf("\n");
   // As tarefas do plano pelo título; a mais nova vale, se o dono repetiu um pedido.
   const tarefas = titulos?.map((t): Partial<Tarefa> & { titulo: string } => plano?.tarefas.filter((x) => x.titulo === t).at(-1) ?? { titulo: t });
   const feitas = tarefas?.filter((t) => t.estado === "feito").length ?? 0;
@@ -144,7 +147,14 @@ function Fuseco({ e, titulos, plano, onComecar, onAjustar }: { e: EntradaLinha; 
         <b>Fuseco</b>
         <time>{hora(e.quando)}</time>
       </header>
-      {texto && <Texto>{texto}</Texto>}
+      {relatorio ? (
+        <>
+          <p className="manchete">{quebra < 0 ? texto : texto.slice(0, quebra)}</p>
+          {quebra >= 0 && <Texto>{texto.slice(quebra + 1).trim()}</Texto>}
+        </>
+      ) : (
+        texto && <Texto>{texto}</Texto>
+      )}
       {tarefas && (
         <section className="cartao-plano" aria-label="Plano">
           <div className="cabeca-plano">

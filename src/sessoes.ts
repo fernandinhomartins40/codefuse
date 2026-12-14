@@ -743,6 +743,7 @@ export class ProjetoSessoes extends EventEmitter {
       temChave: p?.temChave ?? false,
       agentes,
       midia: { imagem: iaDeMidia(this.projeto, "imagem"), video: iaDeMidia(this.projeto, "video") },
+      ...chavesOrquestrador(this.projeto),
     };
   }
 }

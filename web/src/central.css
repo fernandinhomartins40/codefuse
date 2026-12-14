@@ -531,3 +531,72 @@ button.no:hover .rotulo b, .no[aria-expanded="true"] .rotulo b { color: #fff; te
 .no.fuseco .rotulo small { font-size: 13.5px; }
 .ficha .resolver { display: flex; flex-wrap: wrap; gap: 8px; }
 .ficha .resolver .botao { flex: 1 1 auto; min-height: 44px; }
+
+/* Orquestrador novo: gasto e envio no topo do plano, portão nos nós, dados na ficha. */
+.gasto-plano { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 0; font-size: 13px; color: var(--c-ink2); font-variant-numeric: tabular-nums; }
+.gasto-plano > span { display: inline-flex; align-items: center; gap: 6px; }
+.gasto-plano .enviado { color: rgb(47, 211, 160); }
+.gasto-plano code, .ficha-dados code, .sobre-mapa code { font: 12px "Geist Mono", ui-monospace, monospace; }
+.sinal-portao { display: inline-block; width: 7px; height: 7px; margin-left: 7px; border-radius: 50%; background: var(--c-green); box-shadow: 0 0 8px var(--c-green); vertical-align: 1px; }
+.sinal-portao[data-ok="false"] { background: var(--c-red); box-shadow: 0 0 8px var(--c-red); }
+.ficha-dados { display: grid; grid-template-columns: auto 1fr; gap: 9px 14px; margin: 0; font-size: 13.5px; line-height: 1.5; }
+.ficha-dados dt { color: var(--c-ink3); white-space: nowrap; }
+.ficha-dados dd { min-width: 0; margin: 0; color: var(--c-ink); overflow-wrap: anywhere; }
+.ficha-dados .caminhos { display: flex; flex-wrap: wrap; gap: 5px; }
+.ficha-dados .caminhos code { padding: 1px 7px; border-radius: 7px; background: rgba(255, 255, 255, .07); }
+.etapas-portao { display: flex; flex-wrap: wrap; gap: 5px 12px; margin: 0; padding: 0; list-style: none; }
+.etapas-portao li { display: inline-flex; align-items: center; gap: 5px; }
+.etapas-portao li svg { color: var(--c-green); }
+.etapas-portao li[data-ok="false"] svg { color: var(--c-red); }
+.etapas-portao small { color: var(--c-ink3); font-variant-numeric: tabular-nums; }
+.erro-portao { margin-top: 7px; font-size: 12.5px; color: rgba(255, 170, 170, .9); }
+.erro-portao p { margin: 0; }
+.erro-portao button { margin-top: 3px; padding: 2px 0; border: 0; background: none; color: var(--c-ink2); font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.erro-portao pre { max-height: 180px; margin: 6px 0 0; padding: 9px 11px; overflow: auto; border-radius: 10px; background: rgba(0, 0, 0, .45); color: var(--c-ink2); font: 11.5px/1.5 "Geist Mono", ui-monospace, monospace; white-space: pre-wrap; }
+.juncao { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.juncao.enviada svg, .juncao.juntada svg { color: rgb(47, 211, 160); }
+.juncao.conflito { color: var(--c-warn); }
+
+/* Chaves do orquestrador no menu do projeto (o menu vai para o body: cores explícitas). */
+.item-chave { gap: 14px; max-width: 340px; padding-top: 9px; padding-bottom: 9px; }
+.item-chave b { display: block; font-weight: 500; }
+.item-chave small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.4; color: rgba(226, 232, 255, .6); }
+.chaveta[data-ligada="true"] { background: #23b06c; }
+.chaveta[data-ligada="true"] i { transform: translateX(21px); }
+@media (prefers-reduced-motion: reduce) { .chaveta, .chaveta i { transition: none; } }
+
+/* Mapa do projeto: o mesmo palco da página do plano, com texto para ler e os fluxos desenhados. */
+.pagina-mapa .titulo-plano { align-items: center; }
+.pagina-mapa .titulo-plano .botao { flex: none; min-height: 42px; }
+.pagina-mapa .titulo-plano .botao:disabled { opacity: .6; cursor: default; }
+.sobre-mapa { margin: 4px 0 0; font-size: 13px; color: var(--c-ink3); }
+.secoes-mapa { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.secoes-mapa a { flex: none; padding: 7px 13px; border-radius: 99px; background: rgba(255, 255, 255, .06); color: var(--c-ink2); font-size: 13px; text-decoration: none; transition: background .2s; }
+.secoes-mapa a:hover { background: rgba(255, 255, 255, .12); color: var(--c-ink); }
+.rolo-mapa { -webkit-mask-image: linear-gradient(transparent, #000 18px); mask-image: linear-gradient(transparent, #000 18px); flex: 1; min-height: 0; overflow: auto; padding: 8px 32px 48px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .18) transparent; animation: surge .7s .45s ease-out both; }
+.mapa-texto { display: flex; flex-direction: column; gap: 34px; }
+.mapa-texto > section { scroll-margin-top: 12px; }
+.mapa-texto > section > h3 { margin: 0 0 10px; font: 500 13px "Sora", sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--c-ink3); }
+.mapa-texto .texto { max-width: 76ch; color: var(--c-ink2); }
+.mapa-texto .texto :is(h3, h4) { margin-top: 1.1em; color: var(--c-ink); font-size: 15px; }
+.mapa-texto .texto code { font-size: .9em; }
+.mapa-vazio { display: flex; flex-direction: column; align-items: center; gap: 16px; max-width: 440px; margin: 12vh auto 0; text-align: center; font-size: 15px; line-height: 1.55; color: var(--c-ink2); }
+.mapa-vazio p { margin: 0; }
+.mapa-vazio .botao { min-height: 46px; }
+.pagina-mapa .plano-vazio { position: static; transform: none; margin: 12vh auto 0; }
+.fluxo-mapa { margin: 10px 0 18px; padding: 18px; overflow-x: auto; border-radius: 22px; background: rgba(255, 255, 255, .025); box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .1); scrollbar-width: thin; }
+.fluxo-desenho { position: relative; margin: 0 auto; }
+.fluxo-desenho svg { position: absolute; inset: 0; overflow: visible; }
+.fluxo-desenho svg path { fill: none; stroke: rgba(255, 255, 255, .28); stroke-width: 1.4; }
+.fluxo-desenho svg marker path { fill: rgba(255, 255, 255, .45); stroke: none; }
+.no-fluxo { position: absolute; display: flex; align-items: center; justify-content: center; padding: 6px 12px; border-radius: 13px; background: rgba(16, 18, 28, .9); box-shadow: inset 0 0 0 1px rgba(var(--cor, 255, 255, 255), .22), 0 8px 24px -14px rgba(var(--cor, 255, 255, 255), .6); color: var(--c-ink); font-size: 12.5px; line-height: 1.3; text-align: center; overflow: hidden; overflow-wrap: anywhere; }
+.no-fluxo.redondo { border-radius: 99px; }
+.no-fluxo.decisao { border-radius: 6px; box-shadow: inset 0 0 0 1px rgba(var(--cor), .5), 0 8px 24px -14px rgba(var(--cor), .7); }
+.rotulo-fluxo { position: absolute; transform: translate(-50%, -50%); padding: 1px 7px; border-radius: 99px; background: #0b0c14; color: var(--c-ink3); font-size: 11.5px; white-space: nowrap; }
+.fala-fuseco .manchete { margin: 0; font: 500 16px/1.5 "Sora", sans-serif; letter-spacing: -.01em; color: #fff; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .rolo-mapa { padding: 4px 16px 32px; }
+  .mapa-texto { gap: 26px; }
+  .fluxo-mapa { padding: 12px; }
+}
+.cabeca-projeto .botao[aria-pressed="true"] { background: rgba(255, 255, 255, .2); }

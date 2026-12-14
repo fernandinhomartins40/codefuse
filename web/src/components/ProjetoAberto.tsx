@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AgenteResumo, PerfilResumo, ProjetoResumo, Provedor, Status } from "../../../src/tipos";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Ellipsis, MessagesSquare, Square, Workflow } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Ellipsis, MapIcon, MessagesSquare, Square, Workflow } from "lucide-react";
 import { Conversa } from "./Conversa";
 import { PaginaPlano } from "./PaginaPlano";
+import { PaginaMapa } from "./PaginaMapa";
 import { AvisoLimite } from "./AvisoLimite";
 import { CONFIRMA, FormAgente, FormMidia } from "./FormulariosProjeto";
 import { Gaveta, PontoIa } from "./Gaveta";
@@ -108,6 +109,18 @@ export function ProjetoAberto({
 }) {
   const [gaveta, setGaveta] = useState<Aberta>(null);
   const [noPlano, setNoPlano] = useState<"aberto" | "saindo" | null>(null);
+  const [noMapa, setNoMapa] = useState(false);
+  const novo = !!p.orquestradorNovo;
+  useEffect(() => {
+    if (!novo) setNoMapa(false); // o mapa é do orquestrador novo
+  }, [novo]);
+  useEffect(() => {
+    if (!noMapa) return;
+    const tecla = (e: KeyboardEvent) => e.key === "Escape" && setNoMapa(false);
+    addEventListener("keydown", tecla);
+    return () => removeEventListener("keydown", tecla);
+  }, [noMapa]);
+  const chave = (corpo: { orquestradorNovo?: boolean; pushAutomatico?: boolean }) => void post(`/projetos/${p.id}/orquestrador`, corpo);
   const [logCompleto, setLogCompleto] = useState(false);
   // Rascunho por projeto: voltar à lista desmonta a tela e o texto não pode se perder.
   const chaveRascunho = `rascunho:${p.id}`;
@@ -268,7 +281,7 @@ export function ProjetoAberto({
   const legenda = recente ? ultima : plano?.aguardando || ocupado(p) ? "" : plano && plano.tarefas.length > 0 ? plano.resumo : conversando ? "" : `O que vamos fazer no ${p.nome}?`;
 
   return (
-    <main className="central projeto" data-estado={estado} data-conversando={conversando} data-plano={!!noPlano}>
+    <main className="central projeto" data-estado={estado} data-conversando={conversando} data-plano={!!noPlano || noMapa}>
       <section className="palco" ref={palco} aria-label={`IAs do ${p.nome}`}>
         <canvas ref={tela} className="nucleo" role="img" aria-label={`${p.nome}: ${rotulo}`} />
         {p.agentes.map((x, i) => (
@@ -331,7 +344,7 @@ export function ProjetoAberto({
       </section>
 
       <div className="cabeca-projeto">
-        <button type="button" className="redondo menor vidro" aria-label={noPlano ? "Voltar à conversa" : "Todos os projetos"} title={noPlano ? "Voltar à conversa" : "Todos os projetos"} onClick={() => (noPlano ? setNoPlano("saindo") : onVoltar())}>
+        <button type="button" className="redondo menor vidro" aria-label={noPlano || noMapa ? "Voltar à conversa" : "Todos os projetos"} title={noPlano || noMapa ? "Voltar à conversa" : "Todos os projetos"} onClick={() => (noMapa ? setNoMapa(false) : noPlano ? setNoPlano("saindo") : onVoltar())}>
           <ArrowLeft size={17} aria-hidden="true" />
         </button>
         <DropdownMenu>
@@ -360,7 +373,12 @@ export function ProjetoAberto({
             <Square size={13} aria-hidden="true" /> <span className="no-celular-nao">Parar</span>
           </button>
         )}
-        <button type="button" className="botao vidro" aria-label={noPlano ? "Voltar à conversa" : "Plano"} onClick={() => setNoPlano(noPlano ? "saindo" : "aberto")}>
+        {novo && !noPlano && (
+          <button type="button" className="botao vidro" aria-label={noMapa ? "Voltar à conversa" : "Mapa do projeto"} aria-pressed={noMapa} onClick={() => setNoMapa(!noMapa)}>
+            <MapIcon size={16} aria-hidden="true" /> <span className="no-celular-nao">Mapa</span>
+          </button>
+        )}
+        <button type="button" className="botao vidro" aria-label={noPlano ? "Voltar à conversa" : "Plano"} onClick={() => (setNoMapa(false), setNoPlano(noPlano ? "saindo" : "aberto"))}>
           {noPlano ? <MessagesSquare size={16} aria-hidden="true" /> : <Workflow size={16} aria-hidden="true" />} <span className="no-celular-nao">{noPlano ? "Conversa" : "Plano"}</span>
           {!noPlano && doPlano.length > 0 ? `${feitas}/${doPlano.length}` : ""}
         </button>
@@ -370,6 +388,9 @@ export function ProjetoAberto({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={() => setGaveta("memoria")}>O que o Fuseco sabe</DropdownMenuItem>
+            {novo && <DropdownMenuItem onSelect={() => (setNoPlano(null), setNoMapa(true))}>Mapa do projeto</DropdownMenuItem>}
+            <ItemChave nome="Orquestrador novo" texto="Cada IA trabalha numa cópia; o Fuseco testa e junta tudo no ramo do plano." ligada={novo} onMudar={(v) => chave({ orquestradorNovo: v })} />
+            {novo && <ItemChave nome="Enviar para a main sozinho" texto="Com todos os testes verdes, o Fuseco faz commit e push na main." ligada={!!p.pushAutomatico} onMudar={(v) => chave({ pushAutomatico: v })} />}
             {p.agentes.length < PROVEDORES.length && <DropdownMenuItem onSelect={() => setGaveta("adicionar")}>Incluir uma IA</DropdownMenuItem>}
             <DropdownMenuItem onSelect={() => setGaveta("midia")}>IA de imagem e vídeo</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setLogCompleto(!logCompleto)}>{logCompleto ? "Ocultar avisos longos" : "Ver log completo"}</DropdownMenuItem>
@@ -526,6 +547,7 @@ export function ProjetoAberto({
           }}
         />
       )}
+      {noMapa && !noPlano && <PaginaMapa projeto={p} />}
       {pendencia && <div className="pendencia">{pendencia}</div>}
 
       <Gaveta
@@ -577,5 +599,20 @@ export function ProjetoAberto({
         ) : null}
       </Gaveta>
     </main>
+  );
+}
+
+/** Chave no menu do projeto: o mesmo desenho da Chaveta dos Ajustes; o menu fica aberto para ver a chave mudar. */
+function ItemChave({ nome, texto, ligada, onMudar }: { nome: string; texto: string; ligada: boolean; onMudar: (ligada: boolean) => void }) {
+  return (
+    <DropdownMenuItem role="menuitemcheckbox" aria-checked={ligada} className="item-chave" onSelect={(e) => (e.preventDefault(), onMudar(!ligada))}>
+      <span className="min-w-0 flex-1">
+        <b>{nome}</b>
+        <small>{texto}</small>
+      </span>
+      <span className="chaveta" data-ligada={ligada} aria-hidden="true">
+        <i />
+      </span>
+    </DropdownMenuItem>
   );
 }
