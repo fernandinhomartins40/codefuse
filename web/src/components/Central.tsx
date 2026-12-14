@@ -245,9 +245,9 @@ export function Central({
                 onClick={() => {
                   const arrastou = arrasto.current?.moveu;
                   arrasto.current = null;
-                  if (arrastou) return; // soltar o cartão não abre a gaveta
+                  if (arrastou) return; // soltar o cartão não abre o projeto
                   onEscolher(p.id);
-                  setGaveta(p.id);
+                  onAbrir(p.id); // direto para a conversa do projeto, sem a gaveta de detalhes
                 }}
               >
                 <span className="ias" aria-hidden="true">
@@ -327,8 +327,15 @@ export function Central({
             <Square size={17} aria-hidden="true" />
           </button>
         ) : (
-          <button type="button" className="redondo claro" aria-pressed={a.escuta} aria-label={a.escuta ? "Falar com o Fuseco" : "Ligar o microfone"} onClick={onMic}>
-            {a.escuta ? <Mic size={20} aria-hidden="true" /> : <MicOff size={20} aria-hidden="true" />}
+          <button
+            type="button"
+            className={`redondo ${a.fase === "ouvindo" ? "gravando" : "claro"}`}
+            aria-pressed={a.fase === "ouvindo"}
+            aria-label={a.fase === "ouvindo" ? "Terminei de falar" : a.escuta ? "Falar com o Fuseco" : "Ligar o microfone"}
+            title={a.fase === "ouvindo" ? "Toque quando terminar de falar" : "Toque e fale"}
+            onClick={onMic}
+          >
+            {a.fase === "ouvindo" ? <Square size={16} aria-hidden="true" /> : a.escuta ? <Mic size={20} aria-hidden="true" /> : <MicOff size={20} aria-hidden="true" />}
           </button>
         )}
         <input value={texto} onChange={(e) => setTexto(e.target.value)} placeholder={`Diga “${palavra}” ou escreva`} aria-label="Mensagem para o Fuseco" autoComplete="off" enterKeyHint="send" />

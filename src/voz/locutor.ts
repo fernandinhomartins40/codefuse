@@ -65,6 +65,25 @@ export interface EstadoLocutor {
   ensinado: boolean; // existe impressão da voz em data/locutor.json
   ativo: boolean; // a verificação está ligada
   limiar: number;
+  /** O que vale agora: o limiar, ou menos, se a voz do dono no microfone de todo dia dá menos que ele. */
+  limiarEfetivo: number;
+  /** As últimas falas medidas na espera da palavra: parecença com a voz do dono (0 a 1) e se passou. Só números. */
+  ultimas: { s: number; ok: boolean }[];
+}
+
+/** Quanto o vetor aprendido pesa a cada fala do dono: devagar, para uma fala ruim não estragar a impressão. */
+const PESO_APRENDER = 0.08;
+/** Abaixo disso a fala nem conta como do dono para aprender (é outra pessoa que entrou na conversa). */
+const MINIMO_APRENDER = 0.3;
+
+/**
+ * Limiar que vale: a voz do dono medida nas conversas (as 20 últimas) puxa o limiar para baixo quando o microfone,
+ * o eco ou o cômodo deixam a parecença menor que a do ensino. Nunca abaixo de 0,3, nem acima do que ele escolheu.
+ */
+export function limiarDaVoz(limiar: number, doDono: number[] = []): number {
+  if (doDono.length < 3) return limiar;
+  const baixas = [...doDono].sort((a, b) => a - b)[Math.floor(doDono.length * 0.2)];
+  return Math.round(Math.max(0.3, Math.min(limiar, baixas - 0.05)) * 1000) / 1000;
 }
 
 export interface OpcoesLocutor {
@@ -81,7 +100,8 @@ export function criarLocutor(opcoes: OpcoesLocutor = {}) {
   let erro: string | undefined;
   let extrator: Extrator | null = null;
 
-  type Salvo = { vetor?: number[]; ativo?: boolean; limiar?: number };
+  type Salvo = { vetor?: number[]; ativo?: boolean; limiar?: number; doDono?: number[] };
+  const ultimas: { s: number; ok: boolean }[] = [];
   const ler = (): Salvo => (lerJsonDeDados(arquivo) as Salvo | undefined) ?? {};
   let salvo = ler();
   const gravar = (s: Salvo) => {
@@ -98,7 +118,8 @@ export function criarLocutor(opcoes: OpcoesLocutor = {}) {
 
   function estado(): EstadoLocutor {
     const ensinado = Array.isArray(salvo.vetor) && salvo.vetor.length > 0;
-    return { modelo: estadoModelo(), ensinado, ativo: ensinado && salvo.ativo !== false, limiar: limiarValido(salvo.limiar) ? salvo.limiar : LIMIAR_PADRAO };
+    const limiar = limiarValido(salvo.limiar) ? salvo.limiar : LIMIAR_PADRAO;
+    return { modelo: estadoModelo(), ensinado, ativo: ensinado && salvo.ativo !== false, limiar, limiarEfetivo: limiarDaVoz(limiar, salvo.doDono), ultimas: [...ultimas] };
   }
 
   async function executarDownload(onProgresso?: (p: number) => void) {
@@ -165,12 +186,12 @@ export function criarLocutor(opcoes: OpcoesLocutor = {}) {
   function ensinar(frases: Float32Array[]): EstadoLocutor {
     const boas = frases.filter((f) => f.length >= TAXA);
     if (boas.length < frases.length || boas.length === 0) throw new Error("Frase curta demais. Fale cada frase por pelo menos 1 segundo.");
-    gravar({ ...salvo, vetor: impressao(boas.map(vetor)).map((x) => Math.round(x * 1e6) / 1e6), ativo: true });
+    gravar({ ...salvo, vetor: impressao(boas.map(vetor)).map((x) => Math.round(x * 1e6) / 1e6), ativo: true, doDono: [] });
     return estado();
   }
 
   function esquecer(): EstadoLocutor {
-    const { vetor: _apagado, ...resto } = salvo;
+    const { vetor: _apagado, doDono: _medidas, ...resto } = salvo;
     gravar({ ...resto, ativo: false });
     return estado();
   }
@@ -187,14 +208,33 @@ export function criarLocutor(opcoes: OpcoesLocutor = {}) {
     const e = estado();
     if (!e.ativo || audio.length < MIN_AMOSTRAS_LOCUTOR || e.modelo.estado !== "pronto") return true;
     try {
-      return decidirLocutor(vetor(audio), salvo.vetor ?? null, e.limiar).aceitar;
+      const d = decidirLocutor(vetor(audio), salvo.vetor ?? null, e.limiarEfetivo);
+      if (d.similaridade !== null) {
+        ultimas.push({ s: Math.round(d.similaridade * 100) / 100, ok: d.aceitar });
+        if (ultimas.length > 10) ultimas.shift();
+      }
+      return d.aceitar;
     } catch (err) {
       console.error(`[voz] locutor: ${(err as Error).message}`);
       return true;
     }
   }
 
-  return { estado, baixar, vetor, ensinar, esquecer, ajustar, aceitar };
+  /**
+   * Fala que com certeza é do dono (a conversa que ele começou): a impressão da voz chega um pouco mais perto dela
+   * e a parecença entra na conta do limiar. Assim o Fuseco aprende a voz dele no microfone e no cômodo de todo dia.
+   */
+  function aprender(audio: Float32Array): void {
+    if (!salvo.vetor?.length || audio.length < TAXA || estadoModelo().estado !== "pronto") return;
+    const v = vetor(audio);
+    const s = cosseno(v, salvo.vetor);
+    if (s < MINIMO_APRENDER) return;
+    const [dono, nova] = [salvo.vetor, Array.from(v)].map((x) => impressao([x])); // as duas com tamanho 1
+    const novo = dono.map((x, i) => x * (1 - PESO_APRENDER) + nova[i] * PESO_APRENDER);
+    gravar({ ...salvo, vetor: novo.map((x) => Math.round(x * 1e6) / 1e6), doDono: [...(salvo.doDono ?? []), Math.round(s * 1000) / 1000].slice(-20) });
+  }
+
+  return { estado, baixar, vetor, ensinar, esquecer, ajustar, aceitar, aprender };
 }
 
 export type Locutor = ReturnType<typeof criarLocutor>;

@@ -280,6 +280,7 @@ export type FaseAssistente = "parado" | "em_espera" | "ouvindo" | "pensando" | "
 export type MensagemVozPainel =
   | { tipo: "conversa"; ligada: boolean } // liga ou desliga o microfone contínuo; começa esperando a palavra de ativação
   | { tipo: "ativar" } // entra no modo conversa sem dizer a palavra
+  | { tipo: "fimFala" } // segundo toque no microfone: entrega já o que a pessoa falou
   | { tipo: "texto"; texto: string } // mensagem digitada, ou fala do push-to-talk que o roteador não resolveu
   | { tipo: "parar" } // parar de falar
   | { tipo: "esquecer" } // nova conversa

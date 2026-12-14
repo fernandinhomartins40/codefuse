@@ -53,6 +53,7 @@ interface SherpaVad {
   front(externo?: boolean): { start: number; samples: Float32Array };
   pop(): void;
   reset(): void;
+  flush(): void;
 }
 interface SherpaBuffer {
   push(s: Float32Array): void;
@@ -194,6 +195,26 @@ export function criarVad(opcoes: OpcoesVad = {}): Vad & { detectoresCriados(): n
     let falando = false;
     let atraso = 0; // amostras do microfone que o realce ainda segura e o VAD não viu
 
+    /** Entrega os trechos prontos no VAD. forcado: o dono tocou em "terminei", então é ele: o filtro de voz não barra. */
+    function entregar(forcado: boolean): number {
+      if (!par) return 0;
+      const { vad, historico } = par;
+      let n = 0;
+      while (!vad.isEmpty()) {
+        const { start, samples } = vad.front(false);
+        vad.pop();
+        if (samples.length < trechoMinimo) continue;
+        const de = Math.max(start - margem, historico.head());
+        // O índice do VAD fica até `atraso` amostras antes do cru: a margem cobre o começo, o fim é estendido.
+        const ate = Math.min(start + samples.length + Math.max(0, atraso), historico.head() + historico.size());
+        const trecho = historico.get(de, ate - de, false);
+        if (!forcado && opcoes.aceitarTrecho && !opcoes.aceitarTrecho(trecho)) continue;
+        eventos.fimFala(trecho, forcado);
+        n++;
+      }
+      return n;
+    }
+
     return {
       alimentar(amostras) {
         const { vad, historico, realce } = (par ??= pegar()); // depois de reiniciar(), pega um par do estoque de novo
@@ -207,18 +228,13 @@ export function criarVad(opcoes: OpcoesVad = {}): Vad & { detectoresCriados(): n
         const detectado = vad.isDetected();
         if (detectado && !falando) eventos.inicioFala();
         falando = detectado;
-
-        while (!vad.isEmpty()) {
-          const { start, samples } = vad.front(false);
-          vad.pop();
-          if (samples.length < trechoMinimo) continue;
-          const de = Math.max(start - margem, historico.head());
-          // O índice do VAD fica até `atraso` amostras antes do cru: a margem cobre o começo, o fim é estendido.
-          const ate = Math.min(start + samples.length + Math.max(0, atraso), historico.head() + historico.size());
-          const trecho = historico.get(de, ate - de, false);
-          if (opcoes.aceitarTrecho && !opcoes.aceitarTrecho(trecho)) continue;
-          eventos.fimFala(trecho);
-        }
+        entregar(false);
+      },
+      encerrar() {
+        if (!par) return false;
+        par.vad.flush(); // a fala em andamento vira um trecho agora, sem esperar o silêncio
+        falando = false;
+        return entregar(true) > 0;
       },
       reiniciar() {
         // Devolve o par ao estoque: quem desliga o microfone chama reiniciar() e solta o segmentador.

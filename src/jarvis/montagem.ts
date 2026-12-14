@@ -69,8 +69,8 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
   const atualizou = migrarVoz();
   const fala = criarFala({ voz: preferencias().voz });
   const locutor = criarLocutor();
-  // Trechos de outra voz (TV, gente ao redor) param aqui, antes da transcrição, se o dono ensinou a voz dele.
-  const vad = criarVad({ aceitarTrecho: locutor.aceitar });
+  // Trechos de outra voz (TV, gente ao redor) param na espera da palavra, antes da transcrição (conversa.ts, ehDoDono).
+  const vad = criarVad();
 
   const ferramentas = criarFerramentas({ sessoes: d.sessoes, perfis: d.resumoPerfis, liberar: d.liberar, coordenador: d.coordenador });
   // Pedido feito pelo Fuseco: quando o plano ficar pronto, ele avisa com um cartão (o da tela do projeto já tem os botões dela).
@@ -332,6 +332,14 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
         return { palavra: p.palavraAtivacao, janelaMs: p.janelaConversaS * 1000 };
       },
       aquecer,
+      ehDoDono: locutor.aceitar,
+      aprenderVoz: (a) => {
+        try {
+          locutor.aprender(a);
+        } catch (e) {
+          console.error(`[voz] aprender a voz: ${(e as Error).message}`);
+        }
+      },
     });
     conversas.add(c);
     ws.on("message", (dados, binario) => c.receber(dados as Buffer, binario));

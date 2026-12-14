@@ -43,6 +43,10 @@ export interface DepsVoz {
   ativacao(): { palavra: string; janelaMs: number };
   /** Começa a carregar a transcrição e a voz quando o microfone liga (os modelos não carregam na subida, R5-03). */
   aquecer?(): void;
+  /** "Atender só a minha voz": vale só na espera da palavra, contra a TV e outras pessoas. Dentro da conversa que o dono começou, não barra. */
+  ehDoDono?(audio: Float32Array): boolean;
+  /** Fala certamente do dono: a impressão da voz aprende com ela. */
+  aprenderVoz?(audio: Float32Array): void;
 }
 
 /** Quadro binário de áudio: Uint32 LE id, índice, taxa; depois PCM Float32 mono. */
@@ -60,7 +64,9 @@ interface Trecho {
   audio: Float32Array;
   emConversa: boolean; // o trecho começou com o modo conversa ativo
   duranteFala: boolean; // o trecho começou com a voz do assistente tocando (pode ser eco)
+  forcado: boolean; // o dono tocou em "terminei": é ele, e é para o Fuseco
 }
+const MAX_FILA = 3; // trechos esperando a transcrição; o mais velho sai se passar disso
 
 export function atenderVoz(d: DepsVoz) {
   let seq = 0;
@@ -73,8 +79,10 @@ export function atenderVoz(d: DepsVoz) {
   let tocaAte = 0; // quando o painel termina de tocar o áudio já enviado (estimativa)
   let fase: FaseAssistente = "parado";
   // Um trecho transcrito por vez; enquanto isso, guarda só o mais novo e descarta os outros.
+  // Um trecho transcrito por vez; os outros esperam na fila (até 3). Guardar só o mais novo perdia o "Fuseco" quando
+  // um barulho chegava logo depois dele.
   let transcrevendo = false;
-  let proximo: Trecho | undefined;
+  let fila: Trecho[] = [];
   let inicio = { emConversa: false, duranteFala: false };
   // Uma frase dita em pedaços vira um pedido só: o pedaço que ficou no meio, ou o pedido que a pessoa completou antes da resposta.
   let rascunho = "";
@@ -203,11 +211,12 @@ export function atenderVoz(d: DepsVoz) {
     if (ativa || inicio.duranteFala) interromper();
   }
 
-  function fimFala(audio: Float32Array): void {
+  function fimFala(audio: Float32Array, forcado = false): void {
     if (audio.length < MIN_AMOSTRAS || !ligado) return;
-    const t = { audio, ...inicio };
-    if (transcrevendo) proximo = t;
-    else void filtrar(t);
+    const t = { audio, ...inicio, forcado };
+    if (!transcrevendo) return void filtrar(t);
+    fila.push(t);
+    if (fila.length > MAX_FILA) fila.shift();
   }
 
   async function filtrar(t: Trecho): Promise<void> {
@@ -217,8 +226,7 @@ export function atenderVoz(d: DepsVoz) {
     } finally {
       transcrevendo = false;
     }
-    const p = proximo;
-    proximo = undefined;
+    const p = fila.shift();
     if (p && ligado) void filtrar(p);
   }
 
@@ -241,7 +249,9 @@ export function atenderVoz(d: DepsVoz) {
   }
 
   async function avaliar(t: Trecho): Promise<void> {
-    const emConversa = t.emConversa || modo === "conversa";
+    const emConversa = t.emConversa || modo === "conversa" || t.forcado;
+    // Na espera, a voz de outra pessoa (TV, alguém na sala) para aqui, antes de transcrever.
+    if (!emConversa && d.ehDoDono && !d.ehDoDono(t.audio)) return descartar(false);
     if (emConversa && !ativa) mudar("pensando");
     let texto = "";
     try {
@@ -263,17 +273,18 @@ export function atenderVoz(d: DepsVoz) {
       console.error(`[jarvis] transcrição: ${(e as Error).message}`);
       json({ tipo: "erro", texto: "Falha na transcrição. Confira se o modelo de voz foi baixado." });
     }
-    if (ligado && texto) decidir(d.corrigirNomes?.(texto) ?? texto, emConversa, t.duranteFala);
+    if (ligado && texto) decidir(d.corrigirNomes?.(texto) ?? texto, emConversa, t.duranteFala, t.audio);
     else descartar(emConversa);
   }
 
   const melhor = async (audio: Float32Array) => (await d.transcreverMelhor?.(audio).catch(() => undefined))?.trim() || undefined;
 
-  function decidir(texto: string, emConversa: boolean, duranteFala: boolean): void {
+  function decidir(texto: string, emConversa: boolean, duranteFala: boolean, audio: Float32Array): void {
     const { palavra } = d.ativacao();
     const chamado = detectarAtivacao(texto, palavra);
     // Fora da conversa, ou com a voz do assistente tocando (pode ser o eco dela), só vale com a palavra.
     if (!chamado && (!emConversa || duranteFala)) return descartar(emConversa);
+    if (!duranteFala) setImmediate(() => d.aprenderVoz?.(audio)); // é o dono falando com o Fuseco: a voz dele ensina
     const pedido = chamado ? chamado.resto : texto;
     if (ativa) interromper(); // fala nova vale mais que a resposta anterior
     json({ tipo: "voce", texto });
@@ -298,7 +309,7 @@ export function atenderVoz(d: DepsVoz) {
     if (!sim) {
       seg?.reiniciar();
       seg = undefined;
-      proximo = undefined;
+      fila = [];
       rascunho = "";
       voltarParaEspera();
       return;
@@ -340,6 +351,9 @@ export function atenderVoz(d: DepsVoz) {
       case "ativar": // botão "Modo conversa": como se a pessoa tivesse dito a palavra
         entrarEmConversa();
         break;
+      case "fimFala": // segundo toque no microfone: "terminei de falar", nunca desliga o microfone
+        if (!seg?.encerrar?.() && !ativa && !transcrevendo && !rascunho) voltarParaEspera(); // não havia fala: só volta a esperar o "Fuseco"
+        break;
       case "texto": {
         const texto = typeof m.texto === "string" ? m.texto.trim() : "";
         if (!texto || texto.length > MAX_TEXTO) return;
@@ -378,7 +392,7 @@ export function atenderVoz(d: DepsVoz) {
     clearTimeout(esperaResto);
     seg?.reiniciar();
     seg = undefined;
-    proximo = undefined;
+    fila = [];
     if (ativa) {
       ativa = 0;
       d.cerebro()?.interromper();

@@ -225,6 +225,9 @@ export function useAssistente(aoAbrir?: (projetoId: string) => void) {
     [ligarEscuta, enviar],
   );
 
+  /** Segundo toque no microfone: "terminei de falar". O servidor entrega o que ouviu, sem esperar o silêncio. */
+  const terminarFala = useCallback(() => enviar({ tipo: "fimFala" }), [enviar]);
+
   const pararDeFalar = useCallback(() => {
     calar();
     enviar({ tipo: "parar" });
@@ -290,6 +293,7 @@ export function useAssistente(aoAbrir?: (projetoId: string) => void) {
     alternarEscuta,
     ativarConversa,
     desligarEscuta,
+    terminarFala,
     pararDeFalar,
     enviarTexto,
     cartao,

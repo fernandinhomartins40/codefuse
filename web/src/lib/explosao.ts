@@ -43,6 +43,11 @@ const NO_CAMINHO = 16;
 const BRANCO: Cor = [240, 244, 255];
 const AVISO: Cor = [255, 174, 66];
 const BALDES = 6;
+// A volta para a conversa: as partículas se juntam no meio da tela com as cores das tarefas, depois a bola desliza
+// até o lugar da esfera e as cores viram a da IA que trabalha.
+const JUNTA = 650;
+const VIAJA = 800;
+const suave = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
 const rgbDe = (ia?: Provedor): Cor => (ia ? (COR_IA[ia].split(",").map(Number) as Cor) : BRANCO);
 const bezier = (c: [number, number][], u: number): [number, number] => {
   const v = 1 - u;
@@ -59,7 +64,7 @@ export function criarExplosao(canvas: HTMLCanvasElement, origem: Origem, rolagem
   let arranjo = ""; // quais nós e caminhos existem: muda, as partículas se redistribuem
   let quadroId = 0;
   let antes = 0;
-  let fim: { ini: number; pronto: () => void } | undefined;
+  let fim: { ini: number; pronto: () => void; juntou?: boolean } | undefined;
   let ondas: { x: number; y: number; ini: number; cor: Cor; ate: number }[] = [];
   const bolas = new Map<string, Bola>();
   // Nasce no desenho da esfera que estava na tela.
@@ -116,12 +121,14 @@ export function criarExplosao(canvas: HTMLCanvasElement, origem: Origem, rolagem
     cx.setTransform(dpr, 0, 0, dpr, 0, 0);
     cx.globalCompositeOperation = "source-over";
     cx.clearRect(0, 0, W, H);
+    const tf = fim ? ms - fim.ini : 0;
+    const viajando = !!fim && tf > JUNTA;
     const some = fim ? Math.max(0, 1 - (ms - fim.ini) / 260) : parado ? 1 : Math.min(1, Math.max(0, (idade - 0.55) / 0.7)); // anéis e linhas
 
     for (const [id] of lugares) {
       const tar = tarefas.get(id);
       const estado = id ? (tar?.estado ?? "falta") : "fuseco";
-      const alvo = fim ? rgbDe(origem.tom) : id ? corDo(estado as EstadoVisual, tar?.ia) : BRANCO;
+      const alvo = fim ? (viajando ? rgbDe(origem.tom) : ([...(bolas.get(id)?.cor ?? BRANCO)] as Cor)) : id ? corDo(estado as EstadoVisual, tar?.ia) : BRANCO;
       const luz = !aceso || aceso.has(id) ? 1 : 0.16;
       const b = bolas.get(id);
       if (!b) bolas.set(id, { cor: parado ? alvo : [...rgbDe(origem.tom)], luz, estado, mudou: -1e9 });
@@ -213,9 +220,13 @@ export function criarExplosao(canvas: HTMLCanvasElement, origem: Origem, rolagem
     for (const p of particulas) {
       let hx: number, hy: number, a: number, tam: number, dono: string;
       if (fim) {
-        // Volta a ser a esfera.
-        const z = Math.sqrt(Math.max(0, 1 - p.ux * p.ux - p.uy * p.uy));
-        [hx, hy, a, tam, dono] = [origem.cx + p.ux * origem.r, origem.cy + p.uy * origem.r, 0.25 + z * 0.5, 0.9, p.no.startsWith("~") ? "" : p.no];
+        // Volta a ser a esfera: primeiro uma bola girando no meio da tela, depois ela desliza até a conversa.
+        const k = viajando ? suave(Math.min(1, (tf - JUNTA) / VIAJA)) : 0;
+        const [mx, my, mr] = [W / 2, H / 2 - 20, origem.r * 1.15];
+        const [bx, by, br] = [mx + (origem.cx - mx) * k, my + (origem.cy - my) * k, mr + (origem.r - mr) * k];
+        const g = tf / 450;
+        const [x1, z1] = [p.ux * Math.cos(g) - p.uz * Math.sin(g), p.ux * Math.sin(g) + p.uz * Math.cos(g)];
+        [hx, hy, a, tam, dono] = [bx + x1 * br, by + p.uy * br, 0.3 + (1 - z1) * 0.35, 1, p.no.startsWith("~") ? "" : p.no];
       } else if (p.no.startsWith("~")) {
         const i = +p.no.slice(1);
         const ar = d.arestas[i];
@@ -257,8 +268,8 @@ export function criarExplosao(canvas: HTMLCanvasElement, origem: Origem, rolagem
           p.vx *= freio;
           p.vy *= freio;
         } else {
-          const mola = fim ? 150 : 70;
-          const freia = fim ? 19 : 12.5;
+          const mola = fim ? (viajando ? 170 : 38) : 70; // juntando: mola mole, o caminho até o meio é uma curva; viajando: firme, a bola anda inteira
+          const freia = fim ? (viajando ? 21 : 9) : 12.5;
           p.vx += ((hx - p.x) * mola - p.vx * freia) * dt;
           p.vy += ((hy - p.y) * mola - p.vy * freia) * dt;
         }
@@ -294,7 +305,11 @@ export function criarExplosao(canvas: HTMLCanvasElement, origem: Origem, rolagem
         cx.fillRect(0, Math.min(fora, borda + dentro), W, Math.abs(borda + dentro - fora));
       }
     }
-    if (fim && ms - fim.ini > 620) {
+    if (fim && viajando && !fim.juntou && !parado) {
+      fim.juntou = true; // a bola se fechou: uma onda leve antes de ela sair
+      ondas.push({ x: W / 2, y: H / 2 - 20, ini: ms, cor: BRANCO, ate: origem.r * 1.6 });
+    }
+    if (fim && tf > JUNTA + VIAJA + 120) {
       const { pronto } = fim;
       cancelAnimationFrame(quadroId);
       quadroId = -1;

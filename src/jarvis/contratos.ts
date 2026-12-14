@@ -44,12 +44,14 @@ export interface Fala {
 
 export interface EventosSegmentador {
   inicioFala(): void; // a pessoa começou a falar (usado para interromper a resposta falada)
-  fimFala(audio: Float32Array): void; // trecho completo, 16 kHz mono
+  fimFala(audio: Float32Array, forcado?: boolean): void; // trecho completo, 16 kHz mono; forcado: o dono tocou em "terminei"
 }
 
 export interface Segmentador {
   alimentar(amostras16k: Float32Array): void; // pedaços de qualquer tamanho
   reiniciar(): void;
+  /** O dono tocou em "terminei": entrega já o que estava falando. false: não havia fala em andamento. */
+  encerrar?(): boolean;
 }
 
 export interface Vad {

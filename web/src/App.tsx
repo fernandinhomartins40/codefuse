@@ -306,7 +306,9 @@ export default function App() {
             ultimoAberto.current = id;
             setAgora(Date.now()); // redesenha com o novo em amarelo
           }}
-          onMic={() => (assistente.fase === "ouvindo" ? alternarEscuta.current() : void assistente.ativarConversa(transcricaoPronta))}
+          // Primeiro toque: fala com o Fuseco. Segundo toque, ouvindo: "terminei", ele responde na hora. Nunca desliga o
+          // microfone (isso é o indicador "Ouvindo" no topo): desligado aqui, o "Fuseco" falado parava de funcionar.
+          onMic={() => (assistente.fase === "ouvindo" ? assistente.terminarFala() : void assistente.ativarConversa(transcricaoPronta))}
           onAbrir={abrir}
           onNovo={novoProjeto}
           aviso={

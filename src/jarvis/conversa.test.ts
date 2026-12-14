@@ -7,19 +7,21 @@ const espera = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 type Saida = Record<string, unknown> & { tipo?: string; texto?: string; fase?: string };
 
 /** Monta a conexão com Fala, Vad, Transcritor e Cérebro falsos e registra tudo o que vai para o painel. */
-function montar(opcoes: { frases?: string[]; segurar?: boolean; ouvido?: string[]; janelaMs?: number; transcricaoMs?: number; audioMs?: number; melhor?: string[] } = {}) {
+function montar(opcoes: { frases?: string[]; segurar?: boolean; ouvido?: string[]; janelaMs?: number; transcricaoMs?: number; audioMs?: number; melhor?: string[]; dono?: boolean } = {}) {
   const saida: (Saida | { binario: number[] })[] = [];
   let eventosSeg: EventosSegmentador | undefined;
   let eventosResposta: EventosResposta | undefined;
   let interrupcoes = 0;
   let transcricoes = 0;
+  let encerrados = 0;
+  let aprendidos = 0;
   const pedidos: string[] = [];
   let liberarResposta = () => {};
   const ouvido = [...(opcoes.ouvido ?? ["no financeiro, roda os testes"])];
   const vad = {
     estado: () => ({ estado: "pronto", progresso: 100 }),
     carregar: async () => {},
-    criarSegmentador: (e: EventosSegmentador) => ((eventosSeg = e), { alimentar() {}, reiniciar() {} }),
+    criarSegmentador: (e: EventosSegmentador) => ((eventosSeg = e), { alimentar() {}, reiniciar() {}, encerrar: () => (encerrados++, false) }),
   } as unknown as Vad;
   const fala = {
     estado: () => ({ estado: "pronto", progresso: 100 }),
@@ -59,6 +61,7 @@ function montar(opcoes: { frases?: string[]; segurar?: boolean; ouvido?: string[
     velocidade: () => 1,
     impedimento: () => undefined,
     ativacao: () => ({ palavra: "Jarvis", janelaMs: opcoes.janelaMs ?? 60_000 }),
+    ...(opcoes.dono !== undefined && { ehDoDono: () => opcoes.dono!, aprenderVoz: () => void aprendidos++ }),
   };
   const c = atenderVoz(deps);
   const enviarJson = (m: object) => c.receber(Buffer.from(JSON.stringify(m)), false);
@@ -71,6 +74,9 @@ function montar(opcoes: { frases?: string[]; segurar?: boolean; ouvido?: string[
     resposta: () => eventosResposta!,
     interrupcoes: () => interrupcoes,
     transcricoes: () => transcricoes,
+    encerrados: () => encerrados,
+    aprendidos: () => aprendidos,
+    json: enviarJson,
     texto: (t: string) => enviarJson({ tipo: "texto", texto: t }),
     ligar: async () => (enviarJson({ tipo: "conversa", ligada: true }), await espera()),
     ativar: () => enviarJson({ tipo: "ativar" }),
@@ -191,12 +197,12 @@ test("eco: em conversa, trecho que começou com a voz do assistente tocando só 
   assert.deepEqual(m.pedidos, ["conta uma história", "e a loja?"]);
 });
 
-test("não enfileira: com um trecho em transcrição, guarda só o mais novo", async () => {
+test("fila curta: com um trecho em transcrição, guarda os 3 mais novos (o \"Fuseco\" não se perde por um barulho depois dele)", async () => {
   const m = montar({ ouvido: ["um", "dois", "três"], transcricaoMs: 40 });
   await m.ligar();
   for (let i = 0; i < 5; i++) m.seg().fimFala(new Float32Array(16000)); // pessoa colada no microfone
-  await espera(150);
-  assert.equal(m.transcricoes(), 2);
+  await espera(250);
+  assert.equal(m.transcricoes(), 4); // o primeiro, mais os 3 últimos da fila
 });
 
 test("trecho longo em espera: transcreve só o começo, e o resto só se a palavra estiver lá", async () => {
@@ -268,4 +274,32 @@ test("sem chave: o impedimento chega escrito e falado", async () => {
   await espera(20);
   assert.ok(saida.some((x) => x.tipo === "assistente" && x.erro && x.texto === "Falta a chave do DeepSeek."));
   assert.ok(saida.some((x) => "binario" in x));
+});
+
+test("só a minha voz: na espera, outra voz nem é transcrita; na conversa que o dono começou, não barra e a voz aprende", async () => {
+  const m = montar({ ouvido: ["Jarvis, roda os testes"], dono: false });
+  await m.ligar();
+  m.seg().fimFala(new Float32Array(16000));
+  await espera(30);
+  assert.equal(m.transcricoes(), 0); // TV ou outra pessoa: parou antes de transcrever
+  m.json({ tipo: "ativar" }); // o dono tocou no microfone
+  m.seg().fimFala(new Float32Array(16000));
+  while (!m.pedidos.length) await espera();
+  assert.deepEqual(m.pedidos, ["roda os testes"]);
+  await espera(10);
+  assert.equal(m.aprendidos(), 1);
+});
+
+test("segundo toque no microfone: entrega a fala já; sem fala, volta a esperar a palavra sem desligar o microfone", async () => {
+  const m = montar({ ouvido: ["roda os testes"], dono: true });
+  await m.ligar();
+  m.json({ tipo: "ativar" });
+  m.json({ tipo: "fimFala" });
+  await espera(10);
+  assert.equal(m.encerrados(), 1);
+  assert.equal(m.fases().at(-1), "em_espera"); // microfone ligado, esperando o "Jarvis"
+  m.json({ tipo: "ativar" });
+  m.seg().fimFala(new Float32Array(16000), true); // o detector entregou a fala do toque
+  while (!m.pedidos.length) await espera();
+  assert.deepEqual(m.pedidos, ["roda os testes"]);
 });

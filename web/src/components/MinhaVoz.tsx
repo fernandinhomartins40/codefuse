@@ -89,6 +89,7 @@ export function MinhaVoz({ locutor }: { locutor: EstadoAssistente["locutor"] }) 
               <div className="flex flex-wrap items-center gap-3 text-[13.5px] text-fg-2">
                 Rigor
                 <input type="range" className="deslize" aria-label="Rigor" min={0.3} max={0.8} step={0.05} value={locutor.limiar} onChange={(ev) => void ajustar({ limiar: Number(ev.target.value) })} />
+                {locutor.limiarEfetivo < locutor.limiar && <span>Ajustado para a sua voz: {Math.round(locutor.limiarEfetivo * 100)}%</span>}
                 <button type="button" className="botao" onClick={comecar}>
                   Ensinar de novo
                 </button>
@@ -96,6 +97,16 @@ export function MinhaVoz({ locutor }: { locutor: EstadoAssistente["locutor"] }) 
                   Esquecer
                 </button>
               </div>
+            )}
+            {locutor.ensinado && passo === null && locutor.ultimas.length > 0 && (
+              <p className="m-0 text-[13px] text-fg-3">
+                Últimas falas ouvidas na espera do “Fuseco”:{" "}
+                {locutor.ultimas
+                  .slice(-6)
+                  .map((u) => `${Math.round(u.s * 100)}% ${u.ok ? "aceita" : "recusada"}`)
+                  .join(", ")}
+                . Se as suas aparecem recusadas, baixe o rigor.
+              </p>
             )}
             {erro && (
               <p role="alert" className="m-0 text-err">
