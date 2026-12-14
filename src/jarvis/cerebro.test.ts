@@ -195,7 +195,7 @@ test("handlers das ferramentas chamam o painel e validam ids", () => {
 
 test("nenhuma ferramenta troca ou escolhe conta", () => {
   for (const t of FERRAMENTAS) assert.doesNotMatch(`${t.nome} ${t.descricao}`, /troca(r)? (de )?conta|trocar_conta|perfil\b|escolher conta|mudar conta/i);
-  assert.deepEqual(FERRAMENTAS.map((t) => t.nome).sort(), ["abrir_projeto", "adicionar_ia", "criar_projeto", "enviar_mensagem", "lembrar", "liberar", "listar_projetos", "mostrar_contas", "mostrar_opcoes", "parar", "pedir_ao_coordenador", "responder_permissao", "tirar_projeto", "uso_das_contas", "ver_projeto"]);
+  assert.deepEqual(FERRAMENTAS.map((t) => t.nome).sort(), ["abrir_projeto", "adicionar_ia", "criar_projeto", "enviar_mensagem", "lembrar", "liberar", "listar_projetos", "mostrar_contas", "mostrar_opcoes", "parar", "pedir_ao_coordenador", "relatorio", "responder_permissao", "tirar_projeto", "uso_das_contas", "ver_projeto"]);
   assert.match(PERSONA, /NUNCA troque, escolha ou sugira trocar de conta/);
 });
 

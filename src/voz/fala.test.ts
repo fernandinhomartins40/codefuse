@@ -4,8 +4,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { VOZ_PADRAO } from "../jarvis/contratos.js";
-import { criarFala, metadadosOnnx } from "./fala.js";
+import { VOZ_PADRAO, VOZES } from "../jarvis/contratos.js";
+import { criarFala, metadadosOnnx, nomeModeloVoz, urlModeloVoz } from "./fala.js";
 
 const vazia = mkdtempSync(join(tmpdir(), "painel-fala-"));
 after(() => rmSync(vazia, { recursive: true, force: true }));
@@ -43,4 +43,12 @@ test("sintetiza uma frase", { skip: pular }, async () => {
   } finally {
     await real.descarregar();
   }
+});
+
+test("Kokoro: vozes novas usam o pacote pronto do sherpa-onnx e começam ausentes", () => {
+  assert.equal(nomeModeloVoz("kokoro-alex"), "kokoro-multi-lang-v1_0");
+  assert.equal(nomeModeloVoz("kokoro-santa"), nomeModeloVoz("kokoro-dora"), "as três dividem um modelo");
+  assert.equal(urlModeloVoz("kokoro-alex"), "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2");
+  assert.deepEqual(criarFala({ pastaModelos: vazia, voz: "kokoro-alex" }).estado(), { estado: "ausente", progresso: 0 });
+  assert.ok(VOZES.includes("kokoro-alex") && VOZ_PADRAO === "super-3", "Kokoro é opção; a voz padrão não muda");
 });

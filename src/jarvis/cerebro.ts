@@ -316,6 +316,16 @@ export const FERRAMENTAS: Ferramenta[] = [
     },
   },
   {
+    nome: "relatorio",
+    descricao: "Relatório falado de todos os projetos: o que mudou desde o último, tarefas feitas e travadas, IAs trabalhando e o gasto de hoje.",
+    parametros: {},
+    final: true,
+    executar(_a, f) {
+      if (!f.relatorio) throw new Error("O relatório não está disponível agora.");
+      return f.relatorio();
+    },
+  },
+  {
     nome: "mostrar_opcoes",
     descricao: "Mostra num cartão o que dá para fazer no app. Use quando o Luiz não sabe como usar ou pergunta o que você faz.",
     parametros: {},

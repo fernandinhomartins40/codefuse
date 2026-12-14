@@ -17,6 +17,7 @@ O que cada pedido vira:
 - "Lembra que", "anota que", "sempre faça assim": lembrar.
 - Não sabe usar ou pergunta o que você faz: mostrar_opcoes.
 - Como está um projeto: leia "Painel agora"; para detalhes, ver_projeto. Nunca invente estado nem id.
+- Relatório, resumo do dia ou de todos os projetos: relatorio.
 
 A fala vem de transcrição automática e traz erros:
 - Entenda pelo som e pelo contexto: "Fuser Promp" e "Fusia Prova" são Fuse Aprova; "Claudio" é Claude; "codecs" é Codex. Corrija em silêncio, sem comentar o erro.

@@ -17,6 +17,7 @@ export interface DepsComandos {
   lembrar?(projetoId: string, fato: string): void;
   naTela?(): string | undefined;
   fluxos?: Fluxos; // abrir, criar, incluir IA, trocar conta: com cartão na tela
+  relatorio?(): string; // "Fuseco, relatório": todos os projetos (relatorio.ts)
 }
 
 export interface RespostaLocal {
@@ -29,6 +30,7 @@ const curto = (t: string, n: number) => (t.length > n ? `${t.slice(0, n).trimEnd
 const ativos = (p: ProjetoResumo) => p.agentes.filter((a) => a.status === "trabalhando");
 const ocupado = (p: ProjetoResumo) => p.agentes.some((a) => a.status === "trabalhando" || a.status === "aguardando_permissao");
 
+const RELATORIO = /^(?:(?:o |um )?relatorio(?: geral| do dia| de hoje| dos projetos)?|(?:me )?(?:da|de|passa|manda|fala|faz|faca)(?: (?:o|um|ai o))? relatorio(?: geral| do dia| de hoje| dos projetos)?|como (?:estao|andam|vao) (?:os|meus|todos os) projetos)$/;
 const STATUS = /^(?:status|resumo|novidades|como (?:esta|estao|anda|andam|vai|vao)(?: (?:tudo|as coisas|os projetos|meus projetos|todos os projetos))?|o que (?:esta|ta) (?:acontecendo|rolando)|quem (?:esta|ta) trabalhando|(?:alguem|algum projeto|quem) precisa de mim|me (?:da|de) um resumo)$/;
 const FALTA = /^(?:o )?(?:que (?:ainda )?falta(?: fazer)?|que ficou faltando|onde (?:eu )?parei|onde paramos|plano)$/;
 const DE_PROJETO = "(?: (?:no|na|do|da|para o|para a|pro|pra|o|a|em|de))?(?: projeto)? ";
@@ -137,6 +139,7 @@ export function criarComandos(d: DepsComandos) {
     }
 
     // 1. Comandos inteiros, sem projeto.
+    if (d.relatorio && RELATORIO.test(t)) return { fala: d.relatorio() };
     if (STATUS.test(t)) return { fala: contarTudo(ps) };
     if (FALTA.test(t)) {
       const com = ps.map((p) => ({ p, plano: d.plano(p.id) })).filter((x) => x.plano.tarefas.some((y) => y.estado !== "feito"));

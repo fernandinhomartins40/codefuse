@@ -26,6 +26,7 @@ import { FUSAI } from "../ia.js";
 import type { Coordenador, Pensar } from "../coordenador.js";
 import { criarCerebro, retrato } from "./cerebro.js";
 import { criarComandos, criarFuseco } from "./comandos.js";
+import { relatorio } from "./relatorio.js";
 import { criarFerramentas, type SessaoFerramentas } from "./ferramentas.js";
 import { criarFluxos } from "./fluxos.js";
 import type { Memoria } from "../memoria.js";
@@ -84,6 +85,7 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
   ferramentas.fluxos = fluxos;
   ferramentas.sobre = d.memoria.sobre;
   ferramentas.lembrar = d.memoria.lembrar;
+  ferramentas.relatorio = () => relatorio(ferramentas.projetos());
   const conversas = new Set<ReturnType<typeof atenderVoz>>();
   function aoPlano(projetoId: string, tarefas: Tarefa[], aguardando: boolean): void {
     if (!aguardando || !esperandoPlano.delete(projetoId)) return;
@@ -148,6 +150,7 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       responderPermissao: ferramentas.responderPermissao,
       parar: ferramentas.parar,
       lembrar: d.memoria.lembrar,
+      relatorio: ferramentas.relatorio,
       naTela: () => naTela,
       fluxos,
     }),
