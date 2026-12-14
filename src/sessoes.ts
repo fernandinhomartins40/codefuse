@@ -71,6 +71,7 @@ export class Sessao extends EventEmitter {
   temChave = false; // definido pelo servidor; a chave em si nunca fica aqui
   copia?: string; // pasta da cópia isolada (git worktree), quando houver
   arquivo?: string; // arquivo da última ferramenta do turno em andamento; some quando o turno acaba
+  marcaUso?: { plano?: string; tarefaId?: string }; // o coordenador novo marca a tarefa do turno: o gasto entra nela e no plano
   private desde?: number; // começo do turno em andamento
   private espera?: string; // RF-17: motivo da espera, definido pelo servidor
   private fila: string[] = [];
@@ -358,8 +359,8 @@ export class Sessao extends EventEmitter {
       r = { ok: false, erro: `Erro: ${(erro as Error)?.message ?? String(erro)}` }; // o motor não deveria lançar
     }
 
-    // plano e tarefa ficam para o coordenador; aqui o gasto entra só no projeto
-    if ("uso" in r && r.uso) economia.registrar({ projetoId: this.projeto.id, provedor: this.provedor, ...r.uso });
+    // plano e tarefa: só quando o coordenador novo marcou o turno; senão o gasto entra só no projeto
+    if ("uso" in r && r.uso) economia.registrar({ projetoId: this.projeto.id, provedor: this.provedor, ...this.marcaUso, ...r.uso });
     this.parcial("");
     this.fecharPassos(r.ok && !abort.signal.aborted);
     if (abort.signal.aborted) {

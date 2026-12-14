@@ -17,6 +17,7 @@ import { iaDoCofre, type IaPaga } from "./ia.js";
 import { consumoIa } from "./voz/consumo.js";
 import { DADOS_DO_AGENTE, FIM_DADOS } from "./jarvis/cerebro.js";
 import type { ProjetoSessoes, Sessao } from "./sessoes.js";
+import type { CoordenadorNovo } from "./orquestra/coordenador-novo.js";
 import type { EntradaLog, EstadoTarefa, EventoWs, Tarefa } from "./tipos.js";
 
 /** Uma pergunta ao modelo: instrução de sistema e texto do usuário; devolve o texto da resposta. */
@@ -117,6 +118,8 @@ export interface DepsCoordenador {
   gerarMidia: (pedido: PedidoMidia, projeto: ProjetoSessoes) => Promise<string[]>;
   /** O que o Fuseco já aprendeu do projeto (memoria.ts). */
   memoria?: { cartao(id: string): string };
+  /** Orquestrador novo (src/orquestra/coordenador-novo.ts): recebe os projetos com a chave orquestradorNovo ligada. */
+  novo?: CoordenadorNovo;
 }
 
 const ARQUIVO = () => join(DADOS, "data", "coordenador.json");
@@ -247,13 +250,16 @@ export function criarCoordenador(d: DepsCoordenador) {
     if (!p) throw new Error("Projeto não encontrado.");
     return p;
   };
+  /** Chave ligada no projeto: tudo do plano vai para o orquestrador novo; desligada, nada muda aqui. */
+  const novo = (id: string) => (d.novo?.ligado(id) ? d.novo : undefined);
 
   /** Fala na linha do tempo como "coordenador", pela conversa do agente principal. */
   const falar = (p: ProjetoSessoes, texto: string) => p.principal?.registrar("claude", texto, { autor: "coordenador" });
 
   function estadoPlano(id: string) {
     const tarefas = listarTarefas(id);
-    return { tarefas, resumo: resumo(id, tarefas), aguardando: !!salvo.propostas[id] && !salvo.propostas[id].rodando };
+    const n = novo(id);
+    return { tarefas, resumo: resumo(id, tarefas), aguardando: n ? n.aguardando(id) : !!salvo.propostas[id] && !salvo.propostas[id].rodando };
   }
   const avisarPlano = (id: string) => {
     d.transmitir({ tipo: "plano", projetoId: id, ...estadoPlano(id) });
@@ -553,6 +559,8 @@ export function criarCoordenador(d: DepsCoordenador) {
 
   /** Começar: o dono aprovou o plano proposto. Lança se não há plano esperando. */
   function comecar(id: string): void {
+    const n = novo(id);
+    if (n) return n.comecar(id);
     const p = projeto(id);
     const prop = salvo.propostas[id];
     if (!prop || prop.rodando) throw new Error("Nenhum plano esperando o seu ok.");
@@ -567,6 +575,8 @@ export function criarCoordenador(d: DepsCoordenador) {
    * já foi feito e o que travou. Entram no plano que está andando, ou num novo, só delas. Devolve quantas saíram.
    */
   function resolver(id: string, ids: string[]): number {
+    const n = novo(id);
+    if (n) return n.resolver(id, ids);
     const p = projeto(id);
     let prop = salvo.propostas[id];
     const tarefas = listarTarefas(id).filter((t) => ids.includes(t.id) && t.estado !== "feito");
@@ -607,6 +617,15 @@ export function criarCoordenador(d: DepsCoordenador) {
    */
   async function receber(id: string, texto: string): Promise<void> {
     const p = projeto(id);
+    const n = novo(id);
+    if (n) {
+      // Proposta antiga esperando o ok: sai daqui; as tarefas abertas dela o orquestrador novo arquiva.
+      if (salvo.propostas[id] && !salvo.propostas[id].rodando) {
+        delete salvo.propostas[id];
+        gravar();
+      }
+      return n.receber(id, texto);
+    }
     const prop = salvo.propostas[id];
     if (prop?.rodando) return void p.principal.enviar(texto); // plano em andamento: conversa direto com a principal
     if (!d.pensar()) {
@@ -663,6 +682,7 @@ export function criarCoordenador(d: DepsCoordenador) {
 
   /** Projeto removido do painel: o plano dele já saiu; o coordenador esquece proposta e resumo. */
   function esquecer(id: string): void {
+    d.novo?.esquecer(id);
     delete salvo.propostas[id];
     delete salvo.resumos[id];
     ocupados.delete(id);
