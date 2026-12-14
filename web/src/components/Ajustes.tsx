@@ -31,6 +31,8 @@ const NOMES_VOZ: Partial<Record<Voz, string>> = {
   "super-4": "Voz 4",
   "super-5": "Voz 5, a mais grave",
   "canora-rafael": "Rafael, mais lenta",
+  "kokoro-alex": "Alex (Kokoro)",
+  "kokoro-santa": "Santa (Kokoro)",
   "miro-high": "Miro",
   "faber-medium": "Faber",
   "cadu-medium": "Cadu",

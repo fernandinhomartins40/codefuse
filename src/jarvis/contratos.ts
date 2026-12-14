@@ -20,8 +20,11 @@ export const VOZES_CANORA: VozCanora[] = ["canora-rafael", "canora-beatriz"];
 /** Supertonic 3 (OpenRAIL-M): um modelo leve (~140 MB), as cinco vozes masculinas. Fala mais depressa que a Canora. */
 export type VozSuper = "super-1" | "super-2" | "super-3" | "super-4" | "super-5";
 export const VOZES_SUPER: VozSuper[] = ["super-1", "super-2", "super-3", "super-4", "super-5"];
-export type Voz = VozSuper | VozCanora | VozPiper;
-export const VOZES: Voz[] = [...VOZES_SUPER, ...VOZES_CANORA, ...VOZES_PIPER];
+/** Kokoro 82M multilíngue (Apache 2.0, ~330 MB): três vozes em português, falando pelo espeak-ng pt-br. */
+export type VozKokoro = "kokoro-alex" | "kokoro-santa" | "kokoro-dora";
+export const VOZES_KOKORO: VozKokoro[] = ["kokoro-alex", "kokoro-santa", "kokoro-dora"];
+export type Voz = VozSuper | VozCanora | VozKokoro | VozPiper;
+export const VOZES: Voz[] = [...VOZES_SUPER, ...VOZES_CANORA, ...VOZES_KOKORO, ...VOZES_PIPER];
 export const VOZ_PADRAO: Voz = "super-3";
 
 export interface OpcoesFala {
@@ -85,6 +88,8 @@ export interface FerramentasPainel {
   sobre?(projetoId: string): string;
   /** Guarda um fato que o dono mandou lembrar. */
   lembrar?(projetoId: string, fato: string): void;
+  /** Relatório falado de todos os projetos, só com dados locais (relatorio.ts). */
+  relatorio?(): string;
   /** Abrir, criar, incluir IA, trocar conta: fluxos prontos, com cartão na tela para o que o dono escolhe. */
   fluxos?: import("./fluxos.js").Fluxos;
 }
