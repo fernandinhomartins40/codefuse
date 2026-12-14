@@ -21,7 +21,7 @@ interface Saida {
   erro: string;
 }
 
-function git(args: string[], cwd: string): Promise<Saida> {
+export function git(args: string[], cwd: string): Promise<Saida> {
   if (!existsSync(cwd)) return Promise.reject(new ErroCopia(400, `A pasta não existe: ${cwd}.`));
   return new Promise((ok, falha) =>
     execFile("git", args, { cwd, windowsHide: true, maxBuffer: 16 << 20 }, (e, saida, erro) => {
@@ -32,8 +32,8 @@ function git(args: string[], cwd: string): Promise<Saida> {
   );
 }
 
-const linhas = (t: string) => t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-const ultima = (r: Saida) => linhas(r.erro || r.saida).pop() ?? `git saiu com ${r.codigo}`;
+export const linhas = (t: string) => t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+export const ultima = (r: Saida) => linhas(r.erro || r.saida).pop() ?? `git saiu com ${r.codigo}`;
 /** Arquivos de `git status --porcelain`: "XY caminho". */
 const doStatus = (t: string) => t.split(/\r?\n/).filter(Boolean).map((l) => l.slice(3).trim());
 
@@ -41,7 +41,7 @@ const doStatus = (t: string) => t.split(/\r?\n/).filter(Boolean).map((l) => l.sl
 export const branchDa = (projetoId: string, provedor: Provedor) => `codefuse/${projetoId}-${provedor}`;
 
 /** Branch em uso na cópia; vazio se a cópia não existe ou está sem branch. */
-async function branchDaCopia(raizCopia: string | undefined): Promise<string> {
+export async function branchDaCopia(raizCopia: string | undefined): Promise<string> {
   return raizCopia ? (await git(["branch", "--show-current"], raizCopia)).saida.trim() : "";
 }
 
@@ -56,7 +56,7 @@ export function pastaDaCopia(raiz: string, projetoId: string, provedor: Provedor
 }
 
 /** Commit com a identidade do usuário; sem identidade configurada, assina como codefuse. */
-async function identidade(raiz: string): Promise<string[]> {
+export async function identidade(raiz: string): Promise<string[]> {
   const r = await git(["config", "user.email"], raiz);
   return r.codigo === 0 && r.saida.trim() ? [] : ["-c", "user.name=codefuse", "-c", "user.email=codefuse@localhost"];
 }
