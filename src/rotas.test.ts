@@ -183,3 +183,22 @@ test("chave do orquestrador novo: desligada por padrão, push ligado junto com e
     await fechar();
   }
 });
+
+test("mapa do projeto: com o orquestrador novo desligado responde 409; ligado, lê", async () => {
+  const { api, fechar } = await montar();
+  try {
+    await api("POST", "/api/perfis", { nome: "Claude Mapa", pasta: join(DADOS, "contas", "claude-mapa") });
+    const pasta = mkdtempSync(join(tmpdir(), "projeto-mapa-"));
+    assert.equal((await api("POST", "/api/projetos", { nome: "Padaria", pasta, perfil: "claude-mapa" })).status, 200);
+    for (const metodo of ["GET", "POST"]) {
+      const r = await api(metodo, "/api/projetos/padaria/mapa");
+      assert.equal(r.status, 409);
+      assert.match(r.corpo.erro, /orquestrador novo/);
+    }
+    assert.equal((await api("GET", "/api/projetos/nada/mapa")).status, 404);
+    await api("POST", "/api/projetos/padaria/orquestrador", { orquestradorNovo: true });
+    assert.deepEqual((await api("GET", "/api/projetos/padaria/mapa")).corpo, { mapa: null });
+  } finally {
+    await fechar();
+  }
+});

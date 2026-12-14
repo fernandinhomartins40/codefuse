@@ -16,6 +16,7 @@ export interface MapaProjeto {
   texto: string;
   commit?: string; // commit em que foi gerado; outro commit na main pede atualizar
   geradoEm: number; // epoch ms
+  custo?: { tokens: number; usd: number }; // gasto da geração ou atualização que acabou de rodar; sem IA, não vem
 }
 
 /** Por que existe: planejar com um mapa pronto custa uma fração de explorar o projeto a cada plano. */
