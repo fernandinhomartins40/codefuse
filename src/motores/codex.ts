@@ -11,7 +11,8 @@ import { createInterface } from "node:readline";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { NOME_MCP, type AcessoMcp, type ContaMotor, type InfoLimite, type Motor, type OpcoesTurno, type PedidoPermissao, type ResultadoTurno } from "./contrato.js";
+import { NOME_MCP, NOME_MCP_GRAFO, type AcessoMcp, type ContaMotor, type InfoLimite, type Motor, type OpcoesTurno, type PedidoPermissao, type ResultadoTurno } from "./contrato.js";
+import type { ConfigMcp } from "../orquestra/contratos.js";
 import type * as P from "./codex-protocolo.js";
 import { ambienteLimpo } from "../perfis.js";
 import type { ModeloIa } from "../tipos.js";
@@ -42,6 +43,18 @@ export const argsMcp = (mcp: AcessoMcp) => [
   "-c", `mcp_servers.${NOME_MCP}.tool_timeout_sec=1800`,
   "-c", `mcp_servers.${NOME_MCP}.default_tools_approval_mode="approve"`,
 ];
+/** Grafo de código por stdio, só leitura: sem pedido de permissão. startup_timeout_sec: o Python do grafo leva uns
+ *  segundos para subir e o padrão do Codex é 10 s. Se falhar, o Codex segue sem ele. */
+export const argsGrafo = (g: ConfigMcp) => {
+  const k = `mcp_servers.${NOME_MCP_GRAFO}`;
+  return [
+    "-c", `${k}.command=${JSON.stringify(g.command)}`, // string JSON é string TOML válida (barras escapadas)
+    "-c", `${k}.args=${JSON.stringify(g.args)}`,
+    ...Object.entries(g.env ?? {}).flatMap(([n, v]) => ["-c", `${k}.env.${n}=${JSON.stringify(v)}`]),
+    "-c", `${k}.startup_timeout_sec=60`,
+    "-c", `${k}.default_tools_approval_mode="approve"`,
+  ];
+};
 const POLITICA = { approvalPolicy: "untrusted", sandbox: "workspace-write" } as const;
 // O dono liberou tudo em Ajustes: sem pedidos e sem caixa de areia (no Windows sem ela configurada, o Codex só leria).
 const POLITICA_LIVRE = { approvalPolicy: "never", sandbox: "danger-full-access" } as const;
@@ -101,7 +114,7 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
   if (op.sinal.aborted) return { ok: false, erro: INTERROMPIDO };
   fs.mkdirSync(op.conta.pasta, { recursive: true });
   const exe = executavelCodex();
-  const args = ["app-server", ...ARGS_CONTA, ...(op.chaveApi ? ARGS_API : []), ...(op.mcp ? argsMcp(op.mcp) : [])];
+  const args = ["app-server", ...ARGS_CONTA, ...(op.chaveApi ? ARGS_API : []), ...(op.mcp ? argsMcp(op.mcp) : []), ...(op.grafo ? argsGrafo(op.grafo) : [])];
   const env = ambienteCodex(op.conta, op.chaveApi);
   if (op.mcp) env[VAR_CHAVE_MCP] = op.mcp.chave;
   const opcoes = { cwd: op.pasta, env, windowsHide: true };

@@ -10,7 +10,7 @@ import {
   type SDKMessage,
   type SDKRateLimitInfo,
 } from "@anthropic-ai/claude-agent-sdk";
-import { NOME_MCP, type InfoLimite, type Motor, type OpcoesTurno, type ResultadoTurno, type UsoTurno } from "./contrato.js";
+import { NOME_MCP, NOME_MCP_GRAFO, type InfoLimite, type Motor, type OpcoesTurno, type ResultadoTurno, type UsoTurno } from "./contrato.js";
 import { ambienteDoPerfil, copiarHistoricoDaSessao } from "../perfis.js";
 import { acharClaude } from "../gestao-login.js";
 import { resumirEntrada } from "../sessoes.js";
@@ -76,9 +76,13 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
           // Opcional: usar o Claude Code instalado na máquina em vez do binário do SDK.
           pathToClaudeCodeExecutable: process.env.CLAUDE_EXECUTAVEL || undefined,
           // MCP do codefuse: as ferramentas dele rodam sem pedido no painel (o turno de mídia pede o que precisar).
-          ...(op.mcp && {
-            mcpServers: { [NOME_MCP]: { type: "http", url: op.mcp.url, headers: { Authorization: `Bearer ${op.mcp.chave}` }, timeout: 1_800_000 } },
-            allowedTools: [`mcp__${NOME_MCP}`],
+          // Grafo de código (stdio, só leitura): consultas liberadas como as do codefuse.
+          ...((op.mcp || op.grafo) && {
+            mcpServers: {
+              ...(op.mcp && { [NOME_MCP]: { type: "http" as const, url: op.mcp.url, headers: { Authorization: `Bearer ${op.mcp.chave}` }, timeout: 1_800_000 } }),
+              ...(op.grafo && { [NOME_MCP_GRAFO]: { type: "stdio" as const, ...op.grafo } }),
+            },
+            allowedTools: [...(op.mcp ? [`mcp__${NOME_MCP}`] : []), ...(op.grafo ? [`mcp__${NOME_MCP_GRAFO}`] : [])],
           }),
           canUseTool: async (ferramenta, entrada, { signal, suggestions }): Promise<PermissionResult> => {
             const r = await op.eventos.pedirPermissao(
