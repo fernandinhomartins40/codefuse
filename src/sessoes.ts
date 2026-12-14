@@ -11,6 +11,7 @@ import { acessoMcp } from "./mcp-acesso.js";
 import { iaDeMidia } from "./midia.js";
 import { lerChave as lerChaveDoCofre } from "./chaves.js";
 import { branchDa, criarCopia } from "./worktree.js";
+import { economia } from "./orquestra/economia.js";
 
 interface PermissaoPendente {
   id: string;
@@ -357,6 +358,8 @@ export class Sessao extends EventEmitter {
       r = { ok: false, erro: `Erro: ${(erro as Error)?.message ?? String(erro)}` }; // o motor não deveria lançar
     }
 
+    // plano e tarefa ficam para o coordenador; aqui o gasto entra só no projeto
+    if ("uso" in r && r.uso) economia.registrar({ projetoId: this.projeto.id, provedor: this.provedor, ...r.uso });
     this.parcial("");
     this.fecharPassos(r.ok && !abort.signal.aborted);
     if (abort.signal.aborted) {

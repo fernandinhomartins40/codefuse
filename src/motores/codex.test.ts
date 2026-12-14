@@ -36,6 +36,12 @@ async function rodar() {
   else if (cenario === "esperar") { item({ type: "commandExecution", id: "c1", command: "sleep 99", cwd }); }
   else if (cenario === "limite") { nota("error", { error: { message: "limit", codexErrorInfo: "usageLimitExceeded", additionalDetails: null }, willRetry: false, threadId, turnId }); fim("failed", { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded", additionalDetails: null }); }
   else if (cenario === "401") { fim("failed", { message: "unexpected status 401 Unauthorized", codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } }, additionalDetails: null }); }
+  else if (cenario === "uso") {
+    const b = (i, c, o) => ({ totalTokens: i + o, inputTokens: i, cachedInputTokens: c, cacheWriteInputTokens: 0, outputTokens: o, reasoningOutputTokens: 0 });
+    nota("thread/tokenUsage/updated", { threadId, turnId, tokenUsage: { total: b(1500, 900, 150), last: b(500, 300, 50), modelContextWindow: null } });
+    nota("thread/tokenUsage/updated", { threadId, turnId, tokenUsage: { total: b(2200, 1500, 230), last: b(700, 600, 80), modelContextWindow: null } });
+    msg("ok"); fim("completed");
+  }
   else if (cenario === "sair") process.exit(3);
 }
 readline.createInterface({ input: process.stdin }).on("line", (l) => {
@@ -92,6 +98,11 @@ test("turno com texto, sessão e limite de uso", async () => {
   assert.ok(t.ev.limites.some((l) => l.usoPercentual === 40 && l.renovaEm === 1800000000_000 && !l.recusado));
   const start = t.recebido().find((m) => m.method === "thread/start");
   assert.deepEqual(start.params, { cwd: t.op.pasta, approvalPolicy: "untrusted", sandbox: "workspace-write" });
+});
+
+test("uso do turno: total da conversa no fim menos o de antes do turno", async () => {
+  const r = await turno("uso").resultado();
+  assert.deepEqual(r.uso, { tokensEntrada: 1200, tokensSaida: 130, tokensCache: 900 });
 });
 
 test("liberado em Ajustes: sem pedidos nem caixa de areia, com o modelo e o esforço escolhidos", async () => {

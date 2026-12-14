@@ -8,6 +8,7 @@ import { ErroGestao, type Gestao } from "./gestao.js";
 import { apagarPlano, apagarTarefa, criarTarefa, editarTarefa, ErroPlano, listarTarefas, ondeParei } from "./plano.js";
 import type { ProjetoSessoes, Sessao } from "./sessoes.js";
 import type { Coordenador } from "./coordenador.js";
+import { gastoDoProjeto } from "./orquestra/economia.js";
 import { PROVEDORES, type Provedor } from "./motores/contrato.js";
 
 export interface DepsRotas {
@@ -105,6 +106,12 @@ export function registrarRotas(app: express.Express, d: DepsRotas): void {
     res.json(estadoPlano(id));
     void d.memoria?.conhecer(id); // projeto visto pela primeira vez: lê a apresentação dele, uma vez só
     d.coordenador?.abrir(id); // resumo com IA só se algo mudou desde o último; chega pelo evento "plano"
+  });
+  // Gasto de IA do projeto (ou só do plano ?plano=), total e por tarefa. Só leitura.
+  app.get("/api/projetos/:id/gasto", (req, res) => {
+    const id = texto(req.params.id);
+    if (!d.sessoes.has(id)) return void res.status(404).json({ erro: "Projeto não encontrado." });
+    res.json(gastoDoProjeto(id, texto(req.query.plano) || undefined));
   });
   app.get("/api/projetos/:id/memoria", (req, res) => {
     const id = texto(req.params.id);

@@ -73,6 +73,15 @@ export interface ResultadoTurno {
   resumo?: string; // texto final do turno
   erro?: string; // mensagem curta em pt-BR
   limiteAtingido?: boolean;
+  uso?: UsoTurno; // gasto do turno, quando a IA informa; sem ele, o turno só não entra na conta do gasto
+}
+
+/** Tokens e custo de um turno. tokensEntrada inclui os do cache; tokensCache = parte da entrada lida do cache. */
+export interface UsoTurno {
+  tokensEntrada?: number;
+  tokensSaida?: number;
+  tokensCache?: number;
+  usd?: number;
 }
 
 export interface ComandoLogin {

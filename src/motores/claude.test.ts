@@ -88,3 +88,12 @@ test("MCP do codefuse vai em mcpServers com a chave no cabeçalho e as ferrament
   await m.executarTurno(turno);
   assert.equal(opcoes.mcpServers, undefined);
 });
+
+test("uso do turno vem do result: entrada soma o cache, custo em dólar", async () => {
+  const m = criarMotorClaude((() =>
+    (async function* () {
+      yield { type: "result", subtype: "success", is_error: false, result: "ok", session_id: "s", total_cost_usd: 0.25,
+        usage: { input_tokens: 100, output_tokens: 40, cache_read_input_tokens: 800, cache_creation_input_tokens: 100 } };
+    })()) as never);
+  assert.deepEqual((await m.executarTurno(turno)).uso, { tokensEntrada: 1000, tokensSaida: 40, tokensCache: 800, usd: 0.25 });
+});

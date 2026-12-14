@@ -214,7 +214,10 @@ export function criarMotorAntigravity(comando: () => ComandoBase = () => ({ exe:
       if (/Agent execution terminated due to error/i.test(ultimo))
         return { ok: false, erro: `O Antigravity parou com erro. Detalhes em ${join(op.conta.pasta, "antigravity-cli", "log")}.` };
       if (r?.stopReason && r.stopReason !== "end_turn") return { ok: false, resumo: ultimo || undefined, erro: PARADAS[r.stopReason] ?? `O turno parou: ${r.stopReason}.` };
-      return { ok: true, resumo: ultimo || undefined };
+      // usage do session/prompt é opcional no ACP (instável); o agy 1.5.1 não manda: fica sem gasto.
+      const u = r?.usage;
+      const uso = u && typeof u.inputTokens === "number" ? { tokensEntrada: u.inputTokens, tokensSaida: u.outputTokens, tokensCache: u.cachedReadTokens } : undefined;
+      return { ok: true, resumo: ultimo || undefined, ...(uso && { uso }) };
     } catch (e) {
       soltarTexto();
       if (op.sinal.aborted) return { ok: false, erro: "Interrompido." };
