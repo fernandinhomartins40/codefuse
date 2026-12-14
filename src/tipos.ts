@@ -161,6 +161,8 @@ export interface ProjetoResumo {
   temChave: boolean; // há chave de API no Gerenciador de Credenciais; a chave nunca sai do servidor
   agentes: AgenteResumo[];
   midia?: { imagem: Provedor; video: Provedor }; // IA que faz imagem e vídeo para as outras (gerar_imagem, gerar_video)
+  orquestradorNovo?: boolean; // chaves do orquestrador novo (POST /api/projetos/:id/orquestrador)
+  pushAutomatico?: boolean;
 }
 
 export interface PerfilResumo {

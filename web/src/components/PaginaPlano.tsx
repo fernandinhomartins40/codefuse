@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Check, ChevronLeft, ChevronRight, CircleCheck, CircleDashed, LoaderCircle, Pause, Play, Plus, RotateCcw, Trash2, TriangleAlert, Wrench, X, type LucideIcon } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, CircleCheck, CircleDashed, CloudUpload, Coins, GitMerge, LoaderCircle, Pause, Play, Plus, RotateCcw, Trash2, TriangleAlert, Wrench, X, type LucideIcon } from "lucide-react";
 import type { EstadoTarefa, ProjetoResumo, Provedor, Tarefa } from "../../../src/tipos";
 import { PontoIa } from "./Gaveta";
 import { COR_IA } from "@/lib/nucleo";
 import { criarExplosao, type Origem } from "@/lib/explosao";
 import { desenhar, grupoAtual, grupos, type EstadoVisual } from "@/lib/fluxograma";
 import type { Plano } from "@/lib/plano";
-import { agenteOcupado, NOME_PROVEDOR } from "@/lib/projetos";
+import { agenteOcupado, gastoEmTexto, NOME_PROVEDOR } from "@/lib/projetos";
+import { duracao } from "@/lib/conversa";
 import { api, mostrarErro, post } from "@/lib/socket";
 
 const ESTADO: Record<EstadoVisual, { nome: string; Icone: LucideIcon }> = {
@@ -15,6 +16,15 @@ const ESTADO: Record<EstadoVisual, { nome: string; Icone: LucideIcon }> = {
   falta: { nome: "Falta", Icone: CircleDashed },
   bloqueado: { nome: "Travou", Icone: TriangleAlert },
   parou: { nome: "Parou no meio", Icone: Pause },
+};
+type Gasto = { tokens?: number; usd?: number };
+/** Commit curto, como o git mostra. */
+const curtoCommit = (c: string) => c.slice(0, 7);
+const portaoOk = (t: Tarefa) => t.portao?.etapas.every((e) => e.ok);
+/** "web/src/components/Ficha.tsx" -> ".../components/Ficha.tsx": o fim do caminho é o que diz onde. */
+const caminhoCurto = (c: string) => {
+  const partes = c.replace(/\\/g, "/").split("/").filter(Boolean);
+  return partes.length > 2 ? `…/${partes.slice(-2).join("/")}${c.endsWith("/") ? "/" : ""}` : c;
 };
 const quando = (ms: number) => new Date(ms).toLocaleString("pt-BR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 
@@ -55,6 +65,16 @@ export function PaginaPlano({
   const i = g ? lista.indexOf(g) : -1;
   const tarefa = tarefas.find((t) => t.id === aberta);
   const rota = `/projetos/${p.id}/plano`;
+  // Gasto do plano e de cada tarefa (data/economia.json); relido a cada mudança do plano.
+  const [gasto, setGasto] = useState<{ total: Gasto; tarefas: ({ tarefaId: string } & Gasto)[] }>();
+  useEffect(() => {
+    if (!g) return;
+    let vivo = true;
+    void api<NonNullable<typeof gasto>>("GET", `/projetos/${p.id}/gasto?plano=${encodeURIComponent(g.id)}`).then((r) => vivo && r.ok && setGasto(r.dados));
+    return () => void (vivo = false);
+  }, [p.id, g?.id, plano]); // eslint-disable-line react-hooks/exhaustive-deps
+  const gastoPlano = gastoEmTexto(gasto?.total);
+  const enviada = tarefas.find((t) => t.juncao?.estado === "enviada" && t.juncao.commit)?.juncao?.commit;
 
   // Só a última tarefa "fazendo" de uma IA que está trabalhando anda de verdade.
   const andando = new Set(
@@ -222,6 +242,20 @@ export function PaginaPlano({
             })}
           </div>
         )}
+        {g && (gastoPlano || enviada) && (
+          <p className="gasto-plano">
+            {gastoPlano && (
+              <span>
+                <Coins size={14} aria-hidden="true" /> {gastoPlano}
+              </span>
+            )}
+            {enviada && (
+              <span className="enviado">
+                <CloudUpload size={14} aria-hidden="true" /> Enviado para a main · <code>{curtoCommit(enviada)}</code>
+              </span>
+            )}
+          </p>
+        )}
       </header>
 
       <div className="rolo" ref={rolo} data-rola={desenho.altura > tamanho.h + 1} onScroll={() => motor.current?.rolou()} onClick={(e) => !(e.target as HTMLElement).closest(".no") && (setAberta(undefined), setFoco(undefined))}>
@@ -254,6 +288,7 @@ export function PaginaPlano({
                       <small>
                         <Icone size={14} aria-hidden="true" className={v === "fazendo" ? "gira" : ""} />
                         {t.provedor ? `${NOME_PROVEDOR[t.provedor]}: ${nome.toLowerCase()}` : nome}
+                        {t.portao && <i className="sinal-portao" data-ok={portaoOk(t)} role="img" aria-label={portaoOk(t) ? "Portão verde" : "Portão vermelho"} title={portaoOk(t) ? "Passou no portão" : "Não passou no portão"} />}
                       </small>
                       {v === "fazendo" && agente(t.provedor)?.atividade && <em>{agente(t.provedor)!.atividade}</em>}
                     </span>
@@ -271,6 +306,8 @@ export function PaginaPlano({
           key={tarefa.id}
           tarefa={tarefa}
           estado={visual(tarefa)}
+          gasto={tarefa.custo ?? gasto?.tarefas.find((x) => x.tarefaId === tarefa.id)}
+          conflito={tarefas.find((x) => x.instrucao === `Resolver o conflito de "${tarefa.titulo}" com o ramo do plano.`)?.titulo.match(/^Resolver conflito em (.+)/)?.[1]}
           podeResolver={pendente(tarefa) && !esperaOk}
           provedores={p.agentes.map((a) => a.provedor)}
           rota={`${rota}/${tarefa.id}`}
@@ -345,6 +382,8 @@ function SeletorIa({ provedores, valor, onMudar }: { provedores: Provedor[]; val
 function Ficha({
   tarefa: t,
   estado,
+  gasto,
+  conflito,
   podeResolver,
   provedores,
   rota,
@@ -354,6 +393,8 @@ function Ficha({
 }: {
   tarefa: Tarefa;
   estado: EstadoVisual;
+  gasto?: Gasto;
+  conflito?: string; // arquivos, do título da tarefa que o coordenador criou para resolver
   podeResolver: boolean;
   onResolver: () => void;
   provedores: Provedor[];
@@ -369,6 +410,10 @@ function Ficha({
   };
   // "Claude: fiz isto" -> o nome da IA já está na ficha.
   const resultado = t.resultado?.replace(/^(?:Claude|Codex|Antigravity):\s*/, "");
+  const [saida, setSaida] = useState(false);
+  const falhou = t.portao?.etapas.find((e) => !e.ok);
+  const j = t.juncao;
+  const gastou = gastoEmTexto(gasto);
   return (
     <div className="ficha" role="region" aria-label={`Tarefa ${t.titulo}`}>
       <header>
@@ -379,6 +424,95 @@ function Ficha({
       </header>
       {resultado && <p>{resultado}</p>}
       {estado === "parou" && <p>Nenhuma IA está nesta tarefa agora.</p>}
+      {t.objetivo && t.objetivo !== resultado && <p>{t.objetivo}</p>}
+      {(t.criterio || t.area?.length || t.naoTocar?.length || t.portao || (j && j.estado !== "pendente") || gastou || t.decisao) && (
+        <dl className="ficha-dados">
+          {t.criterio && (
+            <>
+              <dt>Pronto quando</dt>
+              <dd>{t.criterio}</dd>
+            </>
+          )}
+          {!!t.area?.length && (
+            <>
+              <dt>Mexe em</dt>
+              <dd className="caminhos">
+                {t.area.map((c) => (
+                  <code key={c} title={c}>
+                    {caminhoCurto(c)}
+                  </code>
+                ))}
+              </dd>
+            </>
+          )}
+          {!!t.naoTocar?.length && (
+            <>
+              <dt>Não tocar</dt>
+              <dd className="caminhos">
+                {t.naoTocar.map((c) => (
+                  <code key={c} title={c}>
+                    {caminhoCurto(c)}
+                  </code>
+                ))}
+              </dd>
+            </>
+          )}
+          {t.portao && (
+            <>
+              <dt>Portão</dt>
+              <dd>
+                <ul className="etapas-portao">
+                  {t.portao.etapas.map((e) => (
+                    <li key={e.nome} data-ok={e.ok}>
+                      {e.ok ? <Check size={14} aria-label="Passou" /> : <X size={14} aria-label="Falhou" />}
+                      {e.nome}
+                      <small>{duracao(e.ms)}</small>
+                    </li>
+                  ))}
+                </ul>
+                {falhou && (
+                  <div className="erro-portao">
+                    <p>{falhou.erro ?? `${falhou.nome} falhou.`}</p>
+                    {falhou.saida && (
+                      <button type="button" aria-expanded={saida} onClick={() => setSaida(!saida)}>
+                        {saida ? "Esconder a saída" : "Ver saída"}
+                      </button>
+                    )}
+                    {saida && falhou.saida && <pre>{falhou.saida.trimEnd().split("\n").slice(-14).join("\n")}</pre>}
+                  </div>
+                )}
+              </dd>
+            </>
+          )}
+          {j && j.estado !== "pendente" && (
+            <>
+              <dt>Junção</dt>
+              <dd className={`juncao ${j.estado}`}>
+                {j.estado === "enviada" ? <CloudUpload size={14} aria-hidden="true" /> : j.estado === "conflito" ? <TriangleAlert size={14} aria-hidden="true" /> : <GitMerge size={14} aria-hidden="true" />}
+                {j.estado === "juntada" && "Juntada ao ramo do plano"}
+                {j.estado === "conflito" && (conflito ? `Conflito em ${conflito}` : "Conflito ao juntar com o ramo do plano")}
+                {j.estado === "enviada" && (
+                  <>
+                    Enviada para a main{j.commit && <code>{curtoCommit(j.commit)}</code>}
+                  </>
+                )}
+              </dd>
+            </>
+          )}
+          {gastou && (
+            <>
+              <dt>Gasto</dt>
+              <dd>{gastou}</dd>
+            </>
+          )}
+          {t.decisao && (
+            <>
+              <dt>Supervisor</dt>
+              <dd>{t.decisao}</dd>
+            </>
+          )}
+        </dl>
+      )}
       {t.estado === "bloqueado" && (
         <label>
           Por que travou

@@ -96,3 +96,12 @@ export function quemEhConta(c?: { provedor: Provedor; email?: string; plano?: st
 
 /** "Empresa · nome@empresa.com · Max", ou só o nome sem dado. */
 export const contaCompleta = (c: { nome: string; provedor: Provedor; email?: string; plano?: string }) => [c.nome, quemEhConta(c)].filter(Boolean).join(" · ");
+
+/** Gasto em US$ e tokens, como "US$ 0,42 · 18 mil tokens"; só o que veio. */
+export function gastoEmTexto(g?: { tokens?: number; usd?: number }): string {
+  if (!g) return "";
+  const usd = g.usd ? `US$ ${g.usd.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "";
+  const n = g.tokens ?? 0;
+  const tk = !n ? "" : n >= 1e6 ? `${(n / 1e6).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mi tokens` : n >= 1000 ? `${Math.round(n / 1000)} mil tokens` : `${n} tokens`;
+  return [usd, tk].filter(Boolean).join(" · ");
+}
