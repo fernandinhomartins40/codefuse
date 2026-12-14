@@ -218,7 +218,8 @@ export type EventoWs =
   | { tipo: "login"; perfil: string; fim: true } // a janela de login da conta fechou ou o login foi detectado; não vem ao cancelar
   | { tipo: "atencao"; projetoId: string; motivo: MotivoAtencao; texto: string; provedor?: Provedor } // provedor: agente que pediu
   | { tipo: "voz"; modelo: EstadoModeloVoz } // RF-18: progresso do download do modelo
-  | { tipo: "assistente"; estado: EstadoAssistente }; // assistente de voz: downloads e preferências
+  | { tipo: "assistente"; estado: EstadoAssistente } // assistente de voz: downloads e preferências
+  | { tipo: "mapa"; projetoId: string; commit?: string; geradoEm: number }; // .fuseco/mapa.md novo ou atualizado; o texto vem de GET /api/projetos/:id/mapa
 
 /** RF-18: modelo local de transcrição. */
 export interface EstadoModeloVoz {
@@ -377,6 +378,8 @@ export type MensagemVozServidor =
  * POST   /api/projetos                      NovoProjeto -> ProjetoResumo   (400 pasta inexistente, 409 id repetido)
  * PATCH  /api/projetos/:id                  Partial<NovoProjeto> sem perfil (troca de conta segue em /perfil) (409 se trabalhando)
  * POST   /api/projetos/:id/orquestrador     { orquestradorNovo?, pushAutomatico? } -> { orquestradorNovo, pushAutomatico }
+ * GET    /api/projetos/:id/mapa             -> { mapa: MapaProjeto | null }; 409 com o orquestrador novo desligado
+ * POST   /api/projetos/:id/mapa             gera (ou atualiza, se já existe) -> { mapa: MapaProjeto } com custo se usou IA; 409 desligado
  *                                           chaves do orquestrador novo (padrão desligado; push ligado com ele); vazio só lê
  * DELETE /api/projetos/:id                  remove do painel; não apaga a pasta nem a conversa (409 se trabalhando)
  * GET    /api/pastas?caminho=<abs>          -> ListaPastas   navegador de pastas para quem usa o painel no navegador

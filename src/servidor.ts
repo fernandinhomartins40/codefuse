@@ -30,6 +30,7 @@ import { registrarPonte } from "./ponte.js";
 import { registrarMcp } from "./mcp.js";
 import { gerarMidia } from "./midia.js";
 import { criarCoordenador, pensarDoCofre } from "./coordenador.js";
+import { criarCoordenadorNovo } from "./orquestra/coordenador-novo.js";
 import { criarMemoria } from "./memoria.js";
 import { criarListaDeModelos, lerIas, salvarIas } from "./ias.js";
 import { criarIdentidades } from "./identidade.js";
@@ -189,14 +190,17 @@ registrarGestao(gestao);
 const pensar = () => pensarDoCofre(() => jarvis.avisar()); // cada chamada atualiza "IA hoje" na tela
 // O que o Fuseco sabe de cada projeto: aprende sozinho, com pouco texto, e serve ao coordenador, ao assistente e à correção da fala.
 const memoria = criarMemoria({ sessoes, pensar });
+const transmitirPlano = (e: EventoWs) => {
+  transmitir(e);
+  if (e.tipo === "plano") jarvis.aoPlano(e.projetoId, e.tarefas, !!e.aguardando);
+};
 const coordenador = criarCoordenador({
   sessoes,
-  transmitir: (e) => {
-    transmitir(e);
-    if (e.tipo === "plano") jarvis.aoPlano(e.projetoId, e.tarefas, !!e.aguardando);
-  },
+  transmitir: transmitirPlano,
   pensar,
   memoria,
+  // Projetos com o orquestrador novo ligado: o Claude planeja lendo o mapa (DeepSeek forte é a reserva).
+  novo: criarCoordenadorNovo({ sessoes, transmitir: transmitirPlano, pensar }),
   gerarMidia: (pedido, projeto) => gerarMidia(pedido, { projeto, motor: motorDe, logado: contaLogada, lerChave }),
 });
 registrarRotas(app, { gestao, sessoes, persistir, reavaliar, liberar, coordenador, memoria });

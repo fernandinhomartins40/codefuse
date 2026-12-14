@@ -137,6 +137,9 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
   const arquivos = new Map<string, string[]>();
   const comandos = new Map<string, string>();
   let escrevendo = { id: "", texto: "" };
+  // Gasto do turno = total da conversa no fim menos o total antes do primeiro pedido deste turno (a conversa retomada já traz gasto).
+  let usoAntes: P.TokenUsageBreakdown | undefined;
+  let usoAgora: P.TokenUsageBreakdown | undefined;
 
   proc.stderr.on("data", () => {}); // só drena: o Codex escreve log no stderr
   proc.on("error", (e: NodeJS.ErrnoException) =>
@@ -210,6 +213,12 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
       if (params.itemId !== escrevendo.id) escrevendo = { id: params.itemId, texto: "" };
       escrevendo.texto += params.delta ?? "";
       op.eventos.parcial?.(escrevendo.texto);
+    } else if (method === "thread/tokenUsage/updated") {
+      const u = (params as P.ThreadTokenUsageUpdatedNotification).tokenUsage;
+      if (u?.total && u.last) {
+        usoAntes ??= { totalTokens: 0, inputTokens: u.total.inputTokens - u.last.inputTokens, cachedInputTokens: u.total.cachedInputTokens - u.last.cachedInputTokens, outputTokens: u.total.outputTokens - u.last.outputTokens };
+        usoAgora = u.total;
+      }
     } else if (method === "account/rateLimits/updated") {
       ultimoLimite = infoLimite((params as P.AccountRateLimitsUpdatedNotification).rateLimits);
       op.eventos.limite(ultimoLimite);
@@ -279,6 +288,8 @@ async function turno(op: OpcoesTurno): Promise<ResultadoTurno> {
   })().catch((e) => fim({ ok: false, erro: `Codex: ${curto(String(e?.message ?? e))}` }));
 
   const final = await resultado;
+  if (usoAgora && usoAntes)
+    final.uso = { tokensEntrada: usoAgora.inputTokens - usoAntes.inputTokens, tokensSaida: usoAgora.outputTokens - usoAntes.outputTokens, tokensCache: usoAgora.cachedInputTokens - usoAntes.cachedInputTokens };
   op.sinal.removeEventListener("abort", parar);
   proc.stdin.end(); // o app-server sai ao fechar o stdin; se não sair, mata a árvore (comandos e MCPs que ele abriu)
   const vivo = () => proc.exitCode === null && proc.signalCode === null;

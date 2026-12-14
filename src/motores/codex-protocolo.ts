@@ -120,6 +120,20 @@ export interface AccountRateLimitsUpdatedNotification {
   rateLimits: RateLimitSnapshot;
 }
 
+export interface TokenUsageBreakdown {
+  totalTokens: number;
+  inputTokens: number; // inclui cachedInputTokens
+  cachedInputTokens: number;
+  outputTokens: number;
+}
+
+/** notificação thread/tokenUsage/updated: total = conversa inteira até aqui, last = último pedido ao modelo */
+export interface ThreadTokenUsageUpdatedNotification {
+  threadId: string;
+  turnId: string;
+  tokenUsage: { total: TokenUsageBreakdown; last: TokenUsageBreakdown };
+}
+
 /** resposta de account/rateLimits/read */
 export interface GetAccountRateLimitsResponse {
   rateLimits: RateLimitSnapshot;

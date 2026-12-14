@@ -16,6 +16,7 @@ export interface MapaProjeto {
   texto: string;
   commit?: string; // commit em que foi gerado; outro commit na main pede atualizar
   geradoEm: number; // epoch ms
+  custo?: { tokens: number; usd: number }; // gasto da geração ou atualização que acabou de rodar; sem IA, não vem
 }
 
 /** Por que existe: planejar com um mapa pronto custa uma fração de explorar o projeto a cada plano. */
@@ -82,7 +83,11 @@ export interface Juncao {
 export type EventoSupervisor =
   | { tipo: "parada"; projetoId: string; provedor: Provedor; desde: number } // sessão sem progresso há tempo demais
   | { tipo: "travada"; projetoId: string; tarefaId: string; tentativas: number } // falhou nas tentativas e na outra IA
-  | { tipo: "decisao"; projetoId: string; tarefaId: string; texto: string };
+  | { tipo: "decisao"; projetoId: string; tarefaId: string; texto: string }
+  | { tipo: "caiu"; projetoId: string; provedor: Provedor; texto: string } // ferramenta ou processo do motor caiu no meio
+  | { tipo: "estourou"; projetoId: string; provedor: Provedor; tarefaId: string; ms: number } // tarefa passou do tempo máximo
+  | { tipo: "limite"; projetoId: string; provedor: Provedor; tarefaId: string } // conta no limite com tarefa: outra IA livre, nunca outra conta
+  | { tipo: "orfa"; projetoId: string; tarefaId: string; provedor?: Provedor; desde: number }; // "fazendo" sem IA nela
 
 /** Por que existe: o plano anda sozinho; alguém precisa notar sessão parada e decidir tarefa travada. */
 export interface Supervisor {

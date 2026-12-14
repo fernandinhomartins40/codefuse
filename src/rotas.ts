@@ -2,13 +2,16 @@
 // um agente específico (/api/projetos/:id/agentes/:provedor/...). Nada aqui troca ou escolhe conta sozinho.
 import type { Memoria } from "./memoria.js";
 import type express from "express";
-import { salvarNoAgente } from "./config.js";
+import { chavesOrquestrador, salvarNoAgente } from "./config.js";
 import { apagarChave, chaveValida, FORMATO_CHAVE, gravarChave } from "./chaves.js";
 import { ErroGestao, type Gestao } from "./gestao.js";
 import { apagarPlano, apagarTarefa, criarTarefa, editarTarefa, ErroPlano, listarTarefas, ondeParei } from "./plano.js";
 import type { ProjetoSessoes, Sessao } from "./sessoes.js";
 import type { Coordenador } from "./coordenador.js";
+import { gastoDoProjeto } from "./orquestra/economia.js";
 import { PROVEDORES, type Provedor } from "./motores/contrato.js";
+import { criarMapa } from "./orquestra/mapa.js";
+import type { Mapa } from "./orquestra/contratos.js";
 
 export interface DepsRotas {
   gestao: Gestao;
@@ -19,6 +22,7 @@ export interface DepsRotas {
   cofre?: { gravar: typeof gravarChave; apagar: typeof apagarChave }; // injeção para testes
   memoria?: Memoria;
   coordenador?: Coordenador; // sem ele, mensagem sem menção vai direto para a IA principal
+  mapa?: Mapa; // injeção para testes; padrão: Claude do projeto, só leitura
 }
 
 const texto = (v: unknown) => (typeof v === "string" ? v : "");
@@ -106,6 +110,12 @@ export function registrarRotas(app: express.Express, d: DepsRotas): void {
     void d.memoria?.conhecer(id); // projeto visto pela primeira vez: lê a apresentação dele, uma vez só
     d.coordenador?.abrir(id); // resumo com IA só se algo mudou desde o último; chega pelo evento "plano"
   });
+  // Gasto de IA do projeto (ou só do plano ?plano=), total e por tarefa. Só leitura.
+  app.get("/api/projetos/:id/gasto", (req, res) => {
+    const id = texto(req.params.id);
+    if (!d.sessoes.has(id)) return void res.status(404).json({ erro: "Projeto não encontrado." });
+    res.json(gastoDoProjeto(id, texto(req.query.plano) || undefined));
+  });
   app.get("/api/projetos/:id/memoria", (req, res) => {
     const id = texto(req.params.id);
     if (!d.memoria || !d.sessoes.has(id)) return void res.status(404).json({ erro: "Projeto não encontrado." });
@@ -121,6 +131,27 @@ export function registrarRotas(app: express.Express, d: DepsRotas): void {
   app.post("/api/projetos/:id/plano", noPlano((id, req) => criarTarefa(id, req.body ?? {})));
   app.patch("/api/projetos/:id/plano/:tarefa", noPlano((id, req) => editarTarefa(id, texto(req.params.tarefa), req.body ?? {})));
   app.delete("/api/projetos/:id/plano/:tarefa", noPlano((id, req) => apagarTarefa(id, texto(req.params.tarefa))));
+
+  // Mapa do projeto (.fuseco/mapa.md): só com o orquestrador novo ligado. POST gera ou atualiza só o que mudou.
+  const mapa = d.mapa ?? criarMapa({ contaDe: (id) => d.sessoes.get(id)?.agente("claude")?.perfil });
+  const projetoDoMapa = (req: express.Request, res: express.Response) => {
+    const p = d.sessoes.get(texto(req.params.id));
+    if (!p) return void res.status(404).json({ erro: "Projeto não encontrado." });
+    if (!chavesOrquestrador(p.projeto).orquestradorNovo) return void res.status(409).json({ erro: "O mapa é do orquestrador novo. Ligue o orquestrador novo no projeto." });
+    return { id: p.projeto.id, pasta: p.projeto.pasta };
+  };
+  app.get("/api/projetos/:id/mapa", (req, res) => {
+    const alvo = projetoDoMapa(req, res);
+    if (alvo) res.json({ mapa: mapa.ler(alvo) ?? null });
+  });
+  app.post("/api/projetos/:id/mapa", async (req, res) => {
+    const alvo = projetoDoMapa(req, res);
+    if (!alvo) return;
+    const m = await (mapa.ler(alvo) ? mapa.atualizar(alvo) : mapa.gerar(alvo));
+    if (!m) return void res.status(422).json({ erro: "Não deu para fazer o mapa: pasta sem git, projeto sem conta Claude ou a IA não respondeu o mapa." });
+    gestao.transmitir({ tipo: "mapa", projetoId: alvo.id, commit: m.commit, geradoEm: m.geradoEm });
+    res.json({ mapa: m });
+  });
 
   app.post(nasDuas("mensagem"), (req, res) => {
     const s = obterAgente(req, res);

@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { autorPadrao, type AgenteProjeto, type EstadoProjetoSalvo, type Perfil, type Projeto } from "./config.js";
+import { autorPadrao, chavesOrquestrador, type AgenteProjeto, type EstadoProjetoSalvo, type Perfil, type Projeto } from "./config.js";
 import type { AgenteResumo, Autor, EntradaLinha, EntradaLog, PassoTrabalho, ProjetoResumo, Status } from "./tipos.js";
 import { fimDaSaida, lerPasso } from "./passos.js";
 import { frasear } from "./frases-passos.js";
@@ -11,6 +11,7 @@ import { acessoMcp } from "./mcp-acesso.js";
 import { iaDeMidia } from "./midia.js";
 import { lerChave as lerChaveDoCofre } from "./chaves.js";
 import { branchDa, criarCopia } from "./worktree.js";
+import { economia } from "./orquestra/economia.js";
 
 interface PermissaoPendente {
   id: string;
@@ -70,6 +71,7 @@ export class Sessao extends EventEmitter {
   temChave = false; // definido pelo servidor; a chave em si nunca fica aqui
   copia?: string; // pasta da cópia isolada (git worktree), quando houver
   arquivo?: string; // arquivo da última ferramenta do turno em andamento; some quando o turno acaba
+  marcaUso?: { plano?: string; tarefaId?: string }; // o coordenador novo marca a tarefa do turno: o gasto entra nela e no plano
   private desde?: number; // começo do turno em andamento
   private espera?: string; // RF-17: motivo da espera, definido pelo servidor
   private fila: string[] = [];
@@ -357,6 +359,8 @@ export class Sessao extends EventEmitter {
       r = { ok: false, erro: `Erro: ${(erro as Error)?.message ?? String(erro)}` }; // o motor não deveria lançar
     }
 
+    // plano e tarefa: só quando o coordenador novo marcou o turno; senão o gasto entra só no projeto
+    if ("uso" in r && r.uso) economia.registrar({ projetoId: this.projeto.id, provedor: this.provedor, ...this.marcaUso, ...r.uso });
     this.parcial("");
     this.fecharPassos(r.ok && !abort.signal.aborted);
     if (abort.signal.aborted) {
@@ -672,9 +676,14 @@ export class ProjetoSessoes extends EventEmitter {
    */
   private async antesDoTurno(s: Sessao): Promise<void> {
     if (s.copia) return;
+    // Orquestrador novo: toda IA trabalha numa cópia, mesmo sozinha; só assim o trabalho passa pelo portão e pela
+    // junção e chega à main. Sem ele, a cópia só existe quando outra IA usa a mesma pasta ao mesmo tempo.
+    const sempre = chavesOrquestrador(this.projeto).orquestradorNovo;
     const outro = this.agentes.find((o) => o !== s && o.ocupado && mesmaPasta(o.pastaEfetiva, s.pastaEfetiva));
-    if (!outro) return;
-    const aviso = `Os dois agentes estão usando a mesma pasta ao mesmo tempo (${NOME_PROVEDOR[outro.provedor]} também está trabalhando).`;
+    if (!outro && !sempre) return;
+    const aviso = outro
+      ? `Os dois agentes estão usando a mesma pasta ao mesmo tempo (${NOME_PROVEDOR[outro.provedor]} também está trabalhando).`
+      : "Sem cópia isolada, o trabalho fica na pasta do projeto e não passa pelo portão nem chega à main.";
     if (s.agente.isolar === false) return s.registrar("sistema", aviso);
     try {
       const copia = await criarCopia(this.projeto.pasta, this.projeto.id, s.provedor);

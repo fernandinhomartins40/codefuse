@@ -10,7 +10,7 @@ import {
   type SDKMessage,
   type SDKRateLimitInfo,
 } from "@anthropic-ai/claude-agent-sdk";
-import { NOME_MCP, type InfoLimite, type Motor, type OpcoesTurno, type ResultadoTurno } from "./contrato.js";
+import { NOME_MCP, type InfoLimite, type Motor, type OpcoesTurno, type ResultadoTurno, type UsoTurno } from "./contrato.js";
 import { ambienteDoPerfil, copiarHistoricoDaSessao } from "../perfis.js";
 import { acharClaude } from "../gestao-login.js";
 import { resumirEntrada } from "../sessoes.js";
@@ -38,6 +38,18 @@ export function infoDoLimite(info: SDKRateLimitInfo): InfoLimite {
 
 /** query injetável para os testes. */
 export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Motor {
+  /** usage do result soma o turno inteiro; input_tokens não conta os tokens lidos ou gravados no cache. */
+  function usoDoResultado(msg: { usage?: Partial<Record<string, unknown>>; total_cost_usd?: number }): UsoTurno | undefined {
+    const u = msg.usage;
+    if (!u && msg.total_cost_usd === undefined) return undefined;
+    const n = (v: unknown) => (typeof v === "number" ? v : 0);
+    const cache = n(u?.cache_read_input_tokens);
+    return {
+      ...(u && { tokensEntrada: n(u.input_tokens) + cache + n(u.cache_creation_input_tokens), tokensSaida: n(u.output_tokens), tokensCache: cache }),
+      ...(typeof msg.total_cost_usd === "number" && { usd: msg.total_cost_usd }),
+    };
+  }
+
   async function executarTurno(op: OpcoesTurno): Promise<ResultadoTurno> {
     const abort = new AbortController();
     const aoParar = () => abort.abort();
@@ -114,6 +126,7 @@ export function criarMotorClaude(consultar: typeof queryDoSdk = queryDoSdk): Mot
             const detalhe = msg.subtype === "success" ? msg.result : msg.errors?.join("\n") || msg.subtype;
             resultado = { ok: false, erro: traduzir(detalhe) ?? `O turno terminou com erro: ${detalhe}` };
           }
+          resultado.uso = usoDoResultado(msg);
         }
       }
     } catch (erro) {
