@@ -25,6 +25,7 @@ Painel local para Windows que controla vários projetos do Claude Code ao mesmo 
 2. Cada sessão recebe um `env` próprio: copiar `process.env`, remover `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` e `CLAUDE_CODE_OAUTH_TOKEN`, definir `CLAUDE_CONFIG_DIR` com a pasta do perfil. A opção `env` do SDK substitui o ambiente inteiro.
 3. Nunca ler, copiar ou registrar em log o conteúdo das credenciais. Para saber se um perfil está logado, apenas verificar se `.credentials.json` existe.
 4. O servidor escuta só em `127.0.0.1`.
+5. Cópias isoladas: com o orquestrador novo desligado (padrão), o coordenador nunca junta cópias isoladas; juntar é sempre do dono. Com o orquestrador novo ligado no projeto (`orquestradorNovo`, rota `POST /api/projetos/:id/orquestrador`), o Fuseco junta as cópias num ramo do plano e, com o portão completo verde, faz commit e push na main (nunca push forçado; desligável por `pushAutomatico`). Decisão do dono em 13/12/2026. Contratos em `src/orquestra/contratos.ts`.
 
 ## Convenções
 

@@ -156,3 +156,30 @@ test("rotas novas e antigas: conta do Codex, projeto com Claude, agente Codex, m
     await fechar();
   }
 });
+
+test("chave do orquestrador novo: desligada por padrão, push ligado junto com ela, salva no projetos.json", async () => {
+  const { api, sessoes, fechar } = await montar();
+  try {
+    await api("POST", "/api/perfis", { nome: "Claude Orq", pasta: join(DADOS, "contas", "claude-orq") });
+    const pasta = mkdtempSync(join(tmpdir(), "projeto-orq-"));
+    assert.equal((await api("POST", "/api/projetos", { nome: "Feira", pasta, perfil: "claude-orq" })).status, 200);
+    const caminho = "/api/projetos/feira/orquestrador";
+    const salvo = () => JSON.parse(readFileSync(join(DADOS, "config", "projetos.json"), "utf8")).find((p: Projeto) => p.id === "feira");
+
+    // Sem nada ligado: tudo como antes, e o push nunca vale sem o orquestrador novo.
+    assert.deepEqual((await api("POST", caminho, {})).corpo, { orquestradorNovo: false, pushAutomatico: false });
+    assert.equal(salvo().orquestradorNovo, undefined);
+    assert.deepEqual((await api("POST", caminho, { pushAutomatico: true })).corpo, { orquestradorNovo: false, pushAutomatico: false });
+
+    assert.deepEqual((await api("POST", caminho, { orquestradorNovo: true })).corpo, { orquestradorNovo: true, pushAutomatico: true });
+    assert.deepEqual((await api("POST", caminho, { pushAutomatico: false })).corpo, { orquestradorNovo: true, pushAutomatico: false });
+    assert.equal(salvo().orquestradorNovo, true);
+    assert.equal(salvo().pushAutomatico, false);
+    assert.equal(sessoes.get("feira")!.projeto.orquestradorNovo, true);
+
+    assert.equal((await api("POST", caminho, { orquestradorNovo: "sim" })).status, 400);
+    assert.equal((await api("POST", "/api/projetos/nada/orquestrador", { orquestradorNovo: true })).status, 404);
+  } finally {
+    await fechar();
+  }
+});

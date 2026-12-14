@@ -53,6 +53,7 @@ export function registrarRotas(app: express.Express, d: DepsRotas): void {
       return r;
     }),
   );
+  app.post("/api/projetos/:id/orquestrador", gerir((req) => gestao.ajustarOrquestrador(texto(req.params.id), req.body ?? {})));
   app.post("/api/projetos/:id/agentes", gerir((req) => gestao.adicionarAgente(texto(req.params.id), req.body ?? {})));
   app.delete("/api/projetos/:id/agentes/:provedor", gerir((req) => gestao.removerAgente(texto(req.params.id), texto(req.params.provedor))));
   app.post("/api/projetos/:id/agentes/:provedor/juntar", gerir((req) => gestao.juntar(texto(req.params.id), texto(req.params.provedor))));

@@ -33,6 +33,14 @@ export interface Projeto {
   prioridade: number;
   agentes: AgenteProjeto[]; // o primeiro é o principal (rotas antigas e campos antigos do resumo)
   midia?: Partial<Record<"imagem" | "video", Provedor>>; // IA que faz imagem e vídeo; padrão imagem Codex, vídeo Claude
+  orquestradorNovo?: boolean; // src/orquestra/: mapa, portão, ramo do plano e push; padrão desligado
+  pushAutomatico?: boolean; // com o orquestrador novo: push na main depois do portão completo verde; padrão ligado
+}
+
+/** Chaves do orquestrador como valem: sem o orquestrador novo, nunca há push automático. */
+export function chavesOrquestrador(p: Pick<Projeto, "orquestradorNovo" | "pushAutomatico">): { orquestradorNovo: boolean; pushAutomatico: boolean } {
+  const orquestradorNovo = p.orquestradorNovo === true;
+  return { orquestradorNovo, pushAutomatico: orquestradorNovo && p.pushAutomatico !== false };
 }
 
 /** O que sobrevive a reinícios do servidor, por agente de cada projeto (RF-08). */

@@ -117,3 +117,38 @@ test("rotas do plano: listar, criar, editar, apagar, 404 e aviso pelo /ws", asyn
     await new Promise((r) => servidor.close(r));
   }
 });
+
+test("campos do orquestrador novo: aceitos com limite, lixo some, null tira e plano antigo segue valendo", () => {
+  const antiga = plano.criarTarefa("orq", { titulo: "Antiga" });
+  assert.equal(antiga.objetivo, undefined);
+  const t = plano.criarTarefa("orq", {
+    titulo: "Nova",
+    objetivo: "  Cobrar frete  ",
+    area: ["src/frete", "", 3, "x".repeat(400)],
+    naoTocar: ["config/"],
+    criterio: "c".repeat(2000),
+    verificacao: "npm test",
+    portao: { etapas: [{ nome: "tipos", ok: true, ms: 120 }, { nome: "testes", ok: false, ms: -5, erro: "falhou", saida: "s".repeat(5000) }, { nome: "sem ok" }], quando: 7 },
+    juncao: { estado: "juntada", commit: "abc123", ramo: "fuseco/plano-1" },
+    custo: { tokens: 1500, usd: "caro" },
+    decisao: "Segui pelo caminho seguro.",
+  });
+  assert.equal(t.objetivo, "Cobrar frete");
+  assert.deepEqual(t.area, ["src/frete", "x".repeat(300)]);
+  assert.deepEqual(t.naoTocar, ["config/"]);
+  assert.equal(t.criterio!.length, 1000);
+  assert.deepEqual(t.portao!.etapas.map((e) => [e.nome, e.ok, e.ms]), [["tipos", true, 120], ["testes", false, 0]]);
+  assert.equal(t.portao!.etapas[1].saida!.length, 4000);
+  assert.equal(t.portao!.quando, 7);
+  assert.deepEqual(t.juncao, { estado: "juntada", commit: "abc123", ramo: "fuseco/plano-1" });
+  assert.deepEqual(t.custo, { tokens: 1500 });
+
+  // O disco guarda o mesmo; null tira o campo; estado de junção desconhecido é recusado.
+  assert.deepEqual(JSON.parse(readFileSync(ARQUIVO, "utf8")).orq[1].juncao, t.juncao);
+  const sem = plano.editarTarefa("orq", t.id, { juncao: null, custo: null, area: [] });
+  assert.equal(sem.juncao, undefined);
+  assert.equal(sem.custo, undefined);
+  assert.equal(sem.area, undefined);
+  assert.equal(sem.objetivo, "Cobrar frete");
+  assert.throws(() => plano.editarTarefa("orq", t.id, { juncao: { estado: "feita" } }), { status: 400 });
+});

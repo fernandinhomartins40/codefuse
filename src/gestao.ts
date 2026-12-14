@@ -2,7 +2,7 @@
 // Nada aqui escolhe conta: a conta de um projeto é sempre a que o usuário informou.
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { expandirCaminho, gravarConfig, lerConfig, salvarNoAgente, type AgenteProjeto, type Perfil, type Projeto } from "./config.js";
+import { chavesOrquestrador, expandirCaminho, gravarConfig, lerConfig, salvarNoAgente, type AgenteProjeto, type Perfil, type Projeto } from "./config.js";
 import { abrirLogin, comandoLogin, type ComandoLogin } from "./gestao-login.js";
 import { MENSAGEM_RETOMADA, type ProjetoSessoes, type Sessao } from "./sessoes.js";
 import { ErroCopia, descartarCopia as descartarNoGit, juntarCopia } from "./worktree.js";
@@ -204,6 +204,27 @@ export function criarGestao(d: DepsGestao) {
     s.emit("mudou");
     d.reavaliar();
     return s.resumo();
+  }
+
+  /** Liga ou desliga o orquestrador novo e o push automático do projeto; corpo vazio só lê. Vale no próximo plano. */
+  function ajustarOrquestrador(id: string, corpo: Record<string, unknown>): ReturnType<typeof chavesOrquestrador> {
+    const s = sessao(id);
+    const novo: Partial<Projeto> = {};
+    for (const campo of ["orquestradorNovo", "pushAutomatico"] as const) {
+      if (corpo[campo] === undefined) continue;
+      if (typeof corpo[campo] !== "boolean") throw new ErroGestao(400, `${campo} deve ser true ou false.`);
+      novo[campo] = corpo[campo];
+    }
+    if (Object.keys(novo).length) {
+      const lista = lerConfig<Projeto>("projetos.json");
+      const salvo = lista.find((p) => p.id === id);
+      if (salvo) Object.assign(salvo, novo);
+      else lista.push({ ...s.projeto, ...novo });
+      gravarConfig("projetos.json", lista);
+      Object.assign(s.projeto, novo);
+      s.emit("mudou");
+    }
+    return chavesOrquestrador(s.projeto);
   }
 
   /**
@@ -416,6 +437,7 @@ export function criarGestao(d: DepsGestao) {
   return {
     criarProjeto,
     editarProjeto,
+    ajustarOrquestrador,
     removerProjeto,
     adicionarAgente,
     removerAgente,

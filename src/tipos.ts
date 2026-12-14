@@ -62,6 +62,28 @@ export interface EntradaLinha extends EntradaLog {
 
 export type EstadoTarefa = "falta" | "fazendo" | "feito" | "bloqueado";
 
+/** Uma etapa do portão (lint, tipos, testes, build). saida: o fim do que o comando escreveu, para mostrar o erro. */
+export interface EtapaPortao {
+  nome: string;
+  ok: boolean;
+  ms: number;
+  erro?: string;
+  saida?: string;
+}
+
+/** O que o portão deu numa pasta; quando: epoch ms do fim. */
+export interface ResultadoPortao {
+  etapas: EtapaPortao[];
+  quando: number;
+}
+
+/** Estado do trabalho de uma tarefa no ramo do plano: enviada = já foi por push para a main. */
+export interface EstadoJuncao {
+  estado: "pendente" | "juntada" | "conflito" | "enviada";
+  commit?: string;
+  ramo?: string;
+}
+
 /** Uma tarefa do plano do projeto, em data/plano.json (projeto -> lista). Editada à mão pela aba Plano. */
 export interface Tarefa {
   id: string;
@@ -74,6 +96,16 @@ export interface Tarefa {
   pedido?: string; // o que o dono pediu, para o título do plano
   depende?: string[]; // ids das tarefas que terminam antes
   instrucao?: string; // o que o coordenador pediu à IA: Resolver manda de novo, mesmo depois de o plano fechar
+  // Campos do orquestrador novo (src/orquestra/). Todos opcionais: planos já salvos continuam valendo.
+  objetivo?: string; // para que serve a tarefa, numa frase
+  area?: string[]; // pastas e arquivos que a tarefa pode mexer
+  criterio?: string; // critério de pronto
+  naoTocar?: string[]; // pastas e arquivos que a tarefa não pode mexer
+  verificacao?: string; // como conferir que ficou pronto
+  portao?: ResultadoPortao; // última passada de lint/tipos/testes/build na cópia da tarefa
+  juncao?: EstadoJuncao; // onde o trabalho está no ramo do plano
+  custo?: { tokens?: number; usd?: number }; // gasto da tarefa somado pelas IAs
+  decisao?: string; // o que o supervisor decidiu quando a tarefa travou
   criadaEm: number; // epoch ms
   atualizadaEm: number;
 }
@@ -344,6 +376,8 @@ export type MensagemVozServidor =
  * Gestão pela interface (nada de editar JSON na mão):
  * POST   /api/projetos                      NovoProjeto -> ProjetoResumo   (400 pasta inexistente, 409 id repetido)
  * PATCH  /api/projetos/:id                  Partial<NovoProjeto> sem perfil (troca de conta segue em /perfil) (409 se trabalhando)
+ * POST   /api/projetos/:id/orquestrador     { orquestradorNovo?, pushAutomatico? } -> { orquestradorNovo, pushAutomatico }
+ *                                           chaves do orquestrador novo (padrão desligado; push ligado com ele); vazio só lê
  * DELETE /api/projetos/:id                  remove do painel; não apaga a pasta nem a conversa (409 se trabalhando)
  * GET    /api/pastas?caminho=<abs>          -> ListaPastas   navegador de pastas para quem usa o painel no navegador
  * POST   /api/perfis                        NovoPerfil -> PerfilResumo      cria a pasta da conta (provedor padrão "claude")

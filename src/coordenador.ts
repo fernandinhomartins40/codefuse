@@ -1,7 +1,9 @@
 // Coordenador do projeto: recebe o pedido sem menção, propõe tarefas no plano, espera o ok do dono e leva o trabalho
 // entre as IAs (código: Claude; imagem e vídeo: a IA de mídia do projeto). Pensa com a API do DeepSeek ou, sem ela, a da
-// Fusai: nunca gasta o limite das contas Claude. Nunca troca de conta, nunca aprova permissão e nunca junta cópia
-// isolada: isso é sempre do dono.
+// Fusai: nunca gasta o limite das contas Claude. Nunca troca de conta e nunca aprova permissão: isso é sempre do dono.
+// Cópia isolada: com o orquestrador novo desligado (padrão), nunca junta; juntar é do dono. Com ele ligado no projeto
+// (Projeto.orquestradorNovo, src/orquestra/), o Fuseco junta as cópias num ramo do plano e faz push na main depois do
+// portão completo verde, por decisão do dono em 13/12/2026 (nunca push forçado; desligável por pushAutomatico).
 import { randomUUID } from "node:crypto";
 import { URL_PADRAO } from "./jarvis/cerebro.js";
 import { custo, type UsoTokens } from "./voz/credito.js";
