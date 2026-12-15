@@ -156,6 +156,9 @@ test("decide e segue: sensível chama o dono, revisão fica feita com ressalva, 
   assert.equal(rev.acao, "feita_com_ressalva");
   assert.match(rev.texto, /3 tentativas.*Último erro: falhou/);
   assert.equal(decidirCaminhoSeguro(tarefa({ id: "a", titulo: "Trocar a cor do botão" }), h()).acao, "pular_opcional");
+  // Visto no teste real: critério citando "o comentário da primeira linha" marcava código de verdade como feito.
+  const frete = tarefa({ id: "a", titulo: "Frete grátis a partir de R$ 150", criterio: "o comentário da primeira linha fala em R$ 150; passa no lint" });
+  assert.equal(decidirCaminhoSeguro(frete, h()).acao, "pular_opcional");
 
   const base = tarefa({ id: "a", titulo: "Criar componente" });
   const filha = tarefa({ id: "b", depende: ["a"] });

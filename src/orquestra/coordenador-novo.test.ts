@@ -52,16 +52,18 @@ interface Opcoes {
   mainAFrente?: boolean;
   isolar?: boolean; // as IAs trabalham em cópias isoladas (junção entra)
   chave?: boolean;
+  mesmo?: { id: string; pasta: string }; // reabre o mesmo projeto (reinício do app)
+  supervisor?: boolean; // usa o supervisor real em vez do falso
 }
 
 function montar(o: Opcoes = {}) {
-  const pasta = mkdtempSync(join(tmpdir(), "coord-novo-proj-"));
+  const pasta = o.mesmo?.pasta ?? mkdtempSync(join(tmpdir(), "coord-novo-proj-"));
   const perfis: Perfil[] = [
     { id: "pessoal", nome: "Pessoal", pasta, provedor: "claude" },
     { id: "gpt", nome: "ChatGPT", pasta, provedor: "codex" },
   ];
   const projeto: Projeto = {
-    id: `novo-${++seq}`,
+    id: o.mesmo?.id ?? `novo-${++seq}`,
     nome: "Café",
     pasta,
     prioridade: 1,
@@ -88,6 +90,7 @@ function montar(o: Opcoes = {}) {
     mapas: { gerar: 0, atualizar: 0 },
     ouvinte: (_e: EventoSupervisor) => {},
     travadas: 0,
+    sobras: [] as { copia: string; msg: string }[],
   };
   const c = criarCoordenadorNovo({
     sessoes,
@@ -142,6 +145,7 @@ function montar(o: Opcoes = {}) {
       trazerRamo: async () => true,
       integracao: async () => join(pasta, "integracao"),
       mainAFrente: async () => !!o.mainAFrente,
+      guardarSobra: async (copia, msg) => (r.sobras.push({ copia, msg }), true),
     },
   });
   const falas = () => p.linha.filter((e) => e.autor === "coordenador" && e.tipo !== "voce").map((e) => e.texto);
@@ -330,7 +334,7 @@ test("main local do dono à frente do origin: não envia e avisa", async () => {
   await m.c.receber(m.id, "faz a");
   await fechou(m);
   assert.equal(m.r.finalizados.length, 0);
-  assert.match(m.falas().at(-1)!, /Não subi: a main da sua pasta tem commits/);
+  assert.match(m.falas().at(-1)!, /Não subi: a main da sua pasta \(ou um ramo seu que entrou no plano\) tem commits/);
 });
 
 test("parar vindo do supervisor não bloqueia a tarefa: a mesma IA continua e a resposta é avaliada", async () => {
@@ -388,5 +392,205 @@ test("chave desligada: o coordenador atual segue igual e o novo nem é chamado",
     await c.receber(m.id, "oi");
     assert.deepEqual(chamados, chave ? ["oi"] : []);
     assert.equal(pensou.length, chave ? 0 : 1);
+  }
+});
+
+// ---------- A10: cenários que faltavam ----------
+
+const { editarTarefa } = await import("../plano.js");
+const { TEXTO_RESUMO } = await import("./supervisor.js");
+const { gitPadrao } = await import("./coordenador-novo.js");
+const { execFileSync } = await import("node:child_process");
+const { writeFileSync, mkdirSync } = await import("node:fs");
+
+test("tarefa órfã: a que está sendo acompanhada fica; a sem IA volta para a fila e anda", async () => {
+  const m = montar({ planos: [plano([nova("a")])] });
+  m.motores.claude.segurar = true;
+  await m.c.receber(m.id, "faz a");
+  await esperar(() => m.motores.claude.turnos.length === 1);
+  const a = m.tarefas()[0];
+  m.r.ouvinte({ tipo: "orfa", projetoId: m.id, tarefaId: a.id, provedor: "claude", desde: 0 });
+  assert.equal(m.tarefas()[0].estado, "fazendo"); // a IA está nela: não é órfã de verdade
+  const orfa = criarTarefa(m.id, { titulo: "orfa", plano: a.plano, estado: "fazendo", provedor: "codex", area: ["web/o.ts"] });
+  m.r.ouvinte({ tipo: "orfa", projetoId: m.id, tarefaId: orfa.id, provedor: "codex", desde: 0 });
+  await esperar(() => m.motores.codex.turnos.length === 1); // voltou a "falta" e o Codex, livre, pegou
+  m.motores.claude.segurar = false;
+  m.motores.claude.liberar();
+  await fechou(m);
+  assert.deepEqual(m.tarefas().map((t) => t.estado), ["feito", "feito"]);
+  assert.equal(m.motores.codex.turnos.length, 1); // sem tarefa duplicada
+});
+
+test("tempo estourado: interrompe, pede o resumo à mesma IA e avalia a resposta", async () => {
+  const m = montar({ planos: [plano([nova("a")])] });
+  m.motores.claude.segurar = true;
+  await m.c.receber(m.id, "faz a");
+  await esperar(() => m.motores.claude.turnos.length === 1);
+  m.r.ouvinte({ tipo: "estourou", projetoId: m.id, provedor: "claude", tarefaId: m.tarefas()[0].id, ms: 46 * 60_000 });
+  m.motores.claude.segurar = false;
+  m.motores.claude.liberar();
+  await fechou(m);
+  assert.equal(m.motores.claude.turnos[1].texto, TEXTO_RESUMO);
+  assert.equal(m.motores.claude.turnos.length, 2);
+  assert.equal(m.tarefas()[0].estado, "feito");
+  assert.ok(!m.falas().some((f) => f.includes("Você parou")));
+});
+
+test("reinício no meio do plano: o que andava volta a 'falta', nada anda sozinho e o Começar segue sem duplicar", async () => {
+  const m = montar({ planos: [plano([nova("a"), nova("b", { ia: "codex", area: ["web/b.ts"] })])] });
+  m.motores.claude.segurar = true;
+  m.motores.codex.segurar = true;
+  await m.c.receber(m.id, "faz a e b");
+  await esperar(() => m.motores.claude.turnos.length === 1 && m.motores.codex.turnos.length === 1);
+  // O app fecha aqui: as sessões antigas somem junto (nunca liberadas).
+  const m2 = montar({ mesmo: { id: m.id, pasta: m.pasta } });
+  assert.deepEqual(m2.tarefas().map((t) => t.estado), ["falta", "falta"]);
+  assert.equal(m2.c.aguardando(m.id), true);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(m2.motores.claude.turnos.length + m2.motores.codex.turnos.length, 0); // não gasta conta sem o dono saber
+  m2.c.comecar(m.id);
+  await fechou(m2);
+  assert.deepEqual(m2.tarefas().map((t) => t.estado), ["feito", "feito"]);
+  assert.equal(m2.motores.claude.turnos.length, 1);
+  assert.equal(m2.motores.codex.turnos.length, 1);
+});
+
+test("IA no limite sem outra livre: a tarefa espera a MESMA conta, sem trocar de IA nem de conta", async () => {
+  const m = montar({ planos: [plano([nova("a"), nova("b", { ia: "codex", area: ["web/b.ts"] })])] });
+  m.motores.claude.segurar = true;
+  m.motores.codex.segurar = true;
+  await m.c.receber(m.id, "faz a e b");
+  await esperar(() => m.motores.claude.turnos.length === 1 && m.motores.codex.turnos.length === 1);
+  const a = m.tarefas().find((t) => t.titulo === "a")!;
+  m.r.ouvinte({ tipo: "limite", projetoId: m.id, provedor: "claude", tarefaId: a.id });
+  await new Promise((r) => setTimeout(r, 30));
+  const depois = m.tarefas().find((t) => t.id === a.id)!;
+  assert.equal(depois.provedor, "claude");
+  assert.equal(depois.estado, "fazendo");
+  assert.equal(m.motores.codex.turnos.length, 1);
+  assert.equal(m.p.agente("claude")!.perfil.id, "pessoal");
+  for (const x of ["claude", "codex"] as const) {
+    m.motores[x].segurar = false;
+    m.motores[x].liberar();
+  }
+  await fechou(m);
+});
+
+test("chave desligada no meio do plano: nada novo sai e não há fim de plano nem push", async () => {
+  const m = montar({ isolar: true, planos: [plano([nova("a"), nova("b", { depende: [1] })])] });
+  m.motores.claude.segurar = true;
+  await m.c.receber(m.id, "faz a e b");
+  await esperar(() => m.motores.claude.turnos.length === 1);
+  m.p.projeto.orquestradorNovo = false;
+  m.motores.claude.segurar = false;
+  m.motores.claude.liberar();
+  await esperar(() => m.tarefas()[0].estado === "feito");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(m.tarefas()[1].estado, "falta");
+  assert.equal(m.motores.claude.turnos.length, 1);
+  assert.equal(m.r.finalizados.length, 0);
+  m.p.projeto.orquestradorNovo = true;
+  m.c.comecar(m.id);
+  await fechou(m);
+  assert.equal(m.r.finalizados.length, 1);
+});
+
+test("sobra de outra tarefa na cópia vai para o stash antes da próxima; a retentativa da mesma tarefa não mexe", async () => {
+  let n = 0;
+  const m = montar({ isolar: true, planos: [plano([nova("a"), nova("b", { depende: [1] })])], portao: () => (++n === 1 ? vermelho("x") : verde()) });
+  await m.c.receber(m.id, "faz a e b");
+  await fechou(m);
+  assert.equal(m.r.sobras.length, 1); // só ao passar de "a" para "b"; a retentativa de "a" mantém o trabalho
+  assert.match(m.r.sobras[0].msg, /fuseco: sobra de "a"/);
+});
+
+test("push recusado ou sem remoto: diz o motivo, nada fica como enviado e o trabalho segue no ramo", async () => {
+  for (const erro of ["Push recusado pelo remoto: protegido.", "Sem remoto: o projeto não tem origin, então nada foi enviado."]) {
+    const m = montar({ isolar: true, planos: [plano([nova("a")])], finalizar: () => ({ enviado: false, erro }) });
+    await m.c.receber(m.id, "faz a");
+    await fechou(m);
+    assert.equal(m.tarefas()[0].juncao?.estado, "juntada");
+    assert.equal(m.r.renovadas.length, 0);
+    assert.match(m.falas().at(-1)!, new RegExp(`Não subi: ${erro.slice(0, 12)}[\\s\\S]*ramo fuseco/plano-x`));
+  }
+});
+
+test("resumo não diz 'passou no portão' com tarefa feita com ressalva", async () => {
+  const m = montar({ planos: [plano([nova("Revisar textos")])], portao: () => vermelho("falhou") });
+  await m.c.receber(m.id, "revisa");
+  await fechou(m);
+  assert.equal(m.tarefas()[0].estado, "feito");
+  assert.match(m.falas().at(-1)!, /^Plano fechado: 1 de 1 tarefas feitas \(1 com ressalva, sem passar no portão\)/);
+});
+
+// ---------- git real ----------
+
+const g = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+function repo() {
+  const tmp = mkdtempSync(join(tmpdir(), "a10-git-"));
+  const remoto = join(tmp, "remoto.git");
+  g(tmp, "init", "-q", "--bare", "-b", "main", remoto);
+  const pasta = join(tmp, "loja");
+  mkdirSync(pasta);
+  g(pasta, "init", "-q", "-b", "main");
+  g(pasta, "config", "user.email", "t@t");
+  g(pasta, "config", "user.name", "T");
+  writeFileSync(join(pasta, "a.txt"), "um\n");
+  g(pasta, "add", "-A");
+  g(pasta, "commit", "-q", "-m", "inicio");
+  g(pasta, "remote", "add", "origin", remoto);
+  g(pasta, "push", "-q", "-u", "origin", "main");
+  g(pasta, "remote", "set-head", "origin", "main");
+  const commit = (msg: string) => (writeFileSync(join(pasta, `${msg}.txt`), msg), g(pasta, "add", "-A"), g(pasta, "commit", "-q", "-m", msg));
+  return { pasta, commit };
+}
+
+test("git real: main local à frente bloqueia; commit de ramo do dono no plano bloqueia; só trabalho do plano libera", async () => {
+  const r = repo();
+  r.commit("local");
+  assert.equal(await gitPadrao.mainAFrente(r.pasta), true);
+  g(r.pasta, "push", "-q", "origin", "main");
+  assert.equal(await gitPadrao.mainAFrente(r.pasta), false);
+  // Plano só com trabalho da IA: libera.
+  g(r.pasta, "switch", "-q", "-c", "fuseco/plano-x");
+  r.commit("da-ia");
+  g(r.pasta, "switch", "-q", "main");
+  assert.equal(await gitPadrao.mainAFrente(r.pasta, "fuseco/plano-x"), false);
+  // Dono num ramo dele com commit não enviado; a cópia nasceu dali e o commit entrou no plano.
+  g(r.pasta, "switch", "-q", "-c", "minha-feature");
+  r.commit("do-dono");
+  g(r.pasta, "switch", "-q", "fuseco/plano-x");
+  g(r.pasta, "merge", "-q", "--no-edit", "minha-feature");
+  g(r.pasta, "switch", "-q", "main");
+  assert.equal(await gitPadrao.mainAFrente(r.pasta, "fuseco/plano-x"), true);
+});
+
+test("git real: guardarSobra põe no stash o que está solto (com arquivo novo) e não perde nada", async () => {
+  const r = repo();
+  writeFileSync(join(r.pasta, "a.txt"), "mudado\n");
+  writeFileSync(join(r.pasta, "novo.txt"), "novo\n");
+  assert.equal(await gitPadrao.guardarSobra(r.pasta, "fuseco: sobra de \"x\""), true);
+  assert.equal(g(r.pasta, "status", "--porcelain"), "");
+  assert.match(g(r.pasta, "stash", "list"), /fuseco: sobra de "x"/);
+  assert.equal(await gitPadrao.guardarSobra(r.pasta, "nada"), false); // limpa: não cria stash vazio
+  g(r.pasta, "stash", "pop", "-q");
+  assert.match(g(r.pasta, "status", "--porcelain"), /a\.txt[\s\S]*novo\.txt/);
+});
+
+test("projeto com uma IA só e chave ligada: o turno vai para a cópia isolada; chave desligada: pasta do dono", async () => {
+  for (const chave of [true, false]) {
+    const r = repo();
+    const motor = motorFalso("claude");
+    const projeto: Projeto = { id: `so-um-${chave}`, nome: "Só um", pasta: r.pasta, prioridade: 1, orquestradorNovo: chave, agentes: [{ provedor: "claude", perfil: "p" }] };
+    const p = new ProjetoSessoes(projeto, { perfil: () => ({ id: "p", nome: "P", pasta: r.pasta, provedor: "claude" }), motor: () => motor.motor, sessao: { grafo: { servidorMcp: () => undefined, indexar: async () => {} } } as never });
+    await p.agente("claude")!.enviar("oi");
+    const s = p.agente("claude")!;
+    if (chave) {
+      assert.ok(s.copia && s.copia !== r.pasta);
+      assert.equal(motor.turnos[0].pasta, s.copia);
+    } else {
+      assert.equal(s.copia, undefined);
+      assert.equal(motor.turnos[0].pasta, r.pasta);
+    }
   }
 });

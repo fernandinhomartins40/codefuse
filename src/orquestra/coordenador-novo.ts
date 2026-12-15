@@ -22,7 +22,7 @@ import { NOME_PROVEDOR, PROVEDORES, type ContaMotor, type Provedor, type UsoTurn
 import { apagarTarefa, criarTarefa, editarTarefa, listarTarefas, ondeParei } from "../plano.js";
 import type { ProjetoSessoes, Sessao } from "../sessoes.js";
 import type { EntradaLog, EtapaPortao, EventoWs, ResultadoPortao, Tarefa } from "../tipos.js";
-import { git, raizGit } from "../worktree.js";
+import { criarCopia, git, raizGit } from "../worktree.js";
 import type { EventoSupervisor, Grafo, Mapa, MapaProjeto, Portao, ProjetoAlvo, ResultadoFinalizar, UsoIa } from "./contratos.js";
 import { economia as economiaPadrao, passagemDaPasta } from "./economia.js";
 import { grafo as grafoPadrao } from "./grafo.js";
@@ -60,7 +60,7 @@ export const REGRAS_TAREFA = `Você recebe UMA tarefa do plano do Fuseco. Regras
 - Mexa só na área da tarefa e nunca no que está em "Não tocar". Se precisar sair da área, diga no relato em vez de mexer.
 - Cumpra o critério de pronto e rode a verificação antes de dizer que acabou. Depois de você o Fuseco roda lint, tipos e testes: só vale o que passar.
 - Escreva ou ajuste o teste que prova a mudança, quando o projeto tiver testes.
-- Não junte cópias, não faça push e não troque de ramo: isso é do Fuseco.
+- Não faça commit, não junte cópias, não faça push e não troque de ramo: isso é do Fuseco.
 - Não peça confirmação: decida pelo caminho mais seguro e diga no relato o que escolheu.`;
 
 /** Linha do grafo de código: só entra no pedido quando a pasta tem o MCP do grafo (o agente do grafo liga o MCP nas IAs). */
@@ -220,8 +220,10 @@ export interface GitCoordenador {
   trazerRamo(copia: string, ramo: string): Promise<boolean>;
   /** Pasta da cópia de integração (onde roda o portão completo). */
   integracao(projeto: ProjetoAlvo): Promise<string | undefined>;
-  /** A main local do dono tem commits que não subiram para o origin. */
-  mainAFrente(pasta: string): Promise<boolean>;
+  /** O envio levaria commits do dono que não estão no origin: main local à frente, ou commit de outro ramo dele no ramo do plano. */
+  mainAFrente(pasta: string, ramo?: string): Promise<boolean>;
+  /** Cópia com mudanças soltas de outra tarefa: guarda no stash (nada se perde). true: guardou. */
+  guardarSobra(copia: string, mensagem: string): Promise<boolean>;
 }
 
 /** O supervisor como o coordenador usa: assina eventos, vigia projetos e decide a tarefa travada. */
@@ -276,7 +278,7 @@ export function criarPlanejarClaude(consultar: typeof queryDoSdk = queryDoSdk) {
   };
 }
 
-const gitPadrao: GitCoordenador = {
+export const gitPadrao: GitCoordenador = {
   async cabeca(pasta) {
     const r = await git(["rev-parse", "HEAD"], pasta).catch(() => undefined);
     return r?.codigo === 0 ? r.saida.trim() : undefined;
@@ -293,14 +295,25 @@ const gitPadrao: GitCoordenador = {
     const raiz = await raizGit(projeto.pasta).catch(() => undefined);
     return raiz && pastaDaIntegracao(raiz, projeto.id);
   },
-  async mainAFrente(pasta) {
+  async mainAFrente(pasta, ramoPlano) {
     const cabecaOrigin = await git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], pasta).catch(() => undefined);
     const candidatos = cabecaOrigin?.codigo === 0 ? [cabecaOrigin.saida.trim().replace(/^origin\//, "")] : ["main", "master"];
     for (const ramo of candidatos) {
       const r = await git(["rev-list", "--count", `origin/${ramo}..${ramo}`], pasta).catch(() => undefined);
-      if (r?.codigo === 0) return Number(r.saida.trim()) > 0;
+      if (r?.codigo !== 0) continue;
+      if (Number(r.saida.trim()) > 0) return true;
+      if (!ramoPlano) return false;
+      // A cópia da IA nasce do HEAD do dono (às vezes um ramo dele): commit de um ramo do dono que entrou no plano subiria junto.
+      const lista = async (args: string[]) => new Set((await git(["rev-list", ...args, "--not", `origin/${ramo}`], pasta)).saida.split(/\s+/).filter(Boolean));
+      const doDono = await lista(["--exclude=codefuse/*", "--exclude=fuseco/*", "--branches"]);
+      return [...(await lista([ramoPlano]))].some((c) => doDono.has(c));
     }
     return false;
+  },
+  async guardarSobra(copia, mensagem) {
+    const st = await git(["status", "--porcelain"], copia).catch(() => undefined);
+    if (!st || st.codigo !== 0 || !st.saida.trim()) return false;
+    return (await git(["stash", "push", "--include-untracked", "-m", mensagem], copia)).codigo === 0;
   },
 };
 
@@ -328,6 +341,7 @@ interface PlanoVivo {
 }
 interface Salvo {
   planos: Record<string, PlanoVivo>;
+  naCopia?: Record<string, Partial<Record<Provedor, string>>>; // projeto -> IA -> última tarefa mandada à cópia dela
 }
 
 const curto = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : t);
@@ -350,7 +364,7 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
   const planejarClaude = d.planejarClaude ?? criarPlanejarClaude();
 
   const bruto = lerJsonDeDados(ARQUIVO()) as Partial<Salvo> | undefined;
-  const salvo: Salvo = { planos: { ...(bruto?.planos ?? {}) } };
+  const salvo: Salvo = { planos: { ...(bruto?.planos ?? {}) }, naCopia: { ...(bruto?.naCopia ?? {}) } };
   // Plano que andava quando o app fechou: o que estava "fazendo" volta a "falta" e espera o Começar (ou o próximo pedido),
   // para não gastar as contas sem o dono saber.
   for (const [id, vivo] of Object.entries(salvo.planos)) {
@@ -610,6 +624,12 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
     const id = p.projeto.id;
     const vivo = salvo.planos[id];
     if (!vivo?.rodando) return;
+    if (!ligado(id)) {
+      // Chave desligada no meio: nada novo sai e não há fim de plano (nem push); o que anda termina. Religar e Começar segue.
+      vivo.rodando = false;
+      gravar();
+      return avisarPlano(id, vivo);
+    }
     const tarefas = doPlano(id, vivo);
     const estado = new Map(listarTarefas(id).map((t) => [t.id, t.estado]));
     for (const t of tarefas) {
@@ -652,16 +672,26 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
   async function despachar(p: ProjetoSessoes, vivo: PlanoVivo, t: Tarefa, s: Sessao) {
     const id = p.projeto.id;
     const w = trabalho(vivo, t.id);
-    if (w.tentou.at(-1) !== s.provedor) {
+    const novaIa = w.tentou.at(-1) !== s.provedor;
+    if (novaIa) {
       w.tentou.push(s.provedor);
       w.falhas = 0;
     }
     editarSemFalhar(id, t.id, { estado: "fazendo", provedor: s.provedor, motivo: null });
     avisarPlano(id, vivo);
+    // A cópia nasce aqui (e não no turno) para já receber o ramo do plano e a sobra de outra tarefa sair antes.
+    if (!s.copia && s.agente.isolar !== false) s.copia = await criarCopia(p.projeto.pasta, id, s.provedor).catch(() => undefined);
+    const naCopia = (salvo.naCopia![id] ??= {});
+    if (s.copia && naCopia[s.provedor] && naCopia[s.provedor] !== t.id) {
+      const antes = listarTarefas(id).find((x) => x.id === naCopia[s.provedor])?.titulo ?? naCopia[s.provedor]!;
+      if (await g.guardarSobra(s.copia, `fuseco: sobra de "${curto(antes, 80)}"`).catch(() => false))
+        falar(p, `A cópia do ${NOME_PROVEDOR[s.provedor]} tinha mudanças soltas de "${antes}". Guardei no stash dela (git stash list) para não irem junto com "${t.titulo}".`);
+    }
+    if (s.copia) naCopia[s.provedor] = t.id;
     let aviso = "";
     if (s.copia && vivo.ramo && !(await g.trazerRamo(s.copia, vivo.ramo).catch(() => false)))
       aviso = `\n\nNão consegui trazer o ramo ${vivo.ramo} (trabalho já juntado do plano) para a sua pasta. Rode "git merge ${vivo.ramo}" antes de começar, se precisar dele.`;
-    w.base = await g.cabeca(s.pastaEfetiva).catch(() => undefined);
+    if (novaIa || !w.base) w.base = await g.cabeca(s.pastaEfetiva).catch(() => undefined); // nas retentativas, a base é a do começo
     const m = mapa.ler(alvo(p));
     const fixo = [REGRAS_TAREFA, `MAPA RESUMIDO DO PROJETO:\n${mapaResumido(m)}`, grafo.servidorMcp(s.pastaEfetiva) ? LINHA_GRAFO : ""].filter(Boolean).join("\n\n") + PEDIDO_DE_RELATO;
     const variavel = [
@@ -859,8 +889,8 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
     if (juntadas.length) {
       const dir = await g.integracao(a);
       if (!dir) envio = "Não achei a cópia de integração: nada subiu.";
-      else if (await g.mainAFrente(p.projeto.pasta).catch(() => false))
-        envio = `Não subi: a main da sua pasta tem commits que ainda não estão no GitHub, e eles iriam juntos. Suba ou confira esses commits; o trabalho do plano está no ramo ${vivo.ramo ?? "do plano"}.`;
+      else if (await g.mainAFrente(p.projeto.pasta, vivo.ramo).catch(() => true))
+        envio = `Não subi: a main da sua pasta (ou um ramo seu que entrou no plano) tem commits que ainda não estão no GitHub, e eles iriam juntos. Suba ou confira esses commits; o trabalho do plano está no ramo ${vivo.ramo ?? "do plano"}.`;
       else {
         const push = chavesOrquestrador(p.projeto).pushAutomatico;
         let r: Awaited<ReturnType<JuncaoDoCoordenador["finalizar"]>> | undefined;
@@ -891,10 +921,11 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
   function resumoFinal(tarefas: Tarefa[], vivo: PlanoVivo, envio: string, testado: string, gasto: { tokens: number; usd: number }): string {
     const feitas = tarefas.filter((t) => t.estado === "feito");
     const travadas = tarefas.filter((t) => t.estado === "bloqueado");
+    const ressalva = feitas.filter((t) => t.decisao).length; // feita com ressalva: não passou no portão
     const cabeca =
-      feitas.length === tarefas.length
+      feitas.length === tarefas.length && !ressalva
         ? `Plano pronto: ${feitas.length === 1 ? "a tarefa foi feita" : `as ${feitas.length} tarefas foram feitas`} e passou no portão.`
-        : `Plano fechado: ${feitas.length} de ${tarefas.length} tarefas feitas; ${travadas.length === 1 ? "1 travou" : `${travadas.length} travaram`}.`;
+        : `Plano fechado: ${feitas.length} de ${tarefas.length} tarefas feitas${ressalva ? ` (${ressalva} com ressalva, sem passar no portão)` : ""}; ${travadas.length === 1 ? "1 travou" : `${travadas.length} travaram`}.`;
     const fala = [cabeca, envio, `Gasto do plano: ${milTokens(gasto.tokens)}, ${reais(gasto.usd)}.`].filter(Boolean).join(" ");
     const detalhes = [
       feitas.length ? `O que mudou:\n${feitas.map((t) => `- ${t.resultado ?? t.titulo}${t.portao ? ` (portão ${descreverPortao(t.portao)})` : ""}`).join("\n")}` : "",

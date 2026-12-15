@@ -124,3 +124,31 @@ test("primeiroErro reconhece tsc, eslint, vitest, node:test e pytest", () => {
   assert.equal(primeiroErro("tests/t.py F\nE       assert 1 == 2\nFAILED tests/t.py::test_a - assert 1 == 2\n"), "FAILED tests/t.py::test_a - assert 1 == 2");
   assert.equal(primeiroErro("\x1b[31mtudo certo\x1b[0m"), undefined);
 });
+
+test("cópia isolada (.git arquivo) sem node_modules instala pelo lockfile; a pasta do dono nunca é instalada", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { existsSync, rmSync } = await import("node:fs");
+  const base = mkdtempSync(join(tmpdir(), "portao-copia-"));
+  const dep = join(base, "dep");
+  mkdirSync(dep);
+  writeFileSync(join(dep, "package.json"), JSON.stringify({ name: "dep", version: "1.0.0", main: "i.js" }));
+  writeFileSync(join(dep, "i.js"), "module.exports = 42;");
+  const dir = join(base, "copia");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "package.json"), pkg({ test: "node -e \"process.exit(require('dep') === 42 ? 0 : 1)\"" }, { dependencies: { dep: "file:../dep" } }));
+  execFileSync("npm", ["install", "--package-lock-only", "--offline", "--no-audit", "--no-fund"], { cwd: dir, shell: true, stdio: "ignore" });
+  const dono = join(base, "dono");
+  mkdirSync(join(dono, ".git"), { recursive: true });
+  for (const f of ["package.json", "package-lock.json"]) writeFileSync(join(dono, f), readFileSync(join(dir, f)));
+  writeFileSync(join(dir, ".git"), "gitdir: ../dono/.git/worktrees/copia\n"); // como o git worktree deixa
+
+  const r = await portao.rodar(dir, "rapido", 120_000);
+  assert.deepEqual(r.etapas.map((e) => [e.nome, e.ok]), [["instalar", true], ["testes", true]]);
+  assert.ok(existsSync(join(dir, "node_modules")));
+
+  const rd = await portao.rodar(dono, "rapido", 60_000);
+  assert.equal(rd.etapas[0].ok, false);
+  assert.match(rd.etapas[0].erro ?? "", /rode a instalação/);
+  assert.ok(!existsSync(join(dono, "node_modules")));
+  rmSync(base, { recursive: true, force: true });
+});
