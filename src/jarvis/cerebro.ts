@@ -7,12 +7,14 @@ import type { Passo } from "./fluxos.js";
 import { NOME_PROVEDOR, PROVEDORES, type Provedor } from "../motores/contrato.js";
 import type { ProjetoResumo, Tarefa } from "../tipos.js";
 import { projetoParecido } from "../voz/roteador.js";
+import { pedirEmCorrente, type IaPaga } from "../ia.js";
 
 export const MODELO_PADRAO = "deepseek-flash"; // modelo de chat atual da DeepSeek (nov/2026)
 export const URL_PADRAO = "https://api.deepseek.com";
 const MAX_TURNOS = 30; // guardados
 const TURNOS_ENVIADOS = 8; // mandados à IA: o estado atual vem no retrato, não do histórico
 const MAX_RODADAS = 8; // chamadas de ferramenta seguidas numa mesma fala
+const LIMITE_PRIMEIRA_MS = 12_000; // sem resposta nisso, tenta a próxima IA da corrente
 
 export const SEM_CHAVE = "Falta a chave do DeepSeek. Cole a chave em Preferências do Fuseco.";
 
@@ -402,13 +404,14 @@ function ultimosTurnos(h: Mensagem[], n: number): Mensagem[] {
 
 export function criarCerebro(opcoes: OpcoesCerebro): Cerebro {
   const buscar = opcoes.fetch ?? fetch;
-  /** DeepSeek; sem a chave dele, a reserva. Escolhido a cada pergunta, porque a chave pode entrar ou sair. */
-  function ia() {
-    const chave = opcoes.chave()?.trim();
-    if (chave) return { chave, url: opcoes.urlBase ?? URL_PADRAO, modelo: opcoes.modelo ?? MODELO_PADRAO, deepSeek: true };
+  const falhas = new Map<string, number>(); // quem falhou há pouco: a conversa não insiste nela por uns minutos
+  /** DeepSeek, a reserva paga e as grátis, na ordem de tentar. Montada a cada pergunta: a chave pode entrar ou sair. */
+  function ias(): IaPaga[] {
+    const lista: IaPaga[] = [];
+    if (opcoes.chave()?.trim()) lista.push({ nome: "do DeepSeek", servico: "deepseek", chave: opcoes.chave, url: opcoes.urlBase ?? URL_PADRAO, modelo: opcoes.modelo ?? MODELO_PADRAO });
     const r = opcoes.reserva;
-    const outra = r?.chave()?.trim();
-    return r && outra ? { chave: outra, url: r.url, modelo: r.modelo, deepSeek: false } : undefined;
+    if (r?.chave()?.trim()) lista.push({ nome: "da Fusai", servico: "fusai", ...r });
+    return [...lista, ...(opcoes.gratis?.() ?? [])];
   }
 
   // data/jarvis.json editado à mão ou estragado: entradas inválidas ficam de fora em vez de derrubar a subida.
@@ -427,40 +430,50 @@ export function criarCerebro(opcoes: OpcoesCerebro): Cerebro {
     salvas = salvas.slice(-MAX_TURNOS * 2);
   }
 
-  async function rodada(h: Mensagem[], qual: NonNullable<ReturnType<typeof ia>>, signal: AbortSignal, aoTexto: (t: string) => void) {
+  async function rodada(h: Mensagem[], lista: IaPaga[], signal: AbortSignal, aoTexto: (t: string) => void) {
     let resposta: Response;
     // O retrato vai logo antes da última fala: o começo da conversa não muda e aproveita o cache da API.
     const recentes = ultimosTurnos(h, TURNOS_ENVIADOS);
     const fala = recentes.map((m) => m.role).lastIndexOf("user");
     const contexto = opcoes.contexto?.();
     const mensagens = contexto ? [...recentes.slice(0, fala), { role: "system", content: contexto }, ...recentes.slice(fala)] : recentes;
-    opcoes.aoChamar?.();
+    let qual: IaPaga;
     try {
-      resposta = await buscar(`${qual.url.replace(/\/+$/, "")}/chat/completions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${qual.chave}` },
-        body: JSON.stringify({
-          model: qual.modelo,
-          messages: [{ role: "system", content: PERSONA }, ...mensagens],
-          tools: DEFINICOES,
-          stream: true,
-          ...(qual.deepSeek && { stream_options: { include_usage: true } }),
-          ...(qual.deepSeek && { thinking: { type: "disabled" } }), // pensamento ligado por padrão atrasa a primeira frase
-          max_tokens: 600, // resposta falada: curta
-        }),
-        signal,
-      });
+      ({ ia: qual, resposta } = await pedirEmCorrente(
+        lista,
+        (ia, chave, signal) => {
+          const deepSeek = ia.servico === "deepseek";
+          return buscar(`${ia.url.replace(/\/+$/, "")}/chat/completions`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${chave}` },
+            body: JSON.stringify({
+              model: ia.modelo,
+              messages: [{ role: "system", content: PERSONA }, ...mensagens],
+              tools: DEFINICOES,
+              stream: true,
+              ...(deepSeek && { stream_options: { include_usage: true } }),
+              ...(deepSeek && { thinking: { type: "disabled" } }), // pensamento ligado por padrão atrasa a primeira frase
+              max_tokens: 600, // resposta falada: curta
+            }),
+            signal,
+          });
+        },
+        // shortcut: o limite vale até os cabeçalhos da resposta, não até a primeira palavra; medir o 1º pedaço se o DeepSeek segurar o corpo.
+        { limiteMs: LIMITE_PRIMEIRA_MS, signal, falhas },
+      ));
     } catch (e) {
       if (signal.aborted) throw e;
       throw new ErroFalado("Sem conexão com o DeepSeek. Verifique a internet.");
     }
     if (!resposta.ok || !resposta.body) throw new ErroFalado(mensagemHttp(resposta.status));
+    opcoes.aoChamar?.(qual.servico ?? qual.nome);
+    const deepSeek = qual.servico === "deepseek";
 
     let conteudo = "";
     const chamadas: ChamadaFerramenta[] = [];
     try {
       for await (const evento of lerSse(resposta.body)) {
-        if (evento?.usage && qual.deepSeek) opcoes.aoGastar?.(evento.usage); // vem num pedaço próprio, no fim
+        if (evento?.usage && deepSeek) opcoes.aoGastar?.(evento.usage); // vem num pedaço próprio, no fim
         const delta = evento?.choices?.[0]?.delta;
         if (!delta) continue;
         if (typeof delta.content === "string" && delta.content) {
@@ -482,8 +495,8 @@ export function criarCerebro(opcoes: OpcoesCerebro): Cerebro {
   }
 
   async function turno(fala: string, eventos: EventosResposta, abort: AbortController) {
-    const qual = ia();
-    if (!qual) {
+    const lista = ias();
+    if (!lista.length) {
       eventos.erro(SEM_CHAVE);
       eventos.fim();
       return;
@@ -500,7 +513,7 @@ export function criarCerebro(opcoes: OpcoesCerebro): Cerebro {
     try {
       for (let i = 0; i < MAX_RODADAS; i++) {
         parcial = "";
-        const { conteudo, chamadas } = await rodada(h, qual, abort.signal, (t) => {
+        const { conteudo, chamadas } = await rodada(h, lista, abort.signal, (t) => {
           parcial += t;
           falar(divisor.adicionar(t));
         });

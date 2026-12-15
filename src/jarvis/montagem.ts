@@ -14,6 +14,10 @@ import {
   lerChaveTranscricao,
   lerChaveDeepSeek,
   lerChaveFusai,
+  FORMATO_GRATIS,
+  gravarChaveGratis,
+  apagarChaveGratis,
+  lerChaveGratis,
 } from "../chaves.js";
 import type { Transcritor } from "../voz/transcricao.js";
 import type { EstadoAssistente, EventoWs, PerfilResumo, PreferenciasAssistente, Tarefa } from "../tipos.js";
@@ -22,7 +26,7 @@ import { criarFala } from "../voz/fala.js";
 import { criarVad } from "../voz/vad.js";
 import { criarLocutor, rotasDoLocutor } from "../voz/locutor.js";
 import { consumoIa } from "../voz/consumo.js";
-import { FUSAI } from "../ia.js";
+import { FUSAI, SERVICOS_GRATIS, SEM_CODIGO, iasGratis } from "../ia.js";
 import type { Coordenador, Pensar } from "../coordenador.js";
 import { criarCerebro, retrato } from "./cerebro.js";
 import { criarComandos, criarFuseco } from "./comandos.js";
@@ -47,7 +51,8 @@ export interface DepsJarvis {
   transmitir: (e: EventoWs) => void;
   transcritor: Transcritor;
   coordenador: Coordenador;
-  pensar: () => Pensar | undefined; // a IA barata, para consertar a fala
+  /** A IA barata para consertar a fala: texto sem código, pode cair nas grátis (coordenador.ts, pensarSemCodigo). */
+  pensarSemCodigo: () => Pensar | undefined;
   memoria: Memoria;
 }
 
@@ -101,6 +106,7 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       temChaveDeepSeek: lerChaveDeepSeek() !== undefined,
       temChaveFusai: lerChaveFusai() !== undefined,
       temChaveTranscricao: lerChaveTranscricao() !== undefined,
+      chavesGratis: Object.fromEntries(SERVICOS_GRATIS.map((s) => [s, lerChaveGratis(s) !== undefined])) as EstadoAssistente["chavesGratis"],
       modelos: { fala: fala.estado(), vad: vad.estado() },
       preferencias: preferencias(),
       locutor: locutor.estado(),
@@ -121,14 +127,16 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
     criarCerebro({
       ferramentas,
       chave: lerChaveDeepSeek, // lida a cada chamada; nunca logada
-      reserva: { ...FUSAI, chave: lerChaveFusai }, // só sem a chave do DeepSeek
+      reserva: { ...FUSAI, chave: lerChaveFusai }, // sem a chave do DeepSeek ou quando ele falha
+      gratis: () => iasGratis(SEM_CODIGO), // a conversa por voz não leva código das startups
+
       contexto: () => [
         retrato(ferramentas),
         naTela ? `Projeto aberto na tela: id=${naTela}. Pedido sem nome de projeto é para ele.` : "",
         naTela && d.memoria.cartao(naTela) ? `${DADOS_DO_AGENTE}\nO que se sabe dele:\n${d.memoria.cartao(naTela)}\n${FIM_DADOS}` : "",
         ultimasLocais().length ? `Últimas falas resolvidas no painel:\n${ultimasLocais().join("\n")}` : ""].filter(Boolean).join("\n"),
-      aoChamar: () => {
-        consumoIa().registrar();
+      aoChamar: (servico) => {
+        consumoIa().registrar(servico);
         avisar();
       },
       aoGastar: (uso) => {
@@ -250,6 +258,24 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
     res.json({ ok: true });
   });
 
+  // IAs grátis de reserva (NVIDIA, Groq, OpenRouter): as mesmas regras, direto para o cofre.
+  app.post("/api/jarvis/chave-gratis/:servico", (req, res) => {
+    const s = SERVICOS_GRATIS.find((x) => x === req.params.servico);
+    if (!s) return void res.status(404).json({ erro: "Serviço desconhecido." });
+    const { chave, esquecer } = req.body ?? {};
+    if (esquecer !== true && !(typeof chave === "string" && FORMATO_GRATIS[s].regex.test(chave))) {
+      return void res.status(400).json({ erro: `Chave em formato inválido. ${FORMATO_GRATIS[s].dica}` });
+    }
+    try {
+      if (esquecer === true) apagarChaveGratis(s);
+      else gravarChaveGratis(s, chave);
+    } catch {
+      return void res.status(500).json({ erro: "Falha no Gerenciador de Credenciais do Windows." });
+    }
+    avisar();
+    res.json({ ok: true });
+  });
+
   // Transcrição pela internet (Groq ou OpenAI): opcional. Testa a chave na hora, para o erro aparecer aqui e não no meio de uma fala.
   app.post("/api/jarvis/chave-transcricao", async (req, res) => {
     const { chave, esquecer } = req.body ?? {};
@@ -296,7 +322,7 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
 
   /** Nomes que a transcrição precisa acertar: os projetos do painel e as pastas do computador. */
   const vocabulario = () => ["Fuseco", "Claude", "Codex", "Antigravity", ...ferramentas.projetos().map((p) => p.nome), ...d.memoria.termos(), ...fluxos.nomesDePastas()];
-  const corretor = criarCorretor({ nomes: () => [...ferramentas.projetos().map((p) => p.nome), ...d.memoria.termos(), ...fluxos.nomesDePastas()], pensar: d.pensar });
+  const corretor = criarCorretor({ nomes: () => [...ferramentas.projetos().map((p) => p.nome), ...d.memoria.termos(), ...fluxos.nomesDePastas()], pensar: d.pensarSemCodigo });
   async function transcreverMelhor(a: Float32Array): Promise<string | undefined> {
     const chave = lerChaveTranscricao();
     if (!chave) return undefined;

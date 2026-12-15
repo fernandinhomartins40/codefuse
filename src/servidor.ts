@@ -29,7 +29,7 @@ import { hostLocal, origemLocal, pedidoLocal } from "./origem.js";
 import { registrarPonte } from "./ponte.js";
 import { registrarMcp } from "./mcp.js";
 import { gerarMidia } from "./midia.js";
-import { criarCoordenador, pensarDoCofre } from "./coordenador.js";
+import { criarCoordenador, pensarDoCofre, pensarSemCodigo } from "./coordenador.js";
 import { criarCoordenadorNovo } from "./orquestra/coordenador-novo.js";
 import { criarMemoria } from "./memoria.js";
 import { criarListaDeModelos, lerIas, salvarIas } from "./ias.js";
@@ -187,6 +187,7 @@ const gestao = criarGestao({
 });
 registrarGestao(gestao);
 // Coordenador de cada projeto: mensagem sem menção vira plano; pensa com o DeepSeek (a Fusai é reserva), nunca com as contas Claude.
+// pensarDoCofre leva mapa e código: só pagas. As grátis só entram pelo pensarSemCodigo, que vai só para a correção da fala.
 const pensar = () => pensarDoCofre(() => jarvis.avisar()); // cada chamada atualiza "IA hoje" na tela
 // O que o Fuseco sabe de cada projeto: aprende sozinho, com pouco texto, e serve ao coordenador, ao assistente e à correção da fala.
 const memoria = criarMemoria({ sessoes, pensar });
@@ -253,7 +254,7 @@ const { transcritor } = rotasDeVoz(app, {
 });
 
 // Assistente de voz: rotas /api/jarvis e conversa contínua pelo /ws-voz.
-const jarvis = montarJarvis(app, { sessoes, resumoPerfis, liberar, coordenador, transmitir: (e) => transmitir(e), transcritor, pensar, memoria });
+const jarvis = montarJarvis(app, { sessoes, resumoPerfis, liberar, coordenador, transmitir: (e) => transmitir(e), transcritor, pensarSemCodigo: () => pensarSemCodigo(() => jarvis.avisar()), memoria });
 
 // Túnel para o super painel (menu Projetos): atende de lá chamando este servidor em 127.0.0.1.
 const ponte = registrarPonte(app, PORTA);
