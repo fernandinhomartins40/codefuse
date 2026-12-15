@@ -24,6 +24,8 @@ export interface ResultadoEnvio extends ResultadoFinalizar {
   arquivos?: string[]; // conflito com a main nova
 }
 
+export const SEM_TESTES = "o projeto não tem testes (o portão não achou lint, tipos, testes nem build para conferir)";
+
 export const ramoDoPlano = (plano: string) => `fuseco/plano-${plano.replace(/[^\w-]/g, "").slice(0, 8) || "sem-id"}`;
 
 export const pastaDaIntegracao = (raiz: string, projetoId: string) => resolve(raiz, "..", ".codefuse-worktrees", `${projetoId}-plano`);
@@ -115,6 +117,8 @@ async function juntar(projeto: ProjetoAlvo, plano: string, tarefa: Tarefa, copia
 
 async function finalizar(projeto: ProjetoAlvo, plano: string, o: { push: boolean; portao: ResultadoPortao }): Promise<ResultadoEnvio> {
   if (!o.push) return { enviado: false, erro: "Push automático desligado neste projeto." };
+  // Sem nenhum comando no portão nada foi conferido: sem testes, nada sobe sozinho (o dono revisa o ramo do plano).
+  if (!o.portao.etapas.length) return { enviado: false, erro: SEM_TESTES };
   const vermelha = o.portao.etapas.find((e) => !e.ok);
   if (vermelha) return { enviado: false, erro: `Portão vermelho em ${vermelha.nome}: nada foi enviado.` };
   const c = await contexto(projeto.pasta);
@@ -161,6 +165,37 @@ export async function renovarCopia(projeto: ProjetoAlvo, copia: string): Promise
   if (!c || !raizCopia || (await git(["status", "--porcelain"], raizCopia)).saida.trim()) return false;
   if (c.remoto) await buscar(c);
   return ok(["merge", "--ff-only", "--quiet", await base(c)], raizCopia);
+}
+
+/**
+ * Antes de outra tarefa na cópia da IA: os commits dela que não estão na main, no ramo do plano atual nem num ramo do
+ * dono (de tarefa travada ou pulada, de plano que não subiu, de conversa solta) saem da linha da cópia para o ramo
+ * `guarda`, sem perder nada (o ramo da cópia é renomeado, nada é apagado), e a cópia volta ao ramo do plano (ou à main). Assim só o trabalho da tarefa atual entra no
+ * plano. As mudanças soltas vão para o stash antes (guardarSobra); com a cópia suja, lança e nada muda.
+ * Devolve quantos commits foram guardados (0: nada a fazer).
+ */
+export async function isolarCopia(projeto: ProjetoAlvo, copia: string, ramoPlano: string | undefined, guarda: string): Promise<number> {
+  const c = await contexto(projeto.pasta);
+  const raizCopia = existsSync(copia) ? await raizGit(copia) : undefined;
+  if (!c || !raizCopia) return 0;
+  const main = await base(c);
+  const plano = ramoPlano && (await existeRef(`refs/heads/${ramoPlano}`, c.raiz)) ? ramoPlano : undefined;
+  const r = await git(["rev-list", "HEAD", "--not", main, ...(plano ? [plano] : []), "--exclude=codefuse/*", "--exclude=fuseco/*", "--branches"], raizCopia);
+  if (r.codigo !== 0) throw new ErroCopia(500, `Não deu para conferir os commits da cópia: ${ultima(r)}.`);
+  const fora = linhas(r.saida);
+  if (!fora.length) return 0;
+  if ((await git(["status", "--porcelain"], raizCopia)).saida.trim()) throw new ErroCopia(409, "A cópia tem mudanças soltas: não dá para guardar os commits dela.");
+  const ramoCopia = await branchDaCopia(raizCopia);
+  if (!ramoCopia) throw new ErroCopia(400, "A cópia isolada está sem branch.");
+  // Sem reset: o ramo da cópia, com tudo, passa a se chamar `guarda`; a cópia ganha um ramo novo com o mesmo nome, na base.
+  const b = await git(["branch", "-m", guarda], raizCopia);
+  if (b.codigo !== 0) throw new ErroCopia(500, `Não deu para guardar os commits da cópia no ramo ${guarda}: ${ultima(b)}.`);
+  const v = await git(["switch", "-q", "-c", ramoCopia, plano ?? main], raizCopia);
+  if (v.codigo !== 0) {
+    await git(["branch", "-m", ramoCopia], raizCopia); // volta como estava
+    throw new ErroCopia(500, `Não deu para levar a cópia de volta a ${plano ?? main}: ${ultima(v)}.`);
+  }
+  return fora.length;
 }
 
 export const juncao = { preparar, juntar, finalizar } satisfies Juncao;

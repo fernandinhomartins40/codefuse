@@ -487,13 +487,17 @@ a.botao.claro { color: #000; }
 button.no { cursor: pointer; }
 .no[data-apagado="true"] .rotulo { opacity: .25; }
 @keyframes no-surge { from { opacity: 0; transform: translateY(10px); } }
+/* Troca de plano pelas setas: sem a espera da explosão de abertura (o título sumia por quase 1 s e parecia nó sem nome). */
+.mapa[data-trocou="true"] .no { animation-delay: calc(var(--vez) * .05s); }
 .no .rotulo { display: block; color: var(--c-ink); transition: opacity .3s; text-shadow: 0 1px 10px #04050a, 0 0 4px #04050a; }
 .rotulo b { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font: 600 14.5px/1.35 "Sora", sans-serif; letter-spacing: -.01em; text-wrap: balance; overflow-wrap: anywhere; }
 .no.falta .rotulo b { color: var(--c-ink2); }
 button.no:hover .rotulo b, .no[aria-expanded="true"] .rotulo b { color: #fff; text-decoration: underline; text-decoration-color: rgba(255, 255, 255, .35); text-underline-offset: 4px; }
 .rotulo small { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 13px; color: var(--c-ink2); }
 .no:is(.feito, .fazendo) small { color: rgb(var(--ia, 240, 244, 255)); }
-.no.bloqueado small { color: var(--c-warn); }
+.no:is(.bloqueado, .ressalva) small { color: var(--c-warn); }
+.ias-plano > span[data-ressalva="true"] { display: inline-flex; align-items: center; gap: 6px; color: var(--c-warn); }
+.ficha > p.aviso-ressalva { display: flex; align-items: center; gap: 8px; color: var(--c-warn); }
 .rotulo em { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; font-size: 12.5px; color: var(--c-ink2); }
 .mapa[data-vertical="true"] .no { display: flex; align-items: center; padding: 0 0 0 calc(var(--bola) + 12px); text-align: left; }
 .mapa[data-vertical="true"] .rotulo { min-width: 0; max-width: 100%; }

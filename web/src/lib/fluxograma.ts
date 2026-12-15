@@ -1,8 +1,14 @@
 // Do plano ao desenho: junta as tarefas por pedido e dá um lugar a cada uma conforme o que depende do quê.
 import type { EstadoTarefa, Tarefa } from "../../../src/tipos";
 
-/** "parou": marcada como fazendo, mas a IA não está trabalhando nela (o app fechou no meio, por exemplo). */
-export type EstadoVisual = EstadoTarefa | "parou";
+/**
+ * "parou": marcada como fazendo, mas a IA não está trabalhando nela (o app fechou no meio, por exemplo).
+ * "ressalva": feita por decisão do supervisor, sem passar no portão. "espera": passou no portão, mas conflitou e espera a
+ * tarefa que resolve o conflito juntar (o coordenador marca bloqueada com o motivo ESPERA_CONFLITO).
+ */
+export type EstadoVisual = EstadoTarefa | "parou" | "ressalva" | "espera";
+/** Mesmo texto de ESPERA_CONFLITO, em src/orquestra/coordenador-novo.ts. */
+export const ESPERA_CONFLITO = "Esperando resolver o conflito com o ramo do plano.";
 export interface Grupo {
   id: string;
   pedido?: string;

@@ -33,7 +33,7 @@ function motorFalso(provedor: Provedor) {
   return { m, turnos, respostas };
 }
 
-async function montar() {
+async function montar(o: { mapa?: import("./orquestra/contratos.js").Mapa } = {}) {
   const motores = { claude: motorFalso("claude"), codex: motorFalso("codex") } as Partial<Record<Provedor, ReturnType<typeof motorFalso>>>;
   const perfis: Perfil[] = [];
   const sessoes = new Map<string, InstanceType<typeof ProjetoSessoes>>();
@@ -62,6 +62,7 @@ async function montar() {
     reavaliar: () => {},
     liberar: () => {},
     cofre: { gravar: (id, _chave, p) => void cofre.push(`gravar:${id}:${p}`), apagar: (id, p) => (cofre.push(`apagar:${id}:${p}`), true) },
+    mapa: o.mapa,
   });
   const servidor = app.listen(0, "127.0.0.1");
   await new Promise((r) => servidor.once("listening", r));
@@ -198,6 +199,27 @@ test("mapa do projeto: com o orquestrador novo desligado responde 409; ligado, l
     assert.equal((await api("GET", "/api/projetos/nada/mapa")).status, 404);
     await api("POST", "/api/projetos/padaria/orquestrador", { orquestradorNovo: true });
     assert.deepEqual((await api("GET", "/api/projetos/padaria/mapa")).corpo, { mapa: null });
+  } finally {
+    await fechar();
+  }
+});
+
+test("P9: mapa feito pela tela entra no gasto do projeto com o custo que o mapa devolve", async () => {
+  const mapa = {
+    ler: () => undefined,
+    gerar: async () => ({ texto: "# Mapa do projeto", geradoEm: 1, custo: { tokens: 5000, usd: 0.12 } }),
+    atualizar: async () => undefined,
+  };
+  const { api, fechar } = await montar({ mapa });
+  try {
+    await api("POST", "/api/perfis", { nome: "Claude Gasto", pasta: join(DADOS, "contas", "claude-gasto") });
+    const pasta = mkdtempSync(join(tmpdir(), "projeto-gasto-"));
+    assert.equal((await api("POST", "/api/projetos", { nome: "Confeitaria", pasta, perfil: "claude-gasto" })).status, 200);
+    await api("POST", "/api/projetos/confeitaria/orquestrador", { orquestradorNovo: true });
+    assert.equal((await api("POST", "/api/projetos/confeitaria/mapa")).status, 200);
+    const g = (await api("GET", "/api/projetos/confeitaria/gasto")).corpo;
+    assert.equal(g.total.usd, 0.12);
+    assert.equal(g.total.tokens, 5000);
   } finally {
     await fechar();
   }

@@ -12,24 +12,24 @@
 // "Arquivada: plano antigo". É o caminho mais seguro: o tipo EstadoTarefa, a validação das rotas e as telas que filtram
 // por estado seguem iguais, e o dono ainda pode mandar Resolver uma delas se quiser.
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { query as queryDoSdk, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { chavesOrquestrador, DADOS, gravarAtomico, lerJsonDeDados } from "../config.js";
 import { lerRelato, PEDIDO_DE_RELATO, type Pensar } from "../coordenador.js";
 import { criarMotorClaude } from "../motores/claude.js";
 import { NOME_PROVEDOR, PROVEDORES, type ContaMotor, type Provedor, type UsoTurno } from "../motores/contrato.js";
 import { apagarTarefa, criarTarefa, editarTarefa, listarTarefas, ondeParei } from "../plano.js";
-import type { ProjetoSessoes, Sessao } from "../sessoes.js";
+import { MENSAGEM_RETOMADA, type ProjetoSessoes, type Sessao } from "../sessoes.js";
 import type { EntradaLog, EtapaPortao, EventoWs, ResultadoPortao, Tarefa } from "../tipos.js";
 import { criarCopia, git, raizGit } from "../worktree.js";
 import type { EventoSupervisor, Grafo, Mapa, MapaProjeto, Portao, ProjetoAlvo, ResultadoFinalizar, UsoIa } from "./contratos.js";
 import { economia as economiaPadrao, passagemDaPasta } from "./economia.js";
 import { grafo as grafoPadrao } from "./grafo.js";
-import { juncao as juncaoReal, pastaDaIntegracao, renovarCopia } from "./juncao.js";
-import { FERRAMENTAS_LEITURA, mapa as mapaPadrao } from "./mapa.js";
+import { isolarCopia, juncao as juncaoReal, pastaDaIntegracao, renovarCopia, SEM_TESTES } from "./juncao.js";
+import { excluirFuseco, FERRAMENTAS_LEITURA, mapa as mapaPadrao } from "./mapa.js";
 import { portao as portaoPadrao } from "./portao.js";
-import { interromperComResumo, retomar, supervisor as supervisorPadrao, type HistoricoTravada, type DecisaoSegura } from "./supervisor.js";
+import { interromperComResumo, retomar, supervisor as supervisorPadrao, TEXTO_RESUMO, TEXTO_RETOMAR, type HistoricoTravada, type DecisaoSegura } from "./supervisor.js";
 
 const ARQUIVO = () => join(DADOS, "data", "coordenador-novo.json");
 const MAX_NOVAS = 8;
@@ -38,6 +38,8 @@ const LIMITE_PORTAO_MS = 15 * 60_000;
 const CORRECOES_MESMA_IA = 2; // depois do primeiro vermelho, quantas vezes a mesma IA tenta de novo
 const REPETIR_PORTAO = 2; // a main andou no meio do envio: no máximo 2 portões completos a mais
 export const ARQUIVADA = "Arquivada: plano antigo";
+/** A tarefa passou no portão mas conflitou: fica assim até a tarefa "Resolver conflito" juntar (aí vira feita). */
+export const ESPERA_CONFLITO = "Esperando resolver o conflito com o ramo do plano.";
 
 /** Parte fixa do planejador (vai antes do mapa, igual em todo pedido do projeto: entra no cache). */
 export const INSTRUCOES_PLANEJADOR = `Você é o planejador do Fuseco, que coordena IAs de programação num projeto. Você recebe o MAPA do projeto, o PLANO VIVO (tarefas abertas, cada uma com id) e o PEDIDO do dono, e devolve as mudanças no plano.
@@ -170,7 +172,7 @@ export function sequenciarAreas(tarefas: Tarefa[]): Map<string, string[]> {
 const MARCA: Record<Tarefa["estado"], string> = { falta: "[ ]", fazendo: "[~]", feito: "[x]", bloqueado: "[!]" };
 const id8 = (id: string) => id.slice(0, 8);
 const descreverPortao = (p: ResultadoPortao) => {
-  if (!p.etapas.length) return "sem comandos no projeto";
+  if (!p.etapas.length) return "sem testes no projeto";
   const vermelha = p.etapas.find((e) => !e.ok);
   return vermelha ? `vermelho em ${vermelha.nome}: ${vermelha.erro ?? "falhou"}` : `verde (${p.etapas.map((e) => e.nome).join(", ")})`;
 };
@@ -224,6 +226,8 @@ export interface GitCoordenador {
   mainAFrente(pasta: string, ramo?: string): Promise<boolean>;
   /** Cópia com mudanças soltas de outra tarefa: guarda no stash (nada se perde). true: guardou. */
   guardarSobra(copia: string, mensagem: string): Promise<boolean>;
+  /** Commits da cópia que não são da main, do plano atual nem do dono vão para o ramo `guarda` (juncao.isolarCopia). */
+  isolarCopia?(projeto: ProjetoAlvo, copia: string, ramoPlano: string | undefined, guarda: string): Promise<number>;
 }
 
 /** O supervisor como o coordenador usa: assina eventos, vigia projetos e decide a tarefa travada. */
@@ -293,7 +297,8 @@ export const gitPadrao: GitCoordenador = {
   },
   async integracao(projeto) {
     const raiz = await raizGit(projeto.pasta).catch(() => undefined);
-    return raiz && pastaDaIntegracao(raiz, projeto.id);
+    // Projeto em subpasta do repositório: o portão completo roda na mesma subpasta da cópia de integração.
+    return raiz && join(pastaDaIntegracao(raiz, projeto.id), relative(raiz, resolve(projeto.pasta)));
   },
   async mainAFrente(pasta, ramoPlano) {
     const cabecaOrigin = await git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], pasta).catch(() => undefined);
@@ -315,6 +320,7 @@ export const gitPadrao: GitCoordenador = {
     if (!st || st.codigo !== 0 || !st.saida.trim()) return false;
     return (await git(["stash", "push", "--include-untracked", "-m", mensagem], copia)).codigo === 0;
   },
+  isolarCopia,
 };
 
 // ---------- Estado guardado ----------
@@ -329,6 +335,7 @@ interface TrabalhoTarefa {
   passagem?: string; // relato + diff stat + arquivos, para as que dependem desta
   precisaDono?: boolean;
   trocou?: boolean; // já passou para outra IA por falhar (troca por limite da conta não conta)
+  herda?: string; // "Resolver conflito": a tarefa que conflitou; o trabalho dela fica na cópia e ela vira feita quando esta juntar
 }
 interface PlanoVivo {
   id: string;
@@ -337,10 +344,12 @@ interface PlanoVivo {
   duvida?: string; // pedido que esperou resposta a uma pergunta do planejador
   ramo?: string;
   decisoes: string[];
+  guardados?: string[]; // trabalho que ficou fora do plano (ramo de guarda ou plano anterior que não subiu), para o resumo
   tarefas: Record<string, TrabalhoTarefa>;
 }
 interface Salvo {
   planos: Record<string, PlanoVivo>;
+  presos?: Record<string, string>; // projeto -> ramo de um plano que fechou sem subir (o próximo plano avisa e não usa)
   naCopia?: Record<string, Partial<Record<Provedor, string>>>; // projeto -> IA -> última tarefa mandada à cópia dela
 }
 
@@ -351,6 +360,14 @@ export const erroDoPortao = (e: EtapaPortao) =>
   [`O portão (${e.nome}) falhou: ${e.erro ?? "saiu com erro"}`, e.saida ? `Últimas linhas:\n${e.saida.split("\n").slice(-20).join("\n")}` : ""].filter(Boolean).join("\n");
 const reais = (n: number) => `US$ ${n.toFixed(2).replace(".", ",")}`;
 const milTokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)} mil tokens` : `${n} tokens`);
+
+/** Pedidos do coordenador novo na fila da IA (a tarefa, o retomar e o resumo do supervisor) saem; o "continue de onde
+ * parou" da pausa também, a não ser que a tarefa nem tenha começado (aí ele é da conversa do dono). */
+export function tirarTarefaDaFila(s: Sessao) {
+  const daTarefa = (x: string) => x.startsWith(REGRAS_TAREFA) || x === TEXTO_RETOMAR || x === TEXTO_RESUMO;
+  const naoComecou = s.filaAtual.some((x) => x.startsWith(REGRAS_TAREFA));
+  s.tirarDaFila((x) => daTarefa(x) || (!naoComecou && x === MENSAGEM_RETOMADA));
+}
 
 export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
   const mapa = d.mapa ?? mapaPadrao;
@@ -364,12 +381,18 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
   const planejarClaude = d.planejarClaude ?? criarPlanejarClaude();
 
   const bruto = lerJsonDeDados(ARQUIVO()) as Partial<Salvo> | undefined;
-  const salvo: Salvo = { planos: { ...(bruto?.planos ?? {}) }, naCopia: { ...(bruto?.naCopia ?? {}) } };
+  const salvo: Salvo = { planos: { ...(bruto?.planos ?? {}) }, naCopia: { ...(bruto?.naCopia ?? {}) }, presos: { ...(bruto?.presos ?? {}) } };
   // Plano que andava quando o app fechou: o que estava "fazendo" volta a "falta" e espera o Começar (ou o próximo pedido),
-  // para não gastar as contas sem o dono saber.
+  // para não gastar as contas sem o dono saber. A fila salva da IA (pausa por limite) perde o pedido da tarefa e o
+  // "continue de onde parou" dela: senão a retomada faria a tarefa sozinha e o Começar mandaria de novo (duplicada).
   for (const [id, vivo] of Object.entries(salvo.planos)) {
     vivo.rodando = false;
-    for (const t of listarTarefas(id)) if (t.plano === vivo.id && t.estado === "fazendo") editarSemFalhar(id, t.id, { estado: "falta" });
+    for (const t of listarTarefas(id))
+      if (t.plano === vivo.id && t.estado === "fazendo") {
+        editarSemFalhar(id, t.id, { estado: "falta" });
+        const s = t.provedor && d.sessoes.get(id)?.agente(t.provedor);
+        if (s) tirarTarefaDaFila(s);
+      }
   }
 
   const emUso = new Map<string, Map<Provedor, string>>(); // projeto -> IA -> tarefa do plano com ela agora
@@ -413,12 +436,7 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
     if (!p || !vivo || !existsSync(p.projeto.pasta)) return;
     try {
       gravarAtomico(join(p.projeto.pasta, ".fuseco", "plano.md"), textoDoPlanoNovo(p.projeto.nome, vivo.pedidos, doPlano(id, vivo)));
-      const gitDir = join(p.projeto.pasta, ".git");
-      const exclui = join(gitDir, "info", "exclude");
-      if (existsSync(gitDir) && statSync(gitDir).isDirectory() && !(existsSync(exclui) && readFileSync(exclui, "utf8").includes(".fuseco/"))) {
-        mkdirSync(join(gitDir, "info"), { recursive: true });
-        appendFileSync(exclui, "\n.fuseco/\n");
-      }
+      excluirFuseco(p.projeto.pasta);
     } catch (e) {
       console.error(`[coordenador-novo] plano.md: ${(e as Error).message}`);
     }
@@ -463,7 +481,7 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
   function passarAdiante(p: ProjetoSessoes, vivo: PlanoVivo, tarefaId: string, de: Provedor) {
     const id = p.projeto.id;
     const a = acompanhando.get(tarefaId);
-    if (!a || a.s.provedor !== de) return;
+    if (!a || a.s.provedor !== de || vivo.tarefas[tarefaId]?.herda) return; // resolução de conflito: espera a mesma conta
     const outra = PROVEDORES.find((x) => x !== de && livre(p, x));
     if (!outra) return;
     a.soltar();
@@ -589,9 +607,15 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
     } catch (e) {
       return void falar(p, `Não consegui planejar. ${(e as Error).message}`);
     }
+    let preso = "";
     if (novo) {
       vivo = salvo.planos[id] = { id: planoId, pedidos: [], rodando: false, decisoes: [], tarefas: {} };
       arquivarAntigas(id, vivo);
+      const ramo = salvo.presos?.[id];
+      if (ramo) {
+        preso = `O plano anterior não subiu: o trabalho dele segue no ramo ${ramo} e não entra neste plano. Para usar, junte você mesmo.`;
+        vivo.guardados = [preso];
+      }
     }
     delete vivo.duvida;
     const r = aplicar(p, vivo, plano, curto(pedido, 300));
@@ -599,11 +623,12 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
     if (mexeu) vivo.pedidos.push(curto(mensagem, 300));
     if (plano.perguntas.length && !mexeu) vivo.duvida = pedido;
     if (novo && !doPlano(id, vivo).length && !vivo.duvida) delete salvo.planos[id]; // só conversa: não abre plano
+    else if (preso) delete salvo.presos![id];
     gravar();
     avisarPlano(id, salvo.planos[id]);
     if (plano.perguntas.length) avisarDono(p, [plano.resposta, ...plano.perguntas].filter(Boolean).join("\n"));
     if (!mexeu) return void (!plano.perguntas.length && falar(p, plano.resposta || "Não vi tarefa nesse pedido. Diga o que fazer."));
-    falar(p, `${plano.resposta ? `${plano.resposta}\n\n` : ""}Plano:\n${descrever(id, vivo)}\n\nJá comecei.`);
+    falar(p, `${plano.resposta ? `${plano.resposta}\n\n` : ""}Plano:\n${descrever(id, vivo)}\n\n${preso ? `${preso}\n\n` : ""}Já comecei.`);
     vivo.rodando = true;
     gravar();
     avancar(p);
@@ -630,7 +655,8 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
       gravar();
       return avisarPlano(id, vivo);
     }
-    const tarefas = doPlano(id, vivo);
+    // "Resolver conflito" primeiro: o trabalho que conflitou está na cópia da IA e outra tarefa ali o tiraria.
+    const tarefas = doPlano(id, vivo).sort((a, b) => Number(!!vivo.tarefas[b.id]?.herda) - Number(!!vivo.tarefas[a.id]?.herda));
     const estado = new Map(listarTarefas(id).map((t) => [t.id, t.estado]));
     for (const t of tarefas) {
       if (t.estado !== "falta") continue;
@@ -638,21 +664,30 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
       let ia = t.provedor && p.agente(t.provedor) ? t.provedor : escolherIa(p);
       if (usoDe(id).has(ia)) continue; // uma tarefa por IA: espera a vez dela
       if (!livre(p, ia)) {
+        if (vivo.tarefas[t.id]?.herda) continue; // a resolução só anda na cópia que tem o trabalho que conflitou
         const outra = PROVEDORES.find((x) => livre(p, x));
         if (!outra) continue;
         ia = outra;
       }
       usoDe(id).set(ia, t.id);
       estado.set(t.id, "fazendo");
-      void despachar(p, vivo, t, p.agente(ia)!).catch((e: Error) => {
-        console.error(`[coordenador-novo] ${e.message}`);
-        usoDe(id).delete(ia);
-        editarSemFalhar(id, t.id, { estado: "bloqueado", motivo: curto(`Não deu para mandar: ${e.message}`, 480) });
-        avancar(p);
-      });
+      mandar(p, vivo, t, p.agente(ia)!);
     }
     if (usoDe(id).size) return avisarPlano(id, vivo);
     void fechar(p, vivo).catch((e: Error) => console.error(`[coordenador-novo] fim do plano: ${e.message}`));
+  }
+
+  /** Despacha; se não der (cópia, git), a tarefa trava com o motivo e o plano segue: nunca fica "fazendo" sem IA. */
+  function mandar(p: ProjetoSessoes, vivo: PlanoVivo, t: Tarefa, s: Sessao) {
+    const id = p.projeto.id;
+    void despachar(p, vivo, t, s).catch((e: Error) => {
+      console.error(`[coordenador-novo] ${e.message}`);
+      usoDe(id).delete(s.provedor);
+      editarSemFalhar(id, t.id, { estado: "bloqueado", motivo: curto(`Não deu para mandar: ${e.message}`, 480) });
+      gravar();
+      avisarPlano(id, vivo);
+      avancar(p);
+    });
   }
 
   /** O que a tarefa recebe das que ela depende: só a passagem (relato, diff stat, arquivos), nunca a conversa. */
@@ -682,10 +717,20 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
     // A cópia nasce aqui (e não no turno) para já receber o ramo do plano e a sobra de outra tarefa sair antes.
     if (!s.copia && s.agente.isolar !== false) s.copia = await criarCopia(p.projeto.pasta, id, s.provedor).catch(() => undefined);
     const naCopia = (salvo.naCopia![id] ??= {});
-    if (s.copia && naCopia[s.provedor] && naCopia[s.provedor] !== t.id) {
-      const antes = listarTarefas(id).find((x) => x.id === naCopia[s.provedor])?.titulo ?? naCopia[s.provedor]!;
-      if (await g.guardarSobra(s.copia, `fuseco: sobra de "${curto(antes, 80)}"`).catch(() => false))
-        falar(p, `A cópia do ${NOME_PROVEDOR[s.provedor]} tinha mudanças soltas de "${antes}". Guardei no stash dela (git stash list) para não irem junto com "${t.titulo}".`);
+    const anterior = naCopia[s.provedor];
+    // Outra tarefa na cópia (ou cópia sem tarefa conhecida): o que sobrou dela não vai junto com esta. A retentativa da
+    // mesma tarefa e a resolução de conflito (que precisa do trabalho que conflitou) mantêm a cópia como está.
+    if (s.copia && anterior !== t.id && !(anterior && anterior === w.herda)) {
+      const antes = anterior ? `"${listarTarefas(id).find((x) => x.id === anterior)?.titulo ?? anterior}"` : "fora do plano";
+      if (await g.guardarSobra(s.copia, `fuseco: sobra de ${curto(antes, 82)}`).catch(() => false))
+        falar(p, `A cópia do ${NOME_PROVEDOR[s.provedor]} tinha mudanças soltas de ${antes}. Guardei no stash dela (git stash list) para não irem junto com "${t.titulo}".`);
+      const guarda = `fuseco/guarda-${anterior ? id8(anterior) : "copia"}-${Date.now().toString(36)}`;
+      const n = (await g.isolarCopia?.(alvo(p), s.copia, vivo.ramo, guarda)) ?? 0; // lança: a tarefa trava, nada sobe misturado
+      if (n) {
+        const texto = `${n === 1 ? "1 commit" : `${n} commits`} de ${antes} na cópia do ${NOME_PROVEDOR[s.provedor]} ficaram no ramo ${guarda} (fora deste plano).`;
+        (vivo.guardados ??= []).push(texto);
+        falar(p, `${texto} Assim não sobem junto com "${t.titulo}". Nada se perdeu.`);
+      }
     }
     if (s.copia) naCopia[s.provedor] = t.id;
     let aviso = "";
@@ -771,7 +816,7 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
       editarSemFalhar(id, tarefaId, { resultado });
       if (relato?.falta) falha = `Você disse que ficou faltando: ${relato.falta}`;
       else {
-        const r = await portao.rodar(s.pastaEfetiva, "rapido", LIMITE_PORTAO_MS);
+        const r = await portao.rodar(s.pastaEfetiva, "rapido", LIMITE_PORTAO_MS, p.projeto.pasta);
         editarSemFalhar(id, tarefaId, { portao: r });
         const vermelha = r.etapas.find((e) => !e.ok);
         if (vermelha) falha = erroDoPortao(vermelha);
@@ -791,7 +836,7 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
     const juncaoTarefa = { estado: j.estado, ...(j.commit && { commit: j.commit }), ...(j.ramo && { ramo: j.ramo }) };
     if (j.estado === "conflito") {
       const arquivos = j.arquivos ?? [];
-      if (t.titulo.startsWith("Resolver conflito")) return tentarDeNovo(p, vivo, tarefaId, s, `Ainda conflita com o ramo ${j.ramo ?? "do plano"} em: ${arquivos.join(", ") || "arquivos não informados"}`);
+      if (w.herda || t.titulo.startsWith("Resolver conflito")) return tentarDeNovo(p, vivo, tarefaId, s, `Ainda conflita com o ramo ${j.ramo ?? "do plano"} em: ${arquivos.join(", ") || "arquivos não informados"}`);
       const nova = criarTarefa(id, {
         titulo: curto(`Resolver conflito em ${arquivos.join(", ") || "arquivos do plano"}`, 200),
         objetivo: `Na sua pasta, rode "git merge ${j.ramo ?? "<ramo do plano>"}" e resolva os conflitos mantendo as duas mudanças: a desta IA (${t.titulo}) e a que já está no ramo do plano.`,
@@ -805,9 +850,13 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
       });
       // Quem esperava a tarefa original espera também a resolução: o trabalho dela só vale depois de juntado.
       for (const x of doPlano(id, vivo)) if (x.depende?.includes(tarefaId)) editarSemFalhar(id, x.id, { depende: [...x.depende, nova.id] });
+      trabalho(vivo, nova.id).herda = tarefaId;
       falar(p, `"${t.titulo}" passou no portão, mas conflita com o que já foi juntado. Criei a tarefa "${nova.titulo}" para o ${NOME_PROVEDOR[ia]}.`);
-      return terminar({ estado: "feito", juncao: juncaoTarefa });
+      // Ainda não vale: fica esperando a resolução e só vira feita quando ela juntar.
+      return terminar({ estado: "bloqueado", motivo: ESPERA_CONFLITO, juncao: juncaoTarefa });
     }
+    // O conflito foi resolvido na cópia que tinha o trabalho da tarefa original: agora ela vale.
+    if (w.herda && listarTarefas(id).find((x) => x.id === w.herda)?.provedor === ia) editarSemFalhar(id, w.herda, { estado: "feito", motivo: null, juncao: juncaoTarefa });
     terminar({ estado: "feito", juncao: juncaoTarefa });
   }
 
@@ -833,18 +882,19 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
       // Depois do turno fechar: dentro dele a sessão ainda está ocupada e, com erro, seguraria a fila.
       setTimeout(() => {
         const atual = listarTarefas(id).find((x) => x.id === tarefaId);
-        if (atual) void despachar(p, vivo, atual, para).catch((e: Error) => console.error(`[coordenador-novo] ${e.message}`));
+        if (atual) mandar(p, vivo, atual, para);
       }, 0);
     };
     if (!w.trocou && w.falhas <= CORRECOES_MESMA_IA)
       return reenviar(s, `A tentativa anterior não passou. Erro exato:\n${falha}\nDescubra a causa, corrija e termine.`, `"${t.titulo}" não passou (${curto(falha.split("\n")[0], 160)}). Devolvi o erro ao ${nome}.`);
-    const outra = w.trocou ? undefined : p.agentes.find((x) => !w.tentou.includes(x.provedor) && livre(p, x.provedor));
+    const outra = w.trocou || w.herda ? undefined : p.agentes.find((x) => !w.tentou.includes(x.provedor) && livre(p, x.provedor));
     if (outra) {
       w.trocou = true;
       return reenviar(outra, `O ${nome} tentou esta tarefa e não passou. Erro exato:\n${falha}\nVeja o que ele deixou em ${s.pastaEfetiva} e termine.`, `O ${nome} não conseguiu "${t.titulo}". Passei para o ${NOME_PROVEDOR[outra.provedor]}.`);
     }
     const decisao = supervisor.travou(id, t, { tentativas: w.tentativas, erro: curto(falha.split("\n")[0], 300), tarefas: doPlano(id, vivo) });
     vivo.decisoes.push(`"${t.titulo}": ${decisao.texto}`);
+    if (w.herda) editarSemFalhar(id, w.herda, { motivo: curto(`O conflito não foi resolvido: ${decisao.texto}`, 480) });
     if (decisao.acao === "feita_com_ressalva") editarSemFalhar(id, tarefaId, { estado: "feito", decisao: decisao.texto });
     else {
       editarSemFalhar(id, tarefaId, { estado: "bloqueado", motivo: curto(decisao.texto, 480), decisao: decisao.texto });
@@ -886,6 +936,8 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
     const a = alvo(p);
     let envio = "";
     let testado = "";
+    let semTestes = false;
+    let subiu = false; // ou nada novo: a main já tinha tudo
     if (juntadas.length) {
       const dir = await g.integracao(a);
       if (!dir) envio = "Não achei a cópia de integração: nada subiu.";
@@ -896,41 +948,55 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
         let r: Awaited<ReturnType<JuncaoDoCoordenador["finalizar"]>> | undefined;
         let portaoFinal: ResultadoPortao | undefined;
         for (let i = 0; i <= REPETIR_PORTAO; i++) {
-          portaoFinal = await portao.rodar(dir, "completo", LIMITE_PORTAO_MS);
+          portaoFinal = await portao.rodar(dir, "completo", LIMITE_PORTAO_MS, p.projeto.pasta);
+          if (!portaoFinal.etapas.length) break; // sem testes: nada sobe sozinho (nem chama a junção)
           r = await juncao.finalizar(a, vivo.id, { push, portao: portaoFinal });
           if (!r.precisaPortao) break;
         }
         testado = portaoFinal ? `Portão completo: ${descreverPortao(portaoFinal)}.` : "";
-        if (r?.enviado) {
+        if (portaoFinal && !portaoFinal.etapas.length) {
+          semTestes = true;
+          envio = `Não subi: ${SEM_TESTES}. O trabalho ficou no ramo ${vivo.ramo ?? "do plano"} para você revisar.`;
+        } else if (r?.enviado) {
+          subiu = true;
           envio = `Subiu para a main no commit ${r.commit?.slice(0, 8) ?? "novo"}.`;
           for (const t of juntadas) editarSemFalhar(id, t.id, { juncao: { ...t.juncao, estado: "enviada", ...(r.commit && { commit: r.commit }) } });
           for (const s of p.agentes) if (s.copia && !s.ocupado) await juncao.renovarCopia?.(a, s.copia).catch(() => false);
-        } else if (r?.erro?.startsWith("Nada para enviar")) envio = "Nada novo para subir: a main já tinha tudo.";
+        } else if (r?.erro?.startsWith("Nada para enviar")) {
+          subiu = true;
+          envio = "Nada novo para subir: a main já tinha tudo.";
+        }
         else if (r?.precisaPortao) envio = `Não subi: a main mudou de novo durante o envio. O trabalho está no ramo ${vivo.ramo ?? "do plano"}.`;
         else envio = `Não subi: ${r?.erro?.replace(/\.$/, "") ?? "a junção não respondeu"}${r?.arquivos?.length ? ` (${r.arquivos.join(", ")})` : ""}. O trabalho está no ramo ${vivo.ramo ?? "do plano"}.`;
       }
+    }
+    if (juntadas.length && !subiu && vivo.ramo) {
+      (salvo.presos ??= {})[id] = vivo.ramo; // o próximo plano avisa e não reaproveita
+      gravar();
     }
     await mapa.atualizar(a).then(
       (m) => m?.custo && economia.registrar({ projetoId: id, plano: vivo.id, provedor: "claude", tokens: m.custo.tokens, usd: m.custo.usd }),
       () => undefined,
     );
     avisarPlano(id, vivo);
-    avisarDono(p, resumoFinal(doPlano(id, vivo), vivo, envio, testado, economia.total({ projetoId: id, plano: vivo.id })));
+    avisarDono(p, resumoFinal(doPlano(id, vivo), vivo, envio, testado, economia.total({ projetoId: id, plano: vivo.id }), semTestes));
   }
 
-  function resumoFinal(tarefas: Tarefa[], vivo: PlanoVivo, envio: string, testado: string, gasto: { tokens: number; usd: number }): string {
+  function resumoFinal(tarefas: Tarefa[], vivo: PlanoVivo, envio: string, testado: string, gasto: { tokens: number; usd: number }, semTestesFinal = false): string {
     const feitas = tarefas.filter((t) => t.estado === "feito");
     const travadas = tarefas.filter((t) => t.estado === "bloqueado");
     const ressalva = feitas.filter((t) => t.decisao).length; // feita com ressalva: não passou no portão
+    const semTestes = semTestesFinal || feitas.some((t) => t.portao && !t.portao.etapas.length);
     const cabeca =
       feitas.length === tarefas.length && !ressalva
-        ? `Plano pronto: ${feitas.length === 1 ? "a tarefa foi feita" : `as ${feitas.length} tarefas foram feitas`} e passou no portão.`
+        ? `Plano pronto: ${feitas.length === 1 ? "a tarefa foi feita" : `as ${feitas.length} tarefas foram feitas`}${semTestes ? ", mas o projeto não tem testes: nada foi conferido." : " e passou no portão."}`
         : `Plano fechado: ${feitas.length} de ${tarefas.length} tarefas feitas${ressalva ? ` (${ressalva} com ressalva, sem passar no portão)` : ""}; ${travadas.length === 1 ? "1 travou" : `${travadas.length} travaram`}.`;
     const fala = [cabeca, envio, `Gasto do plano: ${milTokens(gasto.tokens)}, ${reais(gasto.usd)}.`].filter(Boolean).join(" ");
     const detalhes = [
       feitas.length ? `O que mudou:\n${feitas.map((t) => `- ${t.resultado ?? t.titulo}${t.portao ? ` (portão ${descreverPortao(t.portao)})` : ""}`).join("\n")}` : "",
       testado,
       travadas.length ? `O que travou:\n${travadas.map((t) => `- ${t.titulo}: ${t.motivo ?? "bloqueada"}`).join("\n")}` : "",
+      vivo.guardados?.length ? `Ficou fora do envio (nada se perdeu):\n${vivo.guardados.map((x) => `- ${x}`).join("\n")}` : "",
       vivo.decisoes.length ? `Decisões tomadas:\n${vivo.decisoes.map((x) => `- ${x}`).join("\n")}` : "",
     ].filter(Boolean);
     return [fala, ...detalhes].join("\n\n");
@@ -959,7 +1025,7 @@ export function criarCoordenadorNovo(d: DepsCoordenadorNovo) {
     const p = d.sessoes.get(id);
     if (!p) throw new Error("Projeto não encontrado.");
     vigiar(p);
-    const tarefas = listarTarefas(id).filter((t) => ids.includes(t.id) && t.estado !== "feito" && !acompanhando.has(t.id));
+    const tarefas = listarTarefas(id).filter((t) => ids.includes(t.id) && t.estado !== "feito" && !acompanhando.has(t.id) && t.motivo !== ESPERA_CONFLITO);
     if (!tarefas.length) throw new Error("Nada para resolver: as tarefas já estão prontas ou andando.");
     const vivo = (salvo.planos[id] ??= { id: randomUUID(), pedidos: [tarefas[0].pedido ?? tarefas[0].titulo], rodando: false, decisoes: [], tarefas: {} });
     for (const t of tarefas) {

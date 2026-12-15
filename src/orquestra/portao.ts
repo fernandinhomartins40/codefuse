@@ -115,8 +115,9 @@ function comandosPython(pasta: string): ComandoPortao[] {
   return saida;
 }
 
-async function comandos(pasta: string): Promise<ComandoPortao[]> {
-  const doMapa = comandosDoMapa(lerTexto(join(pasta, ".fuseco", "mapa.md")) ?? "");
+/** pastaDoMapa: onde está o .fuseco/mapa.md (a pasta principal do projeto; a cópia da IA não tem o .fuseco). */
+async function comandos(pasta: string, pastaDoMapa: string = pasta): Promise<ComandoPortao[]> {
+  const doMapa = comandosDoMapa(lerTexto(join(pastaDoMapa, ".fuseco", "mapa.md")) ?? "");
   if (doMapa.length) return doMapa;
   const node = comandosNode(pasta);
   const nomes = new Set(node.map((c) => c.nome));
@@ -227,8 +228,8 @@ function instalarNaCopia(pasta: string): ComandoPortao | undefined {
   return undefined;
 }
 
-async function rodar(pasta: string, modo: ModoPortao, limiteMs: number = LIMITE_PADRAO_MS): Promise<ResultadoPortao> {
-  const lista = (await comandos(pasta)).filter((c) => modo === "completo" || c.modo === "rapido");
+async function rodar(pasta: string, modo: ModoPortao, limiteMs: number = LIMITE_PADRAO_MS, pastaDoMapa?: string): Promise<ResultadoPortao> {
+  const lista = (await comandos(pasta, pastaDoMapa)).filter((c) => modo === "completo" || c.modo === "rapido");
   const etapas: EtapaPortao[] = [];
   const limite = limiteMs > 0 ? limiteMs : LIMITE_PADRAO_MS;
   if (lista.length && faltaInstalar(pasta)) {

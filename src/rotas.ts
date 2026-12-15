@@ -8,7 +8,7 @@ import { ErroGestao, type Gestao } from "./gestao.js";
 import { apagarPlano, apagarTarefa, criarTarefa, editarTarefa, ErroPlano, listarTarefas, ondeParei } from "./plano.js";
 import type { ProjetoSessoes, Sessao } from "./sessoes.js";
 import type { Coordenador } from "./coordenador.js";
-import { gastoDoProjeto } from "./orquestra/economia.js";
+import { economia, gastoDoProjeto } from "./orquestra/economia.js";
 import { PROVEDORES, type Provedor } from "./motores/contrato.js";
 import { criarMapa } from "./orquestra/mapa.js";
 import type { Mapa } from "./orquestra/contratos.js";
@@ -149,6 +149,7 @@ export function registrarRotas(app: express.Express, d: DepsRotas): void {
     if (!alvo) return;
     const m = await (mapa.ler(alvo) ? mapa.atualizar(alvo) : mapa.gerar(alvo));
     if (!m) return void res.status(422).json({ erro: "Não deu para fazer o mapa: pasta sem git, projeto sem conta Claude ou a IA não respondeu o mapa." });
+    if (m.custo) economia.registrar({ projetoId: alvo.id, provedor: "claude", tokens: m.custo.tokens, usd: m.custo.usd }); // o mapa feito pela tela entra no gasto do projeto
     gestao.transmitir({ tipo: "mapa", projetoId: alvo.id, commit: m.commit, geradoEm: m.geradoEm });
     res.json({ mapa: m });
   });

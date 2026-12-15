@@ -109,7 +109,8 @@ export class Sessao extends EventEmitter {
     if (pausa && typeof pausa.ate === "number" && Array.isArray(pausa.fila)) {
       // Servidor reiniciado durante a pausa por limite: volta a pausar e retoma na mesma conta.
       this.fila = pausa.fila.filter((t) => typeof t === "string");
-      if (this.fila[0] !== MENSAGEM_RETOMADA) this.fila.unshift(MENSAGEM_RETOMADA);
+      // Fila vazia: o coordenador novo levou a tarefa de volta ao plano (tirarDaFila); não há o que retomar.
+      if (this.fila.length && this.fila[0] !== MENSAGEM_RETOMADA) this.fila.unshift(MENSAGEM_RETOMADA);
       if (pausa.ate > 0) this.agendarRetomada(pausa.ate);
       else this.definirStatus("pausado_limite", "Limite atingido"); // sem horário: espera o Retomar
     }
@@ -142,6 +143,13 @@ export class Sessao extends EventEmitter {
 
   get filaAtual(): readonly string[] {
     return this.fila;
+  }
+
+  /** Tira da fila o que `tirar` apontar (no reinício, o coordenador novo leva a tarefa de volta ao plano: nunca em duas filas). */
+  tirarDaFila(tirar: (texto: string) => boolean): void {
+    const antes = this.fila.length;
+    this.fila = this.fila.filter((t) => !tirar(t));
+    if (this.fila.length !== antes) this.emit("persistir");
   }
 
   get cobranca() {
