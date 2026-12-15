@@ -332,3 +332,28 @@ test("sem chave do DeepSeek usa a reserva; o retrato atual vai antes da última 
   assert.equal(m.at(-1).content, "e o financeiro?");
   assert.match(m.at(-2).content, /Painel agora:[\s\S]*Loja virtual[\s\S]*id=p1/);
 });
+
+test("DeepSeek no limite: a conversa cai na grátis com streaming, conta o serviço e não insiste no DeepSeek", async () => {
+  const urls: string[] = [];
+  const { f, corpos } = fetchFalso([429, sse([texto("Na Groq.")]), sse([texto("De novo.")])]);
+  const espiao = ((u: string, i: RequestInit) => (urls.push(u), f(u, i))) as typeof fetch;
+  const servicos: string[] = [];
+  const { f: painel } = painelFalso();
+  const c = criarCerebro({
+    ferramentas: painel,
+    chave: () => "k",
+    gratis: () => [{ nome: "da Groq", servico: "groq", gratis: true, url: "https://api.groq.com/openai/v1", modelo: "llama-3.3-70b-versatile", chave: () => "k" }],
+    aoChamar: (s) => servicos.push(s),
+    fetch: espiao,
+  });
+  const { ev, eventos } = coletor();
+  await c.conversar("oi", eventos);
+  await c.conversar("e agora?", eventos);
+  assert.deepEqual(urls.map((u) => new URL(u).host), ["api.deepseek.com", "api.groq.com", "api.groq.com"]);
+  assert.deepEqual(ev.frases, ["Na Groq.", "De novo."]);
+  assert.deepEqual(servicos, ["groq", "groq"]);
+  assert.equal(corpos[1].model, "llama-3.3-70b-versatile");
+  assert.equal(corpos[1].stream, true);
+  assert.equal(corpos[1].thinking, undefined, "o campo do DeepSeek não vai para as outras");
+  assert.deepEqual(ev.erros, []);
+});

@@ -135,6 +135,18 @@ export function lerChaveGoogle(): string | undefined {
   }
 }
 
+// IAs grátis de reserva (NVIDIA, Groq, OpenRouter) no mesmo cofre. Mesmas regras: nunca sai do servidor.
+export type ServicoGratis = "nvidia" | "groq" | "openrouter";
+const entradaGratis = (s: ServicoGratis) => new Entry(SERVICO, `gratis:${s}`);
+
+export function lerChaveGratis(s: ServicoGratis): string | undefined {
+  try {
+    return entradaGratis(s).getPassword() ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function gravarChaveGoogle(chave: string): void {
   entradaGoogle().setPassword(chave);
 }
@@ -142,3 +154,18 @@ export function gravarChaveGoogle(chave: string): void {
 export function apagarChaveGoogle(): boolean {
   return entradaGoogle().deletePassword();
 }
+
+export function gravarChaveGratis(s: ServicoGratis, chave: string): void {
+  entradaGratis(s).setPassword(chave);
+}
+
+export function apagarChaveGratis(s: ServicoGratis): boolean {
+  return entradaGratis(s).deletePassword();
+}
+
+/** Formato básico de cada chave grátis. Não confirma que a chave funciona. */
+export const FORMATO_GRATIS: Record<ServicoGratis, { regex: RegExp; dica: string }> = {
+  nvidia: { regex: /^nvapi-[A-Za-z0-9_-]{20,200}$/, dica: "Ela começa com nvapi-." },
+  groq: { regex: /^gsk_[A-Za-z0-9]{20,200}$/, dica: "Ela começa com gsk_." },
+  openrouter: { regex: /^sk-or-[A-Za-z0-9_-]{20,200}$/, dica: "Ela começa com sk-or-." },
+};

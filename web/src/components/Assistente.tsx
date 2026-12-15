@@ -78,7 +78,7 @@ function Progresso({ nome, m }: { nome: string; m: EstadoModeloVoz }) {
 
 /** O que o assistente ainda pede antes de funcionar; cada pendência tem um botão sólido na faixa. */
 export function pendencias(a: Assistente, transcricao: EstadoModeloVoz | null) {
-  const semChave = !!a.estado?.cerebro && !a.estado.temChaveDeepSeek && !a.estado.temChaveFusai;
+  const semChave = !!a.estado?.cerebro && !a.estado.temChaveDeepSeek && !a.estado.temChaveFusai && !Object.values(a.estado.chavesGratis ?? {}).some(Boolean);
   const faltaModelo = !a.modelosProntos || transcricao?.estado !== "pronto";
   return { semChave, faltaModelo, alguma: semChave || faltaModelo };
 }

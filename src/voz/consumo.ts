@@ -9,13 +9,17 @@ const hoje = (agora = new Date()) =>
 interface Dia {
   chamadas: number;
   usd: number; // calculado pelos tokens (credito.ts)
+  servicos?: Record<string, number>; // quem atendeu: deepseek, fusai, nvidia, groq, openrouter (as grátis custam 0)
 }
 
 export function criarConsumo(arquivo = join(DADOS, "data", "consumo-ia.json"), relogio = () => new Date()) {
   const lido = lerJsonDeDados(arquivo) as { dia?: unknown; chamadas?: unknown; dias?: Record<string, Partial<Dia>> } | undefined;
   const positivo = (v: unknown) => (typeof v === "number" && v >= 0 ? v : 0);
   const dias: Record<string, Dia> = {};
-  for (const [k, v] of Object.entries(lido?.dias ?? {})) dias[k] = { chamadas: positivo(v?.chamadas), usd: positivo(v?.usd) };
+  for (const [k, v] of Object.entries(lido?.dias ?? {})) {
+    dias[k] = { chamadas: positivo(v?.chamadas), usd: positivo(v?.usd) };
+    if (v?.servicos && typeof v.servicos === "object") dias[k].servicos = Object.fromEntries(Object.entries(v.servicos).map(([s, n]) => [s, positivo(n)]));
+  }
   // Formato antigo: só o contador de um dia.
   if (typeof lido?.dia === "string" && !dias[lido.dia]) dias[lido.dia] = { chamadas: positivo(lido.chamadas), usd: 0 };
   const deHoje = () => (dias[hoje(relogio())] ??= { chamadas: 0, usd: 0 });
@@ -29,9 +33,11 @@ export function criarConsumo(arquivo = join(DADOS, "data", "consumo-ia.json"), r
     }
   }
   return {
-    /** Uma chamada a IA paga. */
-    registrar(): void {
-      deHoje().chamadas++;
+    /** Uma chamada a IA, com o serviço que atendeu. */
+    registrar(servico?: string): void {
+      const d = deHoje();
+      d.chamadas++;
+      if (servico) (d.servicos ??= {})[servico] = (d.servicos[servico] ?? 0) + 1;
       gravar();
     },
     /** O que ela custou, quando a resposta traz os tokens. */
@@ -41,6 +47,8 @@ export function criarConsumo(arquivo = join(DADOS, "data", "consumo-ia.json"), r
       gravar();
     },
     hoje: () => deHoje().chamadas,
+    /** Chamadas de hoje por serviço. */
+    servicosHoje: () => ({ ...deHoje().servicos }),
     /** US$ dos últimos n dias, contando hoje. */
     gasto(n: number): number {
       const desde = new Date(relogio());

@@ -431,6 +431,12 @@ function AjustesVoz({ assistente: a, transcricao, baixarTranscricao, avisos, onA
 
 // ---------- Fuseco ----------
 
+const GRATIS = [
+  { id: "nvidia", nome: "da NVIDIA", exemplo: "nvapi-...", site: "https://build.nvidia.com/settings/api-keys" },
+  { id: "groq", nome: "da Groq", exemplo: "gsk_...", site: "https://console.groq.com/keys" },
+  { id: "openrouter", nome: "do OpenRouter", exemplo: "sk-or-...", site: "https://openrouter.ai/settings/keys" },
+] as const;
+
 function AjustesFuseco({ a }: { a: Assistente }) {
   const e = a.estado;
   if (!e) return <p className="nota mt-6">Carregando.</p>;
@@ -470,7 +476,25 @@ function AjustesFuseco({ a }: { a: Assistente }) {
       />
       <details className="avancado">
         <summary>Avançado</summary>
-        <Chave titulo="Chave reserva da Fusai" texto="Usada só quando não há chave do DeepSeek." salva={e.temChaveFusai} exemplo="fai_live_..." onSalvar={a.salvarChaveFusai} onEsquecer={a.esquecerChaveFusai} />
+        <Chave titulo="Chave reserva da Fusai" texto="Usada quando falta a chave do DeepSeek ou ele falha." salva={e.temChaveFusai} exemplo="fai_live_..." onSalvar={a.salvarChaveFusai} onEsquecer={a.esquecerChaveFusai} />
+        <p className="nota mt-6">IAs grátis: usadas só como reserva da conversa por voz e da correção da fala. Nunca recebem código dos projetos.</p>
+        {GRATIS.map((g) => (
+          <Chave
+            key={g.id}
+            titulo={`Chave grátis ${g.nome}`}
+            texto={
+              !e.chavesGratis?.[g.id] && (
+                <a href={g.site} target="_blank" rel="noreferrer">
+                  Criar a chave
+                </a>
+              )
+            }
+            salva={!!e.chavesGratis?.[g.id]}
+            exemplo={g.exemplo}
+            onSalvar={(chave) => a.salvarChaveGratis(g.id, chave)}
+            onEsquecer={() => a.esquecerChaveGratis(g.id)}
+          />
+        ))}
       </details>
     </section>
   );

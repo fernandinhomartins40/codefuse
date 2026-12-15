@@ -119,8 +119,10 @@ export interface OpcoesCerebro {
   reserva?: { url: string; modelo: string; chave: () => string | undefined };
   /** Estado atual dos projetos, montado a cada chamada: evita rodadas de ferramenta só para olhar. */
   contexto?: () => string;
-  /** Cada chamada paga, para o contador do dia. */
-  aoChamar?: () => void;
+  /** IAs grátis de reserva, depois do DeepSeek e da Fusai (ia.ts: iasGratis(SEM_CODIGO)). A conversa não leva código. */
+  gratis?: () => import("../ia.js").IaPaga[];
+  /** Cada chamada atendida, com o serviço que atendeu, para o contador do dia. */
+  aoChamar?: (servico: string) => void;
   /** Tokens de cada resposta do DeepSeek, para a conta do gasto. */
   aoGastar?: (uso: import("../voz/credito.js").UsoTokens) => void;
   urlBase?: string; // padrão: https://api.deepseek.com

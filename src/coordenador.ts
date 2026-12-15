@@ -13,7 +13,7 @@ import { DADOS, gravarAtomico, lerJsonDeDados } from "./config.js";
 import { criarTarefa, editarTarefa, listarTarefas, ondeParei, apagarTarefa } from "./plano.js";
 import { iaDeMidia, tipoDoArquivo, type PedidoMidia } from "./midia.js";
 import { NOME_PROVEDOR, PROVEDORES, type Provedor } from "./motores/contrato.js";
-import { iaDoCofre, type IaPaga } from "./ia.js";
+import { corrente, pedirEmCorrente, SEM_CODIGO, type Conteudo, type IaPaga, type LeitorChaves } from "./ia.js";
 import { consumoIa } from "./voz/consumo.js";
 import { DADOS_DO_AGENTE, FIM_DADOS } from "./jarvis/cerebro.js";
 import type { ProjetoSessoes, Sessao } from "./sessoes.js";
@@ -35,56 +35,68 @@ const FALHAS: Record<number, string> = {
   429: "Muitos pedidos seguidos. Tente de novo em um minuto.",
 };
 
-/** Chat completions compatível com OpenAI, sem streaming. A chave só vai no cabeçalho; nunca é logada. */
-export function criarPensar(o: IaPaga & { fetch?: typeof fetch; aoChamar?: () => void; aoGastar?: (uso: UsoTokens | undefined) => void }): Pensar {
-  const buscar = o.fetch ?? fetch;
+/** Chat completions compatível com OpenAI, sem streaming, na corrente de ia.ts. A chave só vai no cabeçalho; nunca é logada. */
+/** conteudo é obrigatório: "com-codigo" nunca chega a uma IA grátis, mesmo que a lista traga uma (ver ia.ts, SEM_CODIGO). */
+export function criarPensar(
+  conteudo: Conteudo,
+  o: { ias?: () => IaPaga[]; fetch?: typeof fetch; aoChamar?: (servico: string) => void; aoGastar?: (uso: UsoTokens | undefined, ia: IaPaga) => void },
+): Pensar {
   return async (sistema, usuario, json, forte) => {
-    const chave = o.chave()?.trim();
-    if (!chave) throw new Error(`Falta a chave ${o.nome}.`);
+    const buscar = o.fetch ?? fetch;
+    const lista = (o.ias?.() ?? corrente(conteudo)).filter((ia) => conteudo === SEM_CODIGO || !ia.gratis);
+    if (!lista.length) throw new Error("Falta a chave do DeepSeek.");
+    let ia: IaPaga;
     let r: Response;
-    o.aoChamar?.();
     try {
-      r = await buscar(`${o.url.replace(/\/+$/, "")}/chat/completions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${chave}` },
-        body: JSON.stringify({
-          model: forte && o.url === URL_PADRAO ? MODELO_FORTE : o.modelo,
-          messages: [
-            { role: "system", content: sistema },
-            { role: "user", content: usuario },
-          ],
-          max_tokens: 2000,
-          ...(json && { response_format: { type: "json_object" } }),
-          ...(o.url === URL_PADRAO && { thinking: { type: "disabled" }, temperature: 0 }), // o raciocínio triplica o custo e a espera
-        }),
-        signal: AbortSignal.timeout(120_000),
-      });
+      ({ ia, resposta: r } = await pedirEmCorrente(
+        lista,
+        (ia, chave, signal) =>
+          buscar(`${ia.url.replace(/\/+$/, "")}/chat/completions`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${chave}` },
+            body: JSON.stringify({
+              model: forte && ia.url === URL_PADRAO ? MODELO_FORTE : ia.modelo,
+              messages: [
+                { role: "system", content: sistema },
+                { role: "user", content: usuario },
+              ],
+              max_tokens: 2000,
+              ...(json && { response_format: { type: "json_object" } }),
+              ...(ia.url === URL_PADRAO && { thinking: { type: "disabled" }, temperature: 0 }), // o raciocínio triplica o custo e a espera
+            }),
+            signal,
+          }),
+        { limiteMs: 120_000 },
+      ));
     } catch {
-      throw new Error(`A IA ${o.nome} não respondeu. Tente de novo.`);
+      throw new Error(`A IA ${lista.at(-1)!.nome} não respondeu. Tente de novo.`);
     }
-    if (!r.ok) throw new Error(`${o.nome}: ${FALHAS[r.status] ?? `falhou agora (erro ${r.status}). Tente de novo.`}`);
+    if (!r.ok) throw new Error(`${ia.nome}: ${FALHAS[r.status] ?? `falhou agora (erro ${r.status}). Tente de novo.`}`);
+    o.aoChamar?.(ia.servico ?? ia.nome);
     const corpo = (await r.json().catch(() => null)) as any;
-    o.aoGastar?.(corpo?.usage);
+    o.aoGastar?.(corpo?.usage, ia);
     const texto = corpo?.choices?.[0]?.message?.content;
-    if (typeof texto !== "string" || !texto.trim()) throw new Error(`A IA ${o.nome} respondeu vazio. Tente de novo.`);
+    if (typeof texto !== "string" || !texto.trim()) throw new Error(`A IA ${ia.nome} respondeu vazio. Tente de novo.`);
     return texto.trim();
   };
 }
 
-/** A IA paga do cofre (ia.ts), contando cada chamada no consumo do dia. undefined sem chave nenhuma. */
-export function pensarDoCofre(aoChamar?: () => void): Pensar | undefined {
-  const ia = iaDoCofre();
-  return (
-    ia &&
-    criarPensar({
-      ...ia,
-      aoChamar: () => consumoIa().registrar(),
-      aoGastar: (uso) => {
-        if (ia.url === URL_PADRAO) consumoIa().somar(custo(uso));
-        aoChamar?.();
-      },
-    })
-  );
+const contar = (aoChamar?: () => void) => ({
+  aoChamar: (servico: string) => consumoIa().registrar(servico),
+  aoGastar: (uso: UsoTokens | undefined, ia: IaPaga) => {
+    if (ia.url === URL_PADRAO) consumoIa().somar(custo(uso)); // as outras: gasto 0 ou sem tabela de preço
+    aoChamar?.();
+  },
+});
+
+/** Planejador, resumo, memória e roteador: só DeepSeek e Fusai, contando cada chamada. undefined sem chave paga. */
+export function pensarDoCofre(aoChamar?: () => void, ler?: LeitorChaves): Pensar | undefined {
+  return corrente("com-codigo", ler).length ? criarPensar("com-codigo", { ias: () => corrente("com-codigo", ler), ...contar(aoChamar) }) : undefined;
+}
+
+/** Só para texto sem código (correção da fala, relatório): DeepSeek, Fusai e as grátis de reserva. */
+export function pensarSemCodigo(aoChamar?: () => void, ler?: LeitorChaves): Pensar | undefined {
+  return corrente(SEM_CODIGO, ler).length ? criarPensar(SEM_CODIGO, { ias: () => corrente(SEM_CODIGO, ler), ...contar(aoChamar) }) : undefined;
 }
 
 type TipoPasso = "codigo" | "imagem" | "video";

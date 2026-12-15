@@ -297,7 +297,8 @@ export interface PreferenciasAssistente {
 export interface EstadoAssistente {
   cerebro: boolean; // módulo do cérebro carregado
   temChaveDeepSeek: boolean; // a chave fica no Gerenciador de Credenciais e nunca sai do servidor
-  temChaveFusai: boolean; // reserva: só é usada sem a chave do DeepSeek
+  temChaveFusai: boolean; // reserva paga: sem a chave do DeepSeek ou quando ele falha
+  chavesGratis: Record<"nvidia" | "groq" | "openrouter", boolean>; // reserva grátis da voz; nunca recebe código
   temChaveTranscricao: boolean; // Groq ou OpenAI; sem ela a transcrição é a local
   temChaveGoogle: boolean; // Google AI Studio, para as vozes Gemini; sem ela fala a voz local
   modelos: { fala: EstadoModeloVoz; vad: EstadoModeloVoz }; // ~21 MB a voz, ~2 MB a detecção de fala
