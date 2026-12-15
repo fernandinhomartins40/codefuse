@@ -23,13 +23,18 @@ export const VOZES_SUPER: VozSuper[] = ["super-1", "super-2", "super-3", "super-
 /** Kokoro 82M multilíngue (Apache 2.0, ~330 MB): três vozes em português, falando pelo espeak-ng pt-br. */
 export type VozKokoro = "kokoro-alex" | "kokoro-santa" | "kokoro-dora";
 export const VOZES_KOKORO: VozKokoro[] = ["kokoro-alex", "kokoro-santa", "kokoro-dora"];
-export type Voz = VozSuper | VozCanora | VozKokoro | VozPiper;
-export const VOZES: Voz[] = [...VOZES_SUPER, ...VOZES_CANORA, ...VOZES_KOKORO, ...VOZES_PIPER];
+/** Gemini TTS do Google (internet, chave do AI Studio): vozes masculinas. Sem rede ou chave, fala a voz local padrão. */
+export type VozGemini = "gemini-charon" | "gemini-algieba" | "gemini-achird";
+export const VOZES_GEMINI: VozGemini[] = ["gemini-charon", "gemini-algieba", "gemini-achird"];
+export type Voz = VozSuper | VozCanora | VozKokoro | VozPiper | VozGemini;
+export const VOZES: Voz[] = [...VOZES_SUPER, ...VOZES_CANORA, ...VOZES_KOKORO, ...VOZES_PIPER, ...VOZES_GEMINI];
 export const VOZ_PADRAO: Voz = "super-3";
 
 export interface OpcoesFala {
   pastaModelos?: string; // padrão: PAINEL_MODELOS ou data/modelos
   voz?: Voz; // padrão: VOZ_PADRAO
+  chaveGoogle?: () => string | undefined; // vozes Gemini; lida a cada fala, nunca logada
+  buscar?: typeof fetch; // testes
 }
 
 export interface Fala {

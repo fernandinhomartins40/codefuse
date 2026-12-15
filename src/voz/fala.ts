@@ -12,11 +12,13 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
-import { VOZ_PADRAO, VOZES_CANORA, VOZES_KOKORO, VOZES_SUPER, type Audio, type Fala, type OpcoesFala, type Voz, type VozCanora, type VozKokoro, type VozPiper, type VozSuper } from "../jarvis/contratos.js";
+import { VOZ_PADRAO, VOZES_CANORA, VOZES_KOKORO, VOZES_SUPER, type Audio, type Fala, type OpcoesFala, type Voz, type VozCanora, type VozKokoro, type VozGemini, type VozPiper, type VozSuper } from "../jarvis/contratos.js";
 import type { EstadoModeloVoz } from "../tipos.js";
+import { ehGemini, criarVozGemini } from "./gemini.js";
 import { normalizarFala } from "./normalizar.js";
 import { pastaModelosPadrao } from "./transcricao.js";
 
+export type VozLocal = Exclude<Voz, VozGemini>;
 export const ehSuper = (v: Voz): v is VozSuper => (VOZES_SUPER as Voz[]).includes(v);
 export const PASTA_SUPER = "sherpa-onnx-supertonic-3-tts-int8-2026-05-11";
 const ARQUIVOS_SUPER = ["duration_predictor.int8.onnx", "text_encoder.int8.onnx", "vector_estimator.int8.onnx", "vocoder.int8.onnx", "tts.json", "unicode_indexer.bin", "voice.bin"];
@@ -51,11 +53,11 @@ export const ehKokoro = (v: Voz): v is VozKokoro => (VOZES_KOKORO as Voz[]).incl
 export const PASTA_KOKORO = "kokoro-multi-lang-v1_0";
 const SID_KOKORO: Record<VozKokoro, number> = { "kokoro-dora": 42, "kokoro-alex": 43, "kokoro-santa": 44 };
 
-export const nomeModeloVoz = (voz: Voz) =>
+export const nomeModeloVoz = (voz: VozLocal) =>
   ehSuper(voz) ? PASTA_SUPER : ehCanora(voz) ? PASTA_CANORA : ehKokoro(voz) ? PASTA_KOKORO : `vits-piper-pt_BR-${voz}-int8`;
 export const urlModeloVoz = (voz: VozPiper | VozSuper | VozKokoro) =>
   `https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${nomeModeloVoz(voz)}.tar.bz2`;
-const arquivosVoz = (voz: Voz) =>
+const arquivosVoz = (voz: VozLocal) =>
   ehSuper(voz)
     ? ARQUIVOS_SUPER
     : ehCanora(voz)
@@ -133,6 +135,10 @@ type Carregado = { w: Worker; taxa: number };
 export function criarFala(opcoes: OpcoesFala = {}): Fala {
   const pastaModelos = opcoes.pastaModelos ?? pastaModelosPadrao();
   let voz: Voz = opcoes.voz ?? VOZ_PADRAO;
+  // Com uma voz Gemini, a local padrão fica de reserva: estado, download e worker são dela.
+  const localDe = (v: Voz): VozLocal => (ehGemini(v) ? (VOZ_PADRAO as VozLocal) : v);
+  const local = () => localDe(voz);
+  const gemini = criarVozGemini({ chave: opcoes.chaveGoogle ?? (() => undefined), buscar: opcoes.buscar });
   // Estado de download por modelo (as duas vozes Canora dividem um): pode baixar um enquanto outro ainda baixa.
   const downloads = new Map<string, Promise<void>>();
   const progresso = new Map<string, number>();
@@ -144,16 +150,16 @@ export function criarFala(opcoes: OpcoesFala = {}): Fala {
   // Frases curtas repetidas ("Pois não?", "Até mais.") saem do cache, sem esperar a síntese.
   const cache = new Map<string, Audio>();
 
-  const dirVoz = (v: Voz) => join(pastaModelos, nomeModeloVoz(v));
-  const faltando = (v: Voz) => arquivosVoz(v).filter((a) => !existsSync(join(dirVoz(v), a)));
+  const dirVoz = (v: VozLocal) => join(pastaModelos, nomeModeloVoz(v));
+  const faltando = (v: VozLocal) => arquivosVoz(v).filter((a) => !existsSync(join(dirVoz(v), a)));
 
   function estado(): EstadoModeloVoz {
-    const m = nomeModeloVoz(voz);
+    const m = nomeModeloVoz(local());
     const p = progresso.get(m) ?? 0;
     if (downloads.has(m)) return { estado: "baixando", progresso: p };
     const erro = erros.get(m);
     if (erro) return { estado: "erro", progresso: p, erro };
-    return faltando(voz).length ? { estado: "ausente", progresso: 0 } : { estado: "pronto", progresso: 100 };
+    return faltando(local()).length ? { estado: "ausente", progresso: 0 } : { estado: "pronto", progresso: 100 };
   }
 
   /** totalFixo: soma de vários arquivos; sem ele, vale o tamanho do próprio download. */
@@ -235,7 +241,7 @@ export function criarFala(opcoes: OpcoesFala = {}): Fala {
     onProgresso?.(100);
   }
 
-  function baixarVoz(v: Voz, onProgresso?: (p: number) => void): Promise<void> {
+  function baixarVoz(v: VozLocal, onProgresso?: (p: number) => void): Promise<void> {
     const m = nomeModeloVoz(v);
     let d = downloads.get(m);
     if (!d) {
@@ -256,7 +262,7 @@ export function criarFala(opcoes: OpcoesFala = {}): Fala {
   }
 
   const baixar = async (onProgresso?: (p: number) => void) => {
-    if (faltando(voz).length) await baixarVoz(voz, onProgresso);
+    if (faltando(local()).length) await baixarVoz(local(), onProgresso);
   };
 
   function rejeitarPendentes(e: Error) {
@@ -266,7 +272,7 @@ export function criarFala(opcoes: OpcoesFala = {}): Fala {
 
   function iniciar(): Promise<Carregado> {
     if (worker) return worker;
-    const v = voz;
+    const v = local();
     const dir = dirVoz(v);
     const falta = faltando(v);
     if (falta.length) {
@@ -341,15 +347,29 @@ export function criarFala(opcoes: OpcoesFala = {}): Fala {
   }
 
   async function sintetizar(texto: string, velocidade = 1): Promise<Audio> {
+    // shortcut: a voz Gemini ignora a velocidade (a API não tem esse ajuste); reamostrar se o dono pedir.
+    if (ehGemini(voz) && texto.trim()) {
+      const ch = `${voz}|${texto}`;
+      const a = cache.get(ch) ?? (await gemini.sintetizar(texto, voz));
+      if (a) {
+        // A cota grátis é de poucos pedidos por dia: frase curta repetida não gasta outro.
+        if (texto.length <= 40 && !cache.has(ch)) {
+          if (cache.size >= 30) cache.delete(cache.keys().next().value!);
+          cache.set(ch, a);
+        }
+        return a;
+      }
+    }
     const { w, taxa } = await iniciar();
     if (!texto.trim()) return { amostras: new Float32Array(0), taxa };
+    const vl = local();
     // speed do sherpa divide o length_scale: length_scale = 1 / velocidade.
-    const v = Math.min(2, Math.max(0.5, Number.isFinite(velocidade) ? velocidade : 1)) * (ehSuper(voz) ? RITMO_SUPER : 1);
-    const chave = `${voz}|${v}|${texto}`;
+    const v = Math.min(2, Math.max(0.5, Number.isFinite(velocidade) ? velocidade : 1)) * (ehSuper(vl) ? RITMO_SUPER : 1);
+    const chave = `${vl}|${v}|${texto}`;
     const guardado = cache.get(chave);
     if (guardado) return guardado;
     const id = ++seq;
-    const sid = ehSuper(voz) ? SID_SUPER + VOZES_SUPER.indexOf(voz) : ehCanora(voz) ? SID_CANORA[voz] : ehKokoro(voz) ? SID_KOKORO[voz] : 0;
+    const sid = ehSuper(vl) ? SID_SUPER + VOZES_SUPER.indexOf(vl) : ehCanora(vl) ? SID_CANORA[vl] : ehKokoro(vl) ? SID_KOKORO[vl] : 0;
     const audio = await new Promise<Audio>((resolve, reject) => {
       pendentes.set(id, { resolve, reject });
       w.postMessage({ id, texto: normalizarFala(texto), velocidade: v, sid });
@@ -369,8 +389,9 @@ export function criarFala(opcoes: OpcoesFala = {}): Fala {
   }
 
   async function trocarVoz(nova: Voz): Promise<void> {
-    if (faltando(nova).length) await baixarVoz(nova);
-    if (worker && dirVoz(nova) === dirCarregado) {
+    const l = localDe(nova);
+    if (faltando(l).length) await baixarVoz(l);
+    if (worker && dirVoz(l) === dirCarregado) {
       voz = nova; // outra voz do mesmo modelo: só muda o id do locutor
       return;
     }
