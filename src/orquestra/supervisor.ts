@@ -91,7 +91,7 @@ function dependentes(id: string, tarefas: Tarefa[]): Set<string> {
  * Esgotadas as tentativas e a outra IA, escolhe o caminho mais seguro. Critérios, nesta ordem:
  * 1. Área sensível (pagamento, login, dados, deploy, segredos: no título, objetivo, critério ou área): nunca é pulada,
  *    chama o dono.
- * 2. Revisão, teste extra, documentação, lint, polimento: marca como feita com ressalva (as que dependem seguem).
+ * 2. Revisão, teste extra, documentação, lint, polimento (no título): marca como feita com ressalva (as que dependem seguem).
  * 3. Outras tarefas dependem desta: chama o dono só se nada mais do plano pode andar; senão pula, as dependentes
  *    esperam e o resto segue.
  * 4. O resto: pula e mantém o comportamento atual (não mexer é o mais seguro).
@@ -103,7 +103,8 @@ export function decidirCaminhoSeguro(tarefa: Tarefa, h: HistoricoTravada): Decis
   const porque = h.erro ? ` Último erro: ${h.erro}.` : "";
   const texto = semAcento([tarefa.titulo, tarefa.objetivo, tarefa.criterio, ...(tarefa.area ?? [])].filter(Boolean).join(" "));
   if (SENSIVEL.test(texto)) return { acao: "chamar_dono", texto: `Travou depois de ${vezes} e mexe em área sensível; não pulei. Preciso do dono.${porque}` };
-  if (OPCIONAL.test(texto))
+  // Opcional só pelo título: critério e objetivo citam "comentário", "lint" ou "revisar" em tarefa de código de verdade.
+  if (OPCIONAL.test(semAcento(tarefa.titulo)))
     return { acao: "feita_com_ressalva", texto: `Travou depois de ${vezes}. É revisão ou extra: marquei como feita com ressalva, sem essa parte.${porque}` };
   const presas = dependentes(tarefa.id, h.tarefas);
   if (presas.size) {

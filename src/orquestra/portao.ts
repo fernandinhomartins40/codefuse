@@ -13,7 +13,7 @@
 // typecheck/tipagem/types (tipos), teste/test/tests (testes). Item sem comando entre crases é ignorado. A seção vai
 // até o próximo título. Se ela tiver ao menos um comando, vale só ela; senão o portão detecta pelo projeto.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { ComandoPortao, EtapaPortao, ModoPortao, Portao, ResultadoPortao } from "./contratos.js";
 
@@ -211,15 +211,34 @@ function faltaInstalar(pasta: string): boolean {
   return !!temDeps && !existsSync(join(pasta, "node_modules"));
 }
 
+/**
+ * Cópia isolada do Fuseco (git worktree: ".git" é arquivo) nasce sem node_modules: instala pelo lockfile, só nela.
+ * A pasta do dono nunca é instalada. shortcut: só na raiz da cópia; projeto em subpasta de monorepo segue pedindo a instalação.
+ */
+function instalarNaCopia(pasta: string): ComandoPortao | undefined {
+  try {
+    if (!statSync(join(pasta, ".git")).isFile()) return undefined;
+  } catch {
+    return undefined;
+  }
+  if (existsSync(join(pasta, "pnpm-lock.yaml"))) return { nome: "instalar", comando: "pnpm install --frozen-lockfile", modo: "rapido" };
+  if (existsSync(join(pasta, "yarn.lock"))) return { nome: "instalar", comando: "yarn install --frozen-lockfile", modo: "rapido" };
+  if (existsSync(join(pasta, "package-lock.json"))) return { nome: "instalar", comando: "npm ci", modo: "rapido" };
+  return undefined;
+}
+
 async function rodar(pasta: string, modo: ModoPortao, limiteMs: number = LIMITE_PADRAO_MS): Promise<ResultadoPortao> {
   const lista = (await comandos(pasta)).filter((c) => modo === "completo" || c.modo === "rapido");
   const etapas: EtapaPortao[] = [];
+  const limite = limiteMs > 0 ? limiteMs : LIMITE_PADRAO_MS;
   if (lista.length && faltaInstalar(pasta)) {
-    etapas.push({ nome: lista[0].nome, ok: false, ms: 0, erro: "Falta node_modules: rode a instalação das dependências do projeto antes do portão" });
-    return { etapas, quando: Date.now() };
+    const instalar = instalarNaCopia(pasta);
+    const e = instalar && (await rodarEtapa(pasta, instalar, limite));
+    etapas.push(e || { nome: lista[0].nome, ok: false, ms: 0, erro: "Falta node_modules: rode a instalação das dependências do projeto antes do portão" });
+    if (!e || !e.ok) return { etapas, quando: Date.now() };
   }
   for (const c of lista) {
-    const e = await rodarEtapa(pasta, c, limiteMs > 0 ? limiteMs : LIMITE_PADRAO_MS);
+    const e = await rodarEtapa(pasta, c, limite);
     etapas.push(e);
     if (!e.ok) break;
   }
