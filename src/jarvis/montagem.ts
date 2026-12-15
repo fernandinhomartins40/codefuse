@@ -12,6 +12,9 @@ import {
   gravarChaveTranscricao,
   apagarChaveTranscricao,
   lerChaveTranscricao,
+  apagarChaveGoogle,
+  gravarChaveGoogle,
+  lerChaveGoogle,
   lerChaveDeepSeek,
   lerChaveFusai,
 } from "../chaves.js";
@@ -35,6 +38,7 @@ import { gestaoDoServidor } from "../gestao.js";
 import { criarCorretor } from "../voz/corrigir.js";
 import { criarCredito, custo } from "../voz/credito.js";
 import { chaveTranscricaoValida, transcreverNaNuvem } from "../voz/nuvem.js";
+import { chaveGoogleValida, testarChaveGoogle } from "../voz/gemini.js";
 import { atenderVoz, quadroDeAudio } from "./conversa.js";
 
 const MAX_FALAR = 1000;
@@ -68,7 +72,7 @@ const janelaValida = (s: unknown): s is number => typeof s === "number" && s >= 
 
 export function montarJarvis(app: express.Express, d: DepsJarvis) {
   const atualizou = migrarVoz();
-  const fala = criarFala({ voz: preferencias().voz });
+  const fala = criarFala({ voz: preferencias().voz, chaveGoogle: lerChaveGoogle });
   const locutor = criarLocutor();
   // Trechos de outra voz (TV, gente ao redor) param na espera da palavra, antes da transcrição (conversa.ts, ehDoDono).
   const vad = criarVad();
@@ -101,6 +105,7 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       temChaveDeepSeek: lerChaveDeepSeek() !== undefined,
       temChaveFusai: lerChaveFusai() !== undefined,
       temChaveTranscricao: lerChaveTranscricao() !== undefined,
+      temChaveGoogle: lerChaveGoogle() !== undefined,
       modelos: { fala: fala.estado(), vad: vad.estado() },
       preferencias: preferencias(),
       locutor: locutor.estado(),
@@ -259,6 +264,23 @@ export function montarJarvis(app: express.Express, d: DepsJarvis) {
       else {
         await transcreverNaNuvem(new Float32Array(16000), chave, []);
         gravarChaveTranscricao(chave);
+      }
+    } catch (e) {
+      return void res.status(400).json({ erro: (e as Error).message });
+    }
+    avisar();
+    res.json({ ok: true });
+  });
+
+  // Voz do Gemini: opcional. Testa a chave sem gastar a cota de fala.
+  app.post("/api/jarvis/chave-google", async (req, res) => {
+    const { chave, esquecer } = req.body ?? {};
+    if (esquecer !== true && !chaveGoogleValida(chave)) return void res.status(400).json({ erro: "Chave em formato inválido. Ela começa com AIza." });
+    try {
+      if (esquecer === true) apagarChaveGoogle();
+      else {
+        await testarChaveGoogle(chave);
+        gravarChaveGoogle(chave);
       }
     } catch (e) {
       return void res.status(400).json({ erro: (e as Error).message });

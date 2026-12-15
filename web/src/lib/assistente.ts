@@ -310,6 +310,8 @@ export function useAssistente(aoAbrir?: (projetoId: string) => void) {
     esquecerChaveFusai: () => post("/jarvis/chave-fusai", { esquecer: true }),
     salvarChaveTranscricao: (chave: string) => post("/jarvis/chave-transcricao", { chave }),
     esquecerChaveTranscricao: () => post("/jarvis/chave-transcricao", { esquecer: true }),
+    salvarChaveGoogle: (chave: string) => post("/jarvis/chave-google", { chave }),
+    esquecerChaveGoogle: () => post("/jarvis/chave-google", { esquecer: true }),
     amostra: () => falar("Olá. É assim que eu falo com você."),
   };
 }

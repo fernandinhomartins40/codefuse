@@ -123,3 +123,22 @@ export function gravarChaveTranscricao(chave: string): void {
 export function apagarChaveTranscricao(): boolean {
   return entradaTranscricao().deletePassword();
 }
+
+// Voz do Gemini (Google AI Studio), opcional, no mesmo cofre. Mesmas regras: nunca sai do servidor.
+const entradaGoogle = () => new Entry(SERVICO, "google-voz");
+
+export function lerChaveGoogle(): string | undefined {
+  try {
+    return entradaGoogle().getPassword() ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function gravarChaveGoogle(chave: string): void {
+  entradaGoogle().setPassword(chave);
+}
+
+export function apagarChaveGoogle(): boolean {
+  return entradaGoogle().deletePassword();
+}

@@ -299,6 +299,7 @@ export interface EstadoAssistente {
   temChaveDeepSeek: boolean; // a chave fica no Gerenciador de Credenciais e nunca sai do servidor
   temChaveFusai: boolean; // reserva: só é usada sem a chave do DeepSeek
   temChaveTranscricao: boolean; // Groq ou OpenAI; sem ela a transcrição é a local
+  temChaveGoogle: boolean; // Google AI Studio, para as vozes Gemini; sem ela fala a voz local
   modelos: { fala: EstadoModeloVoz; vad: EstadoModeloVoz }; // ~21 MB a voz, ~2 MB a detecção de fala
   preferencias: PreferenciasAssistente;
   /** Verificação de locutor ("Ensinar minha voz"): só a impressão da voz fica em data/locutor.json. */

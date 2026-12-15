@@ -37,6 +37,9 @@ const NOMES_VOZ: Partial<Record<Voz, string>> = {
   "faber-medium": "Faber",
   "cadu-medium": "Cadu",
   "jeff-medium": "Jeff",
+  "gemini-charon": "Charon (Gemini)",
+  "gemini-algieba": "Algieba (Gemini)",
+  "gemini-achird": "Achird (Gemini)",
 };
 
 interface Tudo {
@@ -356,6 +359,23 @@ function AjustesVoz({ assistente: a, transcricao, baixarTranscricao, avisos, onA
             ))}
           </div>
         }
+      />
+      <Chave
+        titulo="Vozes do Gemini"
+        texto={
+          <>
+            Usa a internet e manda o texto da fala ao Google. A camada grátis tem limite; sem ela, fala a voz deste computador.{" "}
+            {!e.temChaveGoogle && (
+              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
+                Criar a chave
+              </a>
+            )}
+          </>
+        }
+        salva={e.temChaveGoogle}
+        exemplo="AIza... do Google AI Studio"
+        onSalvar={a.salvarChaveGoogle}
+        onEsquecer={a.esquecerChaveGoogle}
       />
       <Ajuste titulo="Velocidade da fala">
         <input
