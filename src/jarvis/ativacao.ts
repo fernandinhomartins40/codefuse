@@ -2,7 +2,7 @@
 // Nada sai do computador antes de passar por aqui.
 
 // "no" e "eu" não são vocativos: o Parakeet os inventa antes da palavra ("No Fuseco, como estão...").
-const VOCATIVOS = new Set(["no", "eu", "ei", "eis", "ey", "hei", "hey", "oi", "ok", "okay", "ola", "alo", "e", "fala"]);
+const VOCATIVOS = new Set(["no", "eu", "em", "ei", "eis", "ey", "hei", "hey", "oi", "ok", "okay", "ola", "alo", "e", "fala"]);
 const DESPEDIDAS = new Set([
   "obrigado", "obrigada", "muito obrigado", "muito obrigada", "valeu", "tchau", "pode parar", "para", "pare",
   "ate mais", "ate logo", "so isso", "e so isso", "era isso", "era so isso", "pode ir", "chega", "encerrar", "dispensado",
@@ -16,7 +16,10 @@ export const normalizar = (s: string) =>
 const chave = (p: string) =>
   p.replace(/^(dj|dz|y)/, "j").replace(/w/g, "v").replace(/k/g, "c").replace(/z/g, "s").replace(/ss/g, "s").replace(/ee/g, "e").replace(/(?<=v)e/g, "i");
 
-const OUVIDO_FUSECO = /^(?:the)?(?:f[uo]?)?s[ei]co{0,2}u?n?$/;
+// Medido em 306 trechos de 18 vozes (15/12/2026): o Parakeet também escreve "Fusé com", "Fusei com", "Foséca" e "Fujeku".
+const OUVIDO_FUSECO = /^(?:the)?(?:f[uo]?)?[sj][ei]{1,2}c[oa]{0,2}u?n?$/;
+// "Fuse com", "Fusé com", "Fusei com" em duas palavras: só com o "F" na frente, porque "se com" e "sei com" são fala comum.
+const OUVIDO_FUSE_COM = /^f[uo]?[sj][ei]{1,2}com$/;
 
 function distancia(a: string, b: string): number {
   let ant = Array.from({ length: b.length + 1 }, (_, j) => j);
@@ -47,7 +50,11 @@ export function detectarAtivacao(texto: string, palavra = "Jarvis"): { resto: st
   // "Jar vis": duas palavras coladas só valem se formarem exatamente a palavra.
   else if (um && norm[i + 1] && chave(um + norm[i + 1]) === alvo) usados = 2;
   // Como o Parakeet já ouviu "Fuseco" na voz do dono: "Zé Cun", "The Zekoon", "Fuzé co", "Zeco".
-  else if (alvo === "fuseco") usados = OUVIDO_FUSECO.test(um) ? 1 : OUVIDO_FUSECO.test(um + chave(norm[i + 1] ?? "")) ? 2 : 0;
+  else if (alvo === "fuseco") {
+    usados = OUVIDO_FUSECO.test(um) ? 1 : [OUVIDO_FUSECO, OUVIDO_FUSE_COM].some((r) => r.test(um + chave(norm[i + 1] ?? ""))) ? 2 : 0;
+    // "Fuzé." sozinho é o chamado; "Fuse" no meio de frase é o projeto Fuse Aprova, então só vale como fala inteira.
+    if (!usados && um === "fuse" && !norm[i + 1]) usados = 1;
+  }
   if (!usados) return null;
   const resto = brutos.slice(i + usados).join(" ").replace(/^[\s,.;:!?…-]+/, "");
   return { resto };
