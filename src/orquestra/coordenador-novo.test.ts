@@ -9,7 +9,7 @@ import type { EventoWs, ResultadoPortao, Tarefa } from "../tipos.js";
 import type { EventoSupervisor, ModoPortao } from "./contratos.js";
 
 process.env.PAINEL_DADOS = mkdtempSync(join(tmpdir(), "painel-coord-novo-"));
-const { criarCoordenadorNovo, lerPlanoNovo, sequenciarAreas, areasCruzam, INSTRUCOES_PLANEJADOR, REGRAS_TAREFA, LINHA_GRAFO, ARQUIVADA } = await import("./coordenador-novo.js");
+const { criarCoordenadorNovo, lerPlanoNovo, sequenciarAreas, areasCruzam, INSTRUCOES_PLANEJADOR, REGRAS_TAREFA, LINHA_GRAFO, ARQUIVADA, ESPERA_CONFLITO } = await import("./coordenador-novo.js");
 const { criarCoordenador } = await import("../coordenador.js");
 const { ProjetoSessoes } = await import("../sessoes.js");
 const { listarTarefas, criarTarefa } = await import("../plano.js");
@@ -54,10 +54,12 @@ interface Opcoes {
   chave?: boolean;
   mesmo?: { id: string; pasta: string }; // reabre o mesmo projeto (reinício do app)
   supervisor?: boolean; // usa o supervisor real em vez do falso
+  real?: string; // pasta de um repositório git real: cópias, junção e git de verdade
+  salvo?: (provedor: Provedor) => Record<string, unknown>; // estado salvo das sessões (reinício com pausa)
 }
 
 function montar(o: Opcoes = {}) {
-  const pasta = o.mesmo?.pasta ?? mkdtempSync(join(tmpdir(), "coord-novo-proj-"));
+  const pasta = o.real ?? o.mesmo?.pasta ?? mkdtempSync(join(tmpdir(), "coord-novo-proj-"));
   const perfis: Perfil[] = [
     { id: "pessoal", nome: "Pessoal", pasta, provedor: "claude" },
     { id: "gpt", nome: "ChatGPT", pasta, provedor: "codex" },
@@ -69,12 +71,17 @@ function montar(o: Opcoes = {}) {
     prioridade: 1,
     orquestradorNovo: o.chave ?? true,
     agentes: [
-      { provedor: "claude", perfil: "pessoal", isolar: false },
-      { provedor: "codex", perfil: "gpt", isolar: false },
+      { provedor: "claude", perfil: "pessoal", ...(!o.real && { isolar: false }) },
+      { provedor: "codex", perfil: "gpt", ...(!o.real && { isolar: false }) },
     ],
   };
   const motores = { claude: motorFalso("claude"), codex: motorFalso("codex") };
-  const p = new ProjetoSessoes(projeto, { perfil: (id) => perfis.find((x) => x.id === id), motor: (x) => motores[x as "claude" | "codex"]?.motor });
+  const p = new ProjetoSessoes(projeto, {
+    perfil: (id) => perfis.find((x) => x.id === id),
+    motor: (x) => motores[x as "claude" | "codex"]?.motor,
+    salvo: o.salvo as never,
+    sessao: { grafo: { servidorMcp: () => undefined, indexar: async () => {} } } as never,
+  });
   if (o.isolar) for (const s of p.agentes) s.copia = mkdtempSync(join(tmpdir(), `copia-${s.provedor}-`));
   const sessoes = new Map([[projeto.id, p]]);
   const planos = [...(o.planos ?? [])];
@@ -83,6 +90,7 @@ function montar(o: Opcoes = {}) {
     planejados: [] as string[],
     pensados: [] as { sistema: string; usuario: string; forte?: boolean }[],
     portoes: [] as { pasta: string; modo: ModoPortao }[],
+    mapaDe: [] as (string | undefined)[],
     juntados: [] as string[],
     finalizados: [] as { push: boolean; portao: ResultadoPortao }[],
     renovadas: [] as string[],
@@ -112,12 +120,13 @@ function montar(o: Opcoes = {}) {
     },
     portao: {
       comandos: async () => [],
-      rodar: async (pasta, modo) => {
+      rodar: async (pasta, modo, _limite, mapaDe) => {
         r.portoes.push({ pasta, modo });
+        r.mapaDe.push(mapaDe);
         return (o.portao ?? verde)(pasta, modo);
       },
     },
-    juncao: {
+    juncao: o.real ? undefined : {
       juntar: async (_alvo, _plano, tarefa) => {
         r.juntados.push(tarefa.titulo);
         return o.juntar ? o.juntar(tarefa) : { estado: "juntada", ramo: "fuseco/plano-x", commit: "c0ffee00" };
@@ -140,7 +149,7 @@ function montar(o: Opcoes = {}) {
       montarPedido: (fixo, variavel) => `${fixo}\n\n${variavel}`,
     },
     passagem: async (_pasta, relato) => `Relato da tarefa anterior:\n${relato}`,
-    git: {
+    git: o.real ? undefined : {
       cabeca: async () => "base123",
       trazerRamo: async () => true,
       integracao: async () => join(pasta, "integracao"),
@@ -160,7 +169,7 @@ async function esperar(cond: () => boolean, ms = 3000) {
     await new Promise((r) => setTimeout(r, 5));
   }
 }
-const fechou = (m: ReturnType<typeof montar>) => esperar(() => m.falas().some((f) => /^Plano (pronto|fechado)/.test(f)));
+const fechou = (m: ReturnType<typeof montar>, ms?: number) => esperar(() => m.falas().some((f) => /^Plano (pronto|fechado)/.test(f)), ms).catch((e) => (console.error(m.falas().join("\n---\n")), Promise.reject(e)));
 
 const nova = (titulo: string, x: Record<string, unknown> = {}) => ({ titulo, objetivo: `Objetivo de ${titulo}`, area: [`src/${titulo}.ts`], criterio: "o teste passa", verificacao: "npm test", ia: "claude", depende: [], ...x });
 const plano = (novas: unknown[], extra: Record<string, unknown> = {}) => JSON.stringify({ resposta: "Certo.", perguntas: [], acoes: { manter: [], mudar: [], cancelar: [], novas, ...extra } });
@@ -293,7 +302,16 @@ test("conflito na junção vira tarefa para a IA da segunda parte; resolvido, en
   const m = montar({
     isolar: true,
     planos: [plano([nova("a"), nova("b", { depende: [1] })])],
-    juntar: () => (++n === 1 ? { estado: "conflito", ramo: "fuseco/plano-x", arquivos: ["src/a.ts"] } : { estado: "juntada", ramo: "fuseco/plano-x", commit: "c1" }),
+    juntar: () => {
+      if (++n === 2) {
+        // P6: até a resolução juntar, "a" não está feita: espera, e "b" (que depende dela) não andou.
+        const a = m.tarefas().find((t) => t.titulo === "a")!;
+        assert.equal(a.estado, "bloqueado");
+        assert.equal(a.motivo, ESPERA_CONFLITO);
+        assert.equal(m.tarefas().find((t) => t.titulo === "b")!.estado, "falta");
+      }
+      return n === 1 ? { estado: "conflito", ramo: "fuseco/plano-x", arquivos: ["src/a.ts"] } : { estado: "juntada", ramo: "fuseco/plano-x", commit: "c1" };
+    },
   });
   await m.c.receber(m.id, "faz a e b");
   await fechou(m);
@@ -305,6 +323,10 @@ test("conflito na junção vira tarefa para a IA da segunda parte; resolvido, en
   assert.ok(ts.find((t) => t.titulo === "b")!.depende!.includes(resolver.id)); // b espera a resolução
   assert.deepEqual(m.r.juntados, ["a", "Resolver conflito em src/a.ts", "b"]);
   assert.equal(m.r.finalizados.length, 1);
+  const a = m.tarefas().find((t) => t.titulo === "a")!;
+  assert.equal(a.estado, "feito"); // virou feita quando a resolução juntou
+  assert.equal(a.juncao?.estado, "enviada");
+  assert.ok(!m.r.sobras.some((x) => x.msg.includes('"a"'))); // a resolução usa a cópia com o trabalho que conflitou
 });
 
 test("fim do plano: portão completo verde na integração chama finalizar com push e renova as cópias", async () => {
@@ -500,8 +522,8 @@ test("sobra de outra tarefa na cópia vai para o stash antes da próxima; a rete
   const m = montar({ isolar: true, planos: [plano([nova("a"), nova("b", { depende: [1] })])], portao: () => (++n === 1 ? vermelho("x") : verde()) });
   await m.c.receber(m.id, "faz a e b");
   await fechou(m);
-  assert.equal(m.r.sobras.length, 1); // só ao passar de "a" para "b"; a retentativa de "a" mantém o trabalho
-  assert.match(m.r.sobras[0].msg, /fuseco: sobra de "a"/);
+  // A cópia nova (sem tarefa) também passa pela limpeza; depois, só ao passar de "a" para "b": a retentativa de "a" mantém o trabalho.
+  assert.deepEqual(m.r.sobras.map((x) => x.msg), ["fuseco: sobra de fora do plano", 'fuseco: sobra de "a"']);
 });
 
 test("push recusado ou sem remoto: diz o motivo, nada fica como enviado e o trabalho segue no ramo", async () => {
@@ -593,4 +615,161 @@ test("projeto com uma IA só e chave ligada: o turno vai para a cópia isolada; 
       assert.equal(motor.turnos[0].pasta, r.pasta);
     }
   }
+});
+
+// ---------- A11: correções antes do push automático ----------
+
+const { MENSAGEM_RETOMADA } = await import("../sessoes.js");
+const { existsSync, readFileSync } = await import("node:fs");
+
+test("P3: reinício com a conta pausada pelo limite: a fila salva perde a tarefa e o Começar não duplica", async () => {
+  const m = montar({ planos: [plano([nova("a")])] });
+  m.motores.claude.segurar = true;
+  await m.c.receber(m.id, "faz a");
+  await esperar(() => m.motores.claude.turnos.length === 1);
+  // O app fecha com o Claude pausado no limite no meio da tarefa: a fila salva tem só o "continue de onde parou".
+  const m2 = montar({ mesmo: { id: m.id, pasta: m.pasta }, salvo: (x) => (x === "claude" ? { pausa: { ate: 0, fila: [MENSAGEM_RETOMADA] } } : {}) });
+  const claude = m2.p.agente("claude")!;
+  assert.equal(claude.status, "pausado_limite");
+  assert.deepEqual(claude.filaAtual, []); // a tarefa saiu da fila da sessão: está só no plano
+  m2.c.comecar(m.id);
+  await fechou(m2);
+  claude.retomar(); // a conta renovou: nada da tarefa anda de novo no Claude
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(m2.motores.claude.turnos.length, 0);
+  assert.equal(m2.motores.codex.turnos.length, 1); // feita uma vez só, pela IA livre
+  assert.equal(m2.tarefas()[0].estado, "feito");
+  assert.equal(claude.perfil.id, "pessoal"); // mesma conta
+});
+
+test("P3: no reinício, o 'continue' da conversa do dono fica; só o pedido da tarefa (que nem começou) sai", async () => {
+  const m = montar({ planos: [plano([nova("a")])] });
+  m.motores.claude.segurar = true;
+  await m.c.receber(m.id, "faz a");
+  await esperar(() => m.motores.claude.turnos.length === 1);
+  const pedido = m.motores.claude.turnos[0].texto;
+  const m2 = montar({ mesmo: { id: m.id, pasta: m.pasta }, salvo: (x) => (x === "claude" ? { pausa: { ate: 0, fila: [MENSAGEM_RETOMADA, pedido, "pergunta do dono"] } } : {}) });
+  assert.deepEqual(m2.p.agente("claude")!.filaAtual, [MENSAGEM_RETOMADA, "pergunta do dono"]);
+  m.motores.claude.liberar();
+});
+
+test("P4: portão sem nenhum comando: a tarefa vale, mas nada sobe e o resumo diz que o projeto não tem testes", async () => {
+  const m = montar({ isolar: true, planos: [plano([nova("a")])], portao: () => ({ etapas: [], quando: 1 }) });
+  await m.c.receber(m.id, "faz a");
+  await fechou(m);
+  assert.equal(m.tarefas()[0].estado, "feito");
+  assert.equal(m.r.finalizados.length, 0); // nem chama a junção para enviar
+  assert.equal(m.tarefas()[0].juncao?.estado, "juntada");
+  const fim = m.falas().at(-1)!;
+  assert.match(fim, /^Plano pronto: a tarefa foi feita, mas o projeto não tem testes: nada foi conferido\./);
+  assert.match(fim, /Não subi: o projeto não tem testes[\s\S]*ficou no ramo fuseco\/plano-x para você revisar/);
+});
+
+test("P5: o portão (rápido e completo) recebe a pasta principal do projeto para ler os Comandos do mapa", async () => {
+  const m = montar({ isolar: true, planos: [plano([nova("a")])] });
+  await m.c.receber(m.id, "faz a");
+  await fechou(m);
+  assert.ok(m.r.portoes.length >= 2);
+  assert.deepEqual(new Set(m.r.mapaDe), new Set([m.pasta]));
+});
+
+// ---------- git real: P1 e P2 ----------
+
+/** Motor que faz o trabalho de verdade na pasta da IA: cria <título>.txt e faz commit (como uma IA que comita sozinha). */
+function motorQueComita(m: ReturnType<typeof montar>, x: "claude" | "codex") {
+  let n = 0;
+  m.motores[x].responder = (op) => {
+    const titulo = /TAREFA \w+: (\S+)/.exec(op.texto)?.[1] ?? "sem-titulo";
+    writeFileSync(join(op.pasta, `${titulo}.txt`), `${titulo} ${++n}\n`);
+    g(op.pasta, "add", "-A");
+    g(op.pasta, "commit", "-q", "-m", `ia: ${titulo}`);
+    return OK_RELATO;
+  };
+}
+const naMain = (pasta: string) => g(pasta, "ls-tree", "--name-only", "origin/main").split("\n");
+const guardas = (pasta: string) => g(pasta, "branch", "--list", "fuseco/guarda-*").split("\n").map((x) => x.replace(/^[*+ ]+/, "").trim()).filter(Boolean);
+
+test("git real P2: commits da IA numa tarefa travada saem da cópia para um ramo de guarda e não sobem com a próxima", async () => {
+  const r = repo();
+  const m = montar({
+    real: r.pasta,
+    planos: [plano([nova("quebra"), nova("boa")])],
+    portao: (pasta) => (existsSync(join(pasta, "quebra.txt")) ? vermelho("quebrou") : verde()),
+  });
+  motorQueComita(m, "claude");
+  motorQueComita(m, "codex");
+  await m.c.receber(m.id, "faz as duas");
+  await fechou(m, 60_000);
+  g(r.pasta, "fetch", "-q", "origin");
+  const main = naMain(r.pasta);
+  assert.ok(main.includes("boa.txt"));
+  assert.ok(!main.includes("quebra.txt"), "o trabalho da tarefa travada não pode subir");
+  const [guarda] = guardas(r.pasta);
+  assert.ok(guarda, "o trabalho travado fica num ramo de guarda");
+  assert.match(g(r.pasta, "show", `${guarda}:quebra.txt`), /quebra/); // nada se perdeu
+  assert.equal(m.tarefas().find((t) => t.titulo === "quebra")!.estado, "bloqueado");
+  const fim = m.falas().at(-1)!;
+  assert.match(fim, /Subiu para a main/);
+  assert.match(fim, /Ficou fora do envio \(nada se perdeu\):\n- \d+ commits? de "quebra" na cópia do Claude ficaram no ramo fuseco\/guarda-/);
+});
+
+test("git real P1: plano que não subiu não escapa no push do plano seguinte; o dono é avisado do ramo preso", async () => {
+  const r = repo();
+  let completoVermelho = true;
+  const m = montar({
+    real: r.pasta,
+    planos: [plano([nova("VINTE")]), plano([nova("contarItens")])],
+    portao: (_pasta, modo) => (modo === "completo" && completoVermelho ? vermelho("build quebrou") : verde()),
+  });
+  motorQueComita(m, "claude");
+  await m.c.receber(m.id, "faz o vinte");
+  await fechou(m, 60_000);
+  assert.match(m.falas().at(-1)!, /Não subi: Portão vermelho/);
+  const ramo1 = m.tarefas().find((t) => t.titulo === "VINTE")!.juncao!.ramo!;
+  assert.match(g(r.pasta, "show", `${ramo1}:VINTE.txt`), /VINTE/); // o trabalho do plano 1 está no ramo dele
+
+  completoVermelho = false;
+  await m.c.receber(m.id, "agora o contarItens");
+  await esperar(() => m.falas().filter((f) => /^Plano (pronto|fechado)/.test(f)).length === 2, 60_000);
+  g(r.pasta, "fetch", "-q", "origin");
+  const main = naMain(r.pasta);
+  assert.ok(main.includes("contarItens.txt"));
+  assert.ok(!main.includes("VINTE.txt"), "o trabalho do plano anterior não pode subir junto");
+  assert.ok(m.falas().some((f) => f.includes(`O plano anterior não subiu: o trabalho dele segue no ramo ${ramo1}`)));
+  const fim = m.falas().at(-1)!;
+  assert.match(fim, /Subiu para a main/);
+  assert.match(fim, new RegExp(`Ficou fora do envio[\\s\\S]*ramo ${ramo1}`));
+  assert.match(fim, /de "VINTE" na cópia do Claude ficaram no ramo fuseco\/guarda-/);
+  assert.match(g(r.pasta, "show", `${ramo1}:VINTE.txt`), /VINTE/); // nada se perdeu
+});
+
+test("git real: isolarCopia não mexe no que é da main, do plano atual ou de ramo do dono; com cópia suja, lança", async () => {
+  const { isolarCopia } = await import("./juncao.js");
+  const { criarCopia } = await import("../worktree.js");
+  const r = repo();
+  const projeto = { id: "iso", pasta: r.pasta };
+  const copia = (await criarCopia(r.pasta, "iso", "claude"))!;
+  assert.equal(await isolarCopia(projeto, copia, undefined, "fuseco/guarda-x1"), 0); // cópia nova: nada
+  // commit no ramo do plano atual: fica
+  g(copia, "switch", "-q", "-c", "fuseco/plano-atual");
+  writeFileSync(join(copia, "p.txt"), "p");
+  g(copia, "add", "-A");
+  g(copia, "commit", "-q", "-m", "plano");
+  g(copia, "switch", "-q", "codefuse/iso-claude");
+  g(copia, "merge", "-q", "--no-edit", "fuseco/plano-atual");
+  assert.equal(await isolarCopia(projeto, copia, "fuseco/plano-atual", "fuseco/guarda-x2"), 0);
+  // commit de fora (tarefa travada): sai para a guarda; a cópia volta ao plano
+  writeFileSync(join(copia, "t.txt"), "t");
+  g(copia, "add", "-A");
+  g(copia, "commit", "-q", "-m", "travada");
+  const antes = g(copia, "rev-parse", "HEAD");
+  writeFileSync(join(copia, "solto.txt"), "solto");
+  await assert.rejects(isolarCopia(projeto, copia, "fuseco/plano-atual", "fuseco/guarda-x3"), /mudanças soltas/);
+  assert.equal(g(copia, "rev-parse", "HEAD"), antes); // nada mudou
+  g(copia, "stash", "push", "-q", "--include-untracked");
+  assert.equal(await isolarCopia(projeto, copia, "fuseco/plano-atual", "fuseco/guarda-x3"), 1);
+  assert.equal(g(copia, "rev-parse", "HEAD"), g(copia, "rev-parse", "fuseco/plano-atual"));
+  assert.equal(g(copia, "rev-parse", "fuseco/guarda-x3"), antes);
+  assert.ok(!existsSync(join(copia, "t.txt")));
+  assert.equal(readFileSync(join(copia, "p.txt"), "utf8"), "p");
 });

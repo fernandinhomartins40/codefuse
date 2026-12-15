@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Check, ChevronLeft, ChevronRight, CircleCheck, CircleDashed, CloudUpload, Coins, GitMerge, LoaderCircle, Pause, Play, Plus, RotateCcw, Trash2, TriangleAlert, Wrench, X, type LucideIcon } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CloudUpload, Coins, GitMerge, LoaderCircle, Pause, Play, Plus, RotateCcw, Trash2, TriangleAlert, Wrench, X, type LucideIcon } from "lucide-react";
 import type { EstadoTarefa, ProjetoResumo, Provedor, Tarefa } from "../../../src/tipos";
 import { PontoIa } from "./Gaveta";
 import { COR_IA } from "@/lib/nucleo";
 import { criarExplosao, type Origem } from "@/lib/explosao";
-import { desenhar, grupoAtual, grupos, type EstadoVisual } from "@/lib/fluxograma";
+import { desenhar, ESPERA_CONFLITO, grupoAtual, grupos, type EstadoVisual } from "@/lib/fluxograma";
 import type { Plano } from "@/lib/plano";
 import { agenteOcupado, gastoEmTexto, NOME_PROVEDOR } from "@/lib/projetos";
 import { duracao } from "@/lib/conversa";
@@ -16,6 +16,8 @@ const ESTADO: Record<EstadoVisual, { nome: string; Icone: LucideIcon }> = {
   falta: { nome: "Falta", Icone: CircleDashed },
   bloqueado: { nome: "Travou", Icone: TriangleAlert },
   parou: { nome: "Parou no meio", Icone: Pause },
+  ressalva: { nome: "Pronta com ressalva", Icone: CircleAlert },
+  espera: { nome: "Esperando o conflito", Icone: GitMerge },
 };
 type Gasto = { tokens?: number; usd?: number };
 /** Commit curto, como o git mostra. */
@@ -56,6 +58,7 @@ export function PaginaPlano({
   const motor = useRef<ReturnType<typeof criarExplosao> | null>(null);
   const [tamanho, setTamanho] = useState({ w: 0, h: 0 });
   const [escolhido, setEscolhido] = useState<string>(); // plano
+  const [trocou, setTrocou] = useState(false); // trocou de plano pelas setas: os nós entram já, sem esperar a explosão
   const [aberta, setAberta] = useState<string>(); // tarefa
   const [foco, setFoco] = useState<Provedor>();
   const [nova, setNova] = useState(false);
@@ -83,7 +86,8 @@ export function PaginaPlano({
       return t ? [t.id] : [];
     }),
   );
-  const visual = (t: Tarefa): EstadoVisual => (t.estado === "fazendo" && !andando.has(t.id) ? "parou" : t.estado);
+  const visual = (t: Tarefa): EstadoVisual =>
+    t.estado === "fazendo" && !andando.has(t.id) ? "parou" : t.estado === "feito" && t.decisao ? "ressalva" : t.estado === "bloqueado" && t.motivo === ESPERA_CONFLITO ? "espera" : t.estado;
   const agente = (ia?: Provedor) => p.agentes.find((a) => a.provedor === ia);
 
   const base = useMemo(() => desenhar(tarefas, tamanho.w, tamanho.h), [g, tamanho]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -187,12 +191,22 @@ export function PaginaPlano({
   }
   const ir = (n: number) => {
     setEscolhido(lista[n].id);
+    setTrocou(true);
     setAberta(undefined);
     setFoco(undefined);
     rolo.current?.scrollTo({ left: 0, top: 0 });
   };
 
   const feitas = tarefas.filter((t) => t.estado === "feito").length;
+  const comRessalva = tarefas.filter((t) => visual(t) === "ressalva").length;
+  const prontas =
+    feitas === tarefas.length
+      ? feitas === 1
+        ? comRessalva
+          ? "Tarefa pronta com ressalva"
+          : "Tarefa pronta"
+        : `As ${feitas} tarefas prontas${comRessalva ? `, ${comRessalva} com ressalva` : ""}`
+      : `${feitas} de ${tarefas.length} ${tarefas.length === 1 ? "pronta" : "prontas"}${comRessalva ? `, ${comRessalva} com ressalva` : ""}`;
   // Pendência: travou ou parou no meio; o que falta só conta se nada do plano anda (senão ele chega lá sozinho).
   const parado = !tarefas.some((t) => andando.has(t.id));
   const pendente = (t: Tarefa) => ["bloqueado", "parou"].includes(visual(t)) || (t.estado === "falta" && parado);
@@ -227,7 +241,10 @@ export function PaginaPlano({
         </div>
         {g && (
           <div className="ias-plano">
-            <span role="status">{feitas === tarefas.length ? (feitas === 1 ? "Tarefa pronta" : `As ${feitas} tarefas prontas`) : `${feitas} de ${tarefas.length} ${tarefas.length === 1 ? "pronta" : "prontas"}`}</span>
+            <span role="status" data-ressalva={comRessalva > 0}>
+              {comRessalva > 0 && <CircleAlert size={14} aria-hidden="true" />}
+              {prontas}
+            </span>
             {ias.map((ia) => {
               const dela = tarefas.filter((t) => t.provedor === ia);
               return (
@@ -259,7 +276,7 @@ export function PaginaPlano({
       </header>
 
       <div className="rolo" ref={rolo} data-rola={desenho.altura > tamanho.h + 1} onScroll={() => motor.current?.rolou()} onClick={(e) => !(e.target as HTMLElement).closest(".no") && (setAberta(undefined), setFoco(undefined))}>
-        <div className="mapa" ref={mapa} key={g?.id} data-vertical={desenho.vertical} style={{ width: desenho.largura, height: desenho.altura }}>
+        <div className="mapa" ref={mapa} key={g?.id} data-vertical={desenho.vertical} data-trocou={trocou} style={{ width: desenho.largura, height: desenho.altura }}>
           {g && tamanho.w > 0 && (
             <>
               <div className={`no fuseco${arrastando === "" ? " solto" : ""}`} style={lugar(desenho.centro, desenho.texto, desenho.vertical, 0)} {...arrastavel("", desenho.centro)} onClick={foiArrasto}>
@@ -424,6 +441,12 @@ function Ficha({
       </header>
       {resultado && <p>{resultado}</p>}
       {estado === "parou" && <p>Nenhuma IA está nesta tarefa agora.</p>}
+      {estado === "ressalva" && (
+        <p className="aviso-ressalva">
+          <CircleAlert size={15} aria-hidden="true" /> Pronta com ressalva: não passou no portão. O supervisor decidiu seguir assim.
+        </p>
+      )}
+      {estado === "espera" && <p>Passou no portão, mas conflitou com o ramo do plano. Fica pronta quando a tarefa que resolve o conflito juntar.</p>}
       {t.objetivo && t.objetivo !== resultado && <p>{t.objetivo}</p>}
       {(t.criterio || t.area?.length || t.naoTocar?.length || t.portao || (j && j.estado !== "pendente") || gastou || t.decisao) && (
         <dl className="ficha-dados">
@@ -513,7 +536,7 @@ function Ficha({
           )}
         </dl>
       )}
-      {t.estado === "bloqueado" && (
+      {t.estado === "bloqueado" && estado !== "espera" && (
         <label>
           Por que travou
           <textarea

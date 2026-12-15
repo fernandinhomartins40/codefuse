@@ -104,6 +104,10 @@ test("portão vermelho, push desligado e sem remoto não enviam", async () => {
   const r2 = await juncao.finalizar(projeto, PLANO, { push: false, portao: verde });
   assert.equal(r2.enviado, false);
   assert.match(r2.erro!, /desligado/);
+  // P4: portão sem nenhum comando (projeto sem testes) nunca envia, mesmo com push ligado.
+  const r4 = await juncao.finalizar(projeto, PLANO, { push: true, portao: { etapas: [], quando: 0 } });
+  assert.equal(r4.enviado, false);
+  assert.match(r4.erro!, /não tem testes/);
   assert.equal(git(remoto, "rev-parse", "main"), antes);
 
   git(pasta, "remote", "remove", "origin");

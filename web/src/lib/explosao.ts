@@ -101,7 +101,7 @@ export function criarExplosao(canvas: HTMLCanvasElement, origem: Origem, rolagem
     for (; i < N; i++) particulas[ordem[i]].no = ""; // a sobra da divisão engrossa o centro
   }
 
-  const corDo = (e: EstadoVisual, ia?: Provedor): Cor => (e === "bloqueado" ? AVISO : e === "falta" ? (rgbDe(ia).map((c) => c * 0.55 + 90) as Cor) : rgbDe(ia));
+  const corDo = (e: EstadoVisual, ia?: Provedor): Cor => (e === "bloqueado" || e === "ressalva" ? AVISO : e === "falta" ? (rgbDe(ia).map((c) => c * 0.55 + 90) as Cor) : rgbDe(ia));
 
   function desenhar(ms: number) {
     const dt = Math.min(0.033, (ms - antes) / 1000 || 0.016);
@@ -257,8 +257,8 @@ export function criarExplosao(canvas: HTMLCanvasElement, origem: Origem, rolagem
         const z2 = p.uy * incha * tls + z1 * tl;
         const f = Math.min(1.7, 2.2 / Math.max(1, 2.2 + z2));
         [hx, hy] = [l.x + x1 * l.r * f, l.y + y1 * l.r * f];
-        a = Math.max(0.08, (1 - z2) / 2) * { feito: 0.95, fazendo: 1, falta: 0.6, bloqueado: 0.75, parou: 0.55, fuseco: 0.7 }[e];
-        tam = { feito: 1.05, fazendo: 1.25, falta: 0.9, bloqueado: 0.95, parou: 0.85, fuseco: 0.9 }[e] * f;
+        a = Math.max(0.08, (1 - z2) / 2) * { feito: 0.95, ressalva: 0.95, fazendo: 1, falta: 0.6, bloqueado: 0.75, espera: 0.6, parou: 0.55, fuseco: 0.7 }[e];
+        tam = { feito: 1.05, ressalva: 1.05, fazendo: 1.25, falta: 0.9, bloqueado: 0.95, espera: 0.9, parou: 0.85, fuseco: 0.9 }[e] * f;
         dono = p.no;
       }
       if (parado) [p.x, p.y] = [hx, hy];

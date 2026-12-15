@@ -3,7 +3,7 @@
 // existem para ela (tools), e qualquer outra coisa é negada sem perguntar (dontAsk e pedirPermissao que sempre nega).
 import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { query as queryDoSdk, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { carregarPerfis, gravarAtomico, lerConfig, type Projeto } from "../config.js";
@@ -66,11 +66,24 @@ export function extrairMapa(resposta: string): string | undefined {
 /** Mesmo .fuseco/ do plano (coordenador): fora do git do dono só pela exclusão local. */
 function gravar(pasta: string, texto: string, commit: string, em: number) {
   gravarAtomico(arquivoMapa(pasta), `${cabecalho(commit, em)}\n${texto}\n`);
-  const g = join(pasta, ".git");
-  const exclui = join(g, "info", "exclude");
-  if (existsSync(g) && statSync(g).isDirectory() && !(existsSync(exclui) && readFileSync(exclui, "utf8").includes(".fuseco/"))) {
-    mkdirSync(join(g, "info"), { recursive: true });
-    appendFileSync(exclui, "\n.fuseco/\n");
+  excluirFuseco(pasta);
+}
+
+/**
+ * Põe ".fuseco/" na exclusão local do repositório que contém a pasta (sobe até achar o .git: projeto em subpasta
+ * também). Sem a barra no começo, o padrão vale em qualquer nível. Pasta que é cópia (.git é arquivo) fica como está.
+ */
+export function excluirFuseco(pasta: string) {
+  for (let dir = resolve(pasta); ; dir = dirname(dir)) {
+    const g = join(dir, ".git");
+    if (existsSync(g)) {
+      if (!statSync(g).isDirectory()) return;
+      const exclui = join(g, "info", "exclude");
+      if (existsSync(exclui) && readFileSync(exclui, "utf8").includes(".fuseco/")) return;
+      mkdirSync(join(g, "info"), { recursive: true });
+      return appendFileSync(exclui, "\n.fuseco/\n");
+    }
+    if (dirname(dir) === dir) return;
   }
 }
 

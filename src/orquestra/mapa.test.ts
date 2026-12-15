@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { query } from "@anthropic-ai/claude-agent-sdk";
 
 process.env.PAINEL_DADOS = mkdtempSync(join(tmpdir(), "painel-mapa-"));
-const { criarMapa, FERRAMENTAS_LEITURA, PEDIDO_ATUALIZAR, PEDIDO_GERAR } = await import("./mapa.js");
+const { criarMapa, excluirFuseco, FERRAMENTAS_LEITURA, PEDIDO_ATUALIZAR, PEDIDO_GERAR } = await import("./mapa.js");
 
 const MAPA = (v: string) =>
   `# Mapa do projeto\n## Visão\nCafé ${v}.\n## Áreas\n- \`src/\` → tudo\n## Fluxos principais\n\`\`\`mermaid\nflowchart LR\n a-->b\n\`\`\`\n## Comandos\nsem testes\n## Regras e convenções\n-\n## Áreas sensíveis\nnenhuma\n## Onde mexer com cuidado\n-`;
@@ -108,4 +108,18 @@ test("atualizar: sem commit novo não chama a IA; com commit novo manda só o ma
   g(pasta, "commit", "-qam", "muda quase tudo");
   await m.atualizar(alvo);
   assert.ok(ia.chamadas[2].prompt.startsWith(PEDIDO_GERAR));
+});
+
+test("P8: projeto em subpasta do repositório: .fuseco/ entra na exclusão do git do repositório e não aparece no status", async () => {
+  const { mkdirSync } = await import("node:fs");
+  const raiz = mkdtempSync(join(tmpdir(), "mapa-sub-"));
+  execFileSync("git", ["init", "-q"], { cwd: raiz });
+  const sub = join(raiz, "apps", "loja");
+  mkdirSync(join(sub, ".fuseco"), { recursive: true });
+  writeFileSync(join(sub, ".fuseco", "plano.md"), "plano");
+  excluirFuseco(sub);
+  excluirFuseco(sub); // uma vez só
+  const exclui = readFileSync(join(raiz, ".git", "info", "exclude"), "utf8");
+  assert.equal(exclui.split(".fuseco/").length - 1, 1);
+  assert.equal(execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: raiz, encoding: "utf8" }).trim(), "");
 });

@@ -74,6 +74,15 @@ test("mapa .fuseco/mapa.md manda nos comandos e aceita variações simples", asy
   assert.deepEqual(comandosDoMapa("# Mapa\n## Pastas\n- src"), []);
 });
 
+test("P5: na cópia (sem .fuseco), os Comandos vêm do mapa da pasta principal do projeto", async () => {
+  const principal = projeto({ ".fuseco/mapa.md": "# Mapa\n## Comandos\n- testes: `node -e \"process.exit(0)\"`", "package.json": pkg({ test: "x" }) });
+  const copia = projeto({ "package.json": pkg({ test: "x" }) });
+  assert.deepEqual(await portao.comandos(copia), [{ nome: "testes", comando: "npm run test", modo: "rapido" }]); // sem a pasta do mapa: detecta
+  assert.deepEqual(await portao.comandos(copia, principal), [{ nome: "testes", comando: 'node -e "process.exit(0)"', modo: "rapido" }]);
+  const r = await portao.rodar(copia, "rapido", 30_000, principal);
+  assert.deepEqual(r.etapas.map((e) => [e.nome, e.ok]), [["testes", true]]);
+});
+
 test("rápido pula o build; falha para na etapa e devolve o erro exato", async () => {
   const dir = projeto({
     "package.json": pkg({ lint: "node ok.js", test: "node falha.js", build: "node ok.js" }),
